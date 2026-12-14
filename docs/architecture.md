@@ -384,7 +384,7 @@ All declared candidates are evaluated, even after an available candidate has bee
 
 Availability does not select or invoke implementations. Dispatcher considers only candidates assessed as `available` and selects the candidate with the highest numeric priority. If priorities tie, the candidate whose `implementation_id` is lexicographically smallest is selected. This makes selection deterministic and keeps priority separate from availability.
 
-At plan level, every required operation must be `available` before execution begins. If any required operation is `unavailable` or `unknown`, the plan does not enter execution and its global status is `availability_failed`; detailed operation and candidate states remain available in the assessment results.
+Immediately before each operation is dispatched, its availability must be `available`. If it is `unavailable` or `unknown`, that operation is not dispatched and the plan stops with `availability_failed`; detailed operation and candidate states remain available in the assessment results. Earlier verified operation results are retained.
 
 Preconditions are declared by each `OperationDefinition`. Their actual satisfaction is evaluated immediately before the corresponding operation is dispatched, not globally at the beginning of the plan. This allows each evaluation to account for the current environment and for changes caused by earlier operations.
 
@@ -641,7 +641,7 @@ The coordinator modules interact through explicit inputs and outputs. The contra
 | `validator` | Complete plan | Returns a `ValidationResult` containing validity, errors, warnings, and the validated plan when valid. The current increment validates literal parameters only. |
 | `availability` | Current plan operation, implementation registry, and the plan execution's immutable runtime context | Validates and normalizes each candidate's configuration, builds restricted context views, evaluates every declared candidate for the operation about to be dispatched, and returns an operation-level `AvailabilityResult`. It does not select or invoke implementations. |
 | `dispatcher` | Plan operation, availability result, resolved parameters | Selects only an `available` candidate according to the explicit-priority policy, invokes it through its adapter, and returns an `OperationResult`. If no candidate is available, invokes nothing. |
-| `executor` | Plan | Coordinates validation, availability assessment, sequential dispatch, reference resolution, stopping conditions, and final execution state; returns an `ExecutionRecord`. |
+| `executor` | Plan and the plan execution's immutable runtime context | Coordinates validation, per-operation availability assessment, sequential dispatch, reference resolution, stopping conditions, and final execution state; returns an `ExecutionRecord`. |
 | `execution_record` | Execution events, results, evidence, and state changes | Maintains the execution record; it does not decide what to execute. |
 | `implementations.registry` | Implementation identifier | Returns the corresponding `ImplementationDefinition`, if registered; provides the common candidate definitions used by Availability and Dispatcher, including priority and the optional availability probe. |
 | `adapters.http` | Agent-specific request data | Performs HTTP communication and returns the agent response in the adapter contract. |
