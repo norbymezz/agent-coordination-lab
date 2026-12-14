@@ -521,7 +521,14 @@ The global status values are:
 
 The global status summarizes the plan outcome; it is not an inventory of every incident. Individual operation results, verification results, and events preserve all contributing causes.
 
-When multiple causes coexist, evidence that conclusively demonstrates that a required result was not achieved takes precedence and yields `verification_failed`. If all required results are verified, the global outcome is `success`, even if an agent reported an execution failure for an operation whose intended result was independently verified. Otherwise, a blocking precondition yields `precondition_failed`; an execution failure that prevents completion yields `execution_failed`; and an undetermined result yields `not_verifiable`, unless an acknowledged cancellation or timeout remains the specific reason that the plan could not be completed.
+The definitive global outcome is determined using the following precedence rules:
+
+1. If verification evidence conclusively demonstrates that any required result was not achieved, the outcome is `verification_failed`, regardless of an earlier interruption or other stopping cause.
+2. If every plan operation has its required result verified, the outcome is `success`. An execution report of `failed` does not prevent success when verification independently establishes the intended result.
+3. If cancellation or timeout was acknowledged before the plan completed and unresolved work remains, the outcome is the interruption cause that first took effect, as established by the coordinator-assigned event sequence. A later interruption of the other kind is retained as an event but does not replace the first stopping cause.
+4. Otherwise, the outcome is the cause that first prevented further plan progress: `availability_failed`, `precondition_failed`, or `execution_failed`. If execution began but its outcome or required effect remains unresolved and no more specific cause applies, the outcome is `not_verifiable`.
+
+These rules separate the event that stopped plan progression from the definitive conclusion supported by subsequent evidence. The event history retains all causes, including causes that do not determine the final status.
 
 `validation_failed` occurs before operation execution. `availability_failed` may occur after earlier operations have executed; it records that the next operation reached for dispatch had no usable implementation in its current context.
 
@@ -537,7 +544,7 @@ Neither cancellation nor timeout implies that an in-progress agent or applicatio
 
 Cancellation and timeout do not erase earlier results and do not permit the executor to resume the plan or start pending operations. They also do not automatically determine the final result: late outcomes and verification evidence may establish whether the overall goal was achieved.
 
-If all required results are eventually verified, the global status becomes `success`. If evidence demonstrates that a required result was not achieved, it becomes `verification_failed`. If the evidence remains inconclusive, the record retains `cancelled` or `timed_out`, as applicable.
+During follow-up, newly obtained evidence is incorporated into the definitive outcome using the precedence rules in section 7.5. Conclusive evidence that a required result was not achieved yields `verification_failed`. If every plan operation's required result is verified, the outcome is `success`. Otherwise, an acknowledged cancellation or timeout remains the outcome when it was the first interruption to stop plan progression.
 
 A cancellation request received after all required results have already been verified does not undo the completed result.
 
@@ -575,7 +582,7 @@ The `events` collection preserves the chronological sequence of significant occu
 - global status changes;
 - definitive record closure.
 
-The event model must preserve enough ordering information to resolve races, especially cancellation withdrawal versus acknowledgement and completion versus interruption. The exact event schema, identifiers, payload structure, and persistence mechanism remain open.
+The event model must preserve enough ordering information to resolve races, especially cancellation withdrawal versus acknowledgement, competing interruption causes, and operation completion versus interruption. A coordinator-assigned sequence number establishes the authoritative order of accepted events; timestamps alone do not resolve ties. The exact event schema, identifiers, payload structure, and persistence mechanism remain open.
 
 
 ## 8. Authorization and effects
