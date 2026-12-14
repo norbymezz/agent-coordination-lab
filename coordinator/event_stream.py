@@ -58,6 +58,8 @@ class EventContract:
         _validate_non_empty(self.event_type, "event_type")
         if isinstance(self.version, bool) or not isinstance(self.version, int) or self.version < 1:
             raise ValueError("Contract version must be a positive integer.")
+        if isinstance(self.allowed_sources, str):
+            raise TypeError("allowed_sources must be a collection of source identifiers.")
         sources = frozenset(self.allowed_sources)
         if not sources:
             raise ValueError("An event contract must authorize at least one source.")
@@ -96,6 +98,22 @@ class ExecutionEvent:
         if not isinstance(self.data, Mapping):
             raise TypeError("Event data must be a mapping.")
         object.__setattr__(self, "data", _freeze(self.data))
+
+
+@dataclass(frozen=True, slots=True)
+class EventEmitter:
+    """Immutable capability handle bound to one registered source identity."""
+
+    _stream: EventStream
+    _source: str
+    _capability: object
+
+    @property
+    def source(self) -> str:
+        return self._source
+
+    def record(self, event_type: str, data: Mapping[str, Any]) -> EventAppendResult:
+        return self._stream._append(self, event_type, data)
 
 
 @dataclass(frozen=True)
@@ -160,6 +178,7 @@ class EventStream:
         self._closed = False
         self._lock = Lock()
         self._capability = object()
+        self._emitters: set[EventEmitter] = set()
 
     @property
     def run_id(self) -> str:
@@ -178,9 +197,14 @@ class EventStream:
     def register_emitter(self, source: str) -> EventEmitter:
         """Create a source-bound handle; intended to be called by Coordinator."""
         _validate_non_empty(source, "source")
-        if not any(source in contract.allowed_sources for contract in self._contracts.values()):
-            raise ValueError(f"Source is not authorized by any event contract: {source}.")
-        return EventEmitter(self, source, self._capability)
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("Cannot register an emitter on a closed event stream.")
+            if not any(source in contract.allowed_sources for contract in self._contracts.values()):
+                raise ValueError(f"Source is not authorized by any event contract: {source}.")
+            emitter = EventEmitter(self, source, self._capability)
+            self._emitters.add(emitter)
+            return emitter
 
     def events_by_type(self, event_type: str) -> tuple[ExecutionEvent, ...]:
         with self._lock:
@@ -214,6 +238,7 @@ class EventStream:
                 not isinstance(emitter, EventEmitter)
                 or emitter._stream is not self
                 or emitter._capability is not self._capability
+                or emitter not in self._emitters
             ):
                 return EventAppendResult(accepted=False, reason="invalid_emitter")
             contract = self._contracts.get(event_type)
