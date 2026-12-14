@@ -514,8 +514,8 @@ The global status values are:
 - `success`: all required results have been verified;
 - `validation_failed`: the plan did not pass validation;
 - `authorization_failed`: an operation was blocked because authorization was denied or could not be established;
-- `availability_failed`: the operation reached availability assessment but had no usable implementation in the current context;
 - `precondition_failed`: an operation was blocked by a precondition that was not satisfied or could not be determined;
+- `availability_failed`: the operation reached availability assessment but had no usable implementation in the current context;
 - `execution_failed`: an execution failure prevented completion and the intended result was not established as achieved;
 - `verification_failed`: evidence establishes that at least one required result was not achieved;
 - `not_verifiable`: the required outcome could not be determined and no more specific interruption state applies;
@@ -619,6 +619,8 @@ Execution records should preserve enough information to reconstruct what was req
 - operations and parameters;
 - resolved references;
 - validation decisions;
+- per-operation authorization and precondition evaluations;
+- availability assessments and implementation selections;
 - execution attempts and agent results;
 - verification requests, observations, and evidence;
 - failures, limitations, and final outcome.
