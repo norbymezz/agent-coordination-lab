@@ -216,7 +216,7 @@ class _StateCellRegistration:
     state_type: type
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class PreparedEventBatch:
     """Non-empty ordered event specifications authorized by one emitter."""
 
@@ -224,16 +224,42 @@ class PreparedEventBatch:
     events: tuple[EventSpecification, ...]
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "events", tuple(self.events))
+        if not isinstance(self.emitter, EventEmitter):
+            raise TypeError("emitter must be an EventEmitter.")
+        try:
+            events = tuple(self.events)
+        except TypeError as exc:
+            raise TypeError("events must be an iterable of EventSpecification values.") from exc
+        if not events:
+            raise ValueError("PreparedEventBatch requires at least one event specification.")
+        if any(not isinstance(event, EventSpecification) for event in events):
+            raise TypeError("events must contain only EventSpecification values.")
+        object.__setattr__(self, "events", events)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class CommitResult:
     """Immutable result of an all-or-nothing event commit."""
 
     committed: bool
     events: tuple[ExecutionEvent, ...] = ()
     rejection_reason: str | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.committed, bool):
+            raise TypeError("committed must be a bool.")
+        try:
+            events = tuple(self.events)
+        except TypeError as exc:
+            raise TypeError("events must be an iterable of ExecutionEvent values.") from exc
+        if any(not isinstance(event, ExecutionEvent) for event in events):
+            raise TypeError("events must contain only ExecutionEvent values.")
+        if self.committed:
+            if self.rejection_reason is not None:
+                raise ValueError("A committed result cannot have a rejection reason.")
+        elif events or not isinstance(self.rejection_reason, str) or not self.rejection_reason.strip():
+            raise ValueError("A rejected result requires no events and a non-empty rejection reason.")
+        object.__setattr__(self, "events", events)
 
 
 @dataclass(frozen=True)
