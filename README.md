@@ -10,17 +10,19 @@ The first experiment creates one PowerPoint slide from a local text file.
 
 ## Architecture
 
-- **Coordinator:** receives the user's request, calls the agents, records execution events, and verifies the output file.
+- **Coordinator:** receives the request, calls the agents, records execution events, and only reports success after independent artifact verification.
 - **Content Agent:** extracts a title, the first prose paragraph, and explicitly marked list items from a UTF-8 text file.
 - **PowerPoint Agent:** validates structured slide content, creates one slide through PowerPoint COM, saves a `.pptx`, and returns execution evidence.
+- **Verification Agent:** independently inspects the saved OOXML package and checks its integrity, slide count, title, and body against the expected content. It is deterministic and does not use a language model.
 
-The three components run as independent processes and communicate through local HTTP using JSON. The agents contain their specialized logic; the coordinator orchestrates but does not perform those tasks itself.
+The agents run as independent processes and communicate through local HTTP using JSON. Each agent owns its specialized logic; the coordinator orchestrates the workflow.
 
 ## Current implementation status
 
 - **Content Agent:** implemented in CLI and HTTP server modes. Its extraction behavior is deterministic and does not summarize or rewrite text semantically.
-- **PowerPoint Agent:** implemented in CLI and HTTP server modes. PowerPoint COM execution has been verified locally with Microsoft PowerPoint 2013: it created and saved a slide, and opened the resulting presentation. Existing output files are never overwritten; choose a new output path for each run.
-- **Coordinator:** implemented. It checks agent health, delegates extraction, passes the structured result to PowerPoint, verifies that the output file exists and is non-empty, and records events and durations in `logs/coordinator.jsonl`.
+- **PowerPoint Agent:** implemented in CLI and HTTP server modes. PowerPoint COM execution has been verified locally with Microsoft PowerPoint 2013. Existing output files are never overwritten; choose a new output path for each run.
+- **Verification Agent:** implemented in CLI and HTTP server modes. It reads the saved `.pptx` package independently, validates ZIP integrity and OOXML relationships, checks that exactly one slide exists, and compares the extracted title and body with the expected content.
+- **Coordinator:** checks the health of all three agents, delegates extraction and slide creation, requests artifact verification, and reports success only when verification passes. Events and durations are recorded in `logs/coordinator.jsonl`.
 - **Inter-process communication:** implemented with the Python standard library HTTP server and JSON requests. Services bind to `127.0.0.1` by default.
 
 ## Requirements
@@ -56,18 +58,27 @@ python -m agents.powerpoint_agent.main --serve
 
 It listens on `http://127.0.0.1:8766`.
 
-**Terminal 3 — Coordinator:**
+**Terminal 3 — Verification Agent:**
+
+```powershell
+python -m agents.verification_agent.main --serve
+```
+
+It listens on `http://127.0.0.1:8767`.
+
+**Terminal 4 — Coordinator:**
 
 ```powershell
 python -m coordinator.main examples/informe.txt --output output/resultado-coordinado.pptx
 ```
 
-The coordinator executes the complete flow. On success, it prints a JSON report and PowerPoint opens the generated presentation. The coordinator also appends structured events to `logs/coordinator.jsonl`.
+The coordinator executes the complete flow. On success, it prints a JSON report including the verification checks, and PowerPoint opens the generated presentation. The coordinator also appends structured events to `logs/coordinator.jsonl`.
 
 Optional coordinator arguments:
 
 - `--content-agent-url` — Content Agent base URL (default `http://127.0.0.1:8765`).
 - `--powerpoint-agent-url` — PowerPoint Agent base URL (default `http://127.0.0.1:8766`).
+- `--verification-agent-url` — Verification Agent base URL (default `http://127.0.0.1:8767`).
 - `--timeout` — HTTP timeout in seconds (default `120`).
 - `--log` — execution log path (default `logs/coordinator.jsonl`).
 
@@ -75,7 +86,7 @@ Stop each server with `Ctrl+C` in its terminal.
 
 ## Run agents individually
 
-The original command-line modes remain available.
+The command-line modes remain available.
 
 ```powershell
 python -m agents.content_agent.main examples/informe.txt
@@ -96,10 +107,12 @@ The unit tests do not require PowerPoint because COM automation is not invoked b
 
 The prototype currently supports one operation: create one slide containing a title and text derived from a local text file.
 
-No language model is required. Deterministic behavior makes delegation, communication, execution, and verification observable as separate steps.
+No language model is required. Deterministic behavior makes interpretation, delegation, execution, and verification observable as separate steps.
+
+The Verification Agent validates the saved file's package structure and text content. It does not verify visual layout, rendering fidelity, or the live state of the PowerPoint window.
 
 The prototype does not include dynamic agent discovery, autonomous task negotiation, shared memory, learning, general-purpose planning, or execution across multiple computers.
 
 ## Guiding principle
 
-Keep the coordinator and specialized agents sufficiently independent that agents can later be replaced, extended, or combined without redesigning the entire experiment. Implementation details may evolve as the experiment provides evidence.
+Keep the coordinator and specialized agents sufficiently independent that agents can later be replaced, extended, or combined without redesigning the entire experiment. Use formal messages for execution and independently observable evidence for verification.
