@@ -257,7 +257,7 @@ Current validation covers:
 
 A `ValidationResult` contains `valid`, `errors`, `warnings`, and `plan`. Each error or warning is a `ValidationIssue` with a stable `code`, a plan-relative `path`, and a human-readable `message`. The validated `plan` is returned only when there are no errors; otherwise it is `null`. The current implementation emits no warnings because no warning conditions have been defined.
 
-The validator does not consult the implementation registry and does not determine whether an implementation is registered, configured, or currently available. Those checks belong to the availability assessment. Authorization remains a separate requirement before dispatch; a general authorization mechanism is not part of the initial declarative-plan increment.
+The validator does not consult the implementation registry and does not determine whether an implementation is registered, configured, or currently available. Those checks belong to the availability assessment. It also does not evaluate live preconditions or authorization. The catalog may declare these requirements, but their runtime evaluators belong to the execution lifecycle and are not part of plan validation.
 
 Plan validation checks the structural and semantic coherence of declared preconditions. It does not establish that the current environment already satisfies every precondition.
 
@@ -423,7 +423,7 @@ Each precondition evaluation has one of three outcomes:
 
 Both `not_satisfied` and `unknown` block the operation, but their distinct causes must be recorded. A blocked operation is not executed, the plan stops, prior results are retained, and later operations remain `not_started`. The global status is `precondition_failed`.
 
-No separate precondition-invalidation mechanism is required. Preconditions are evaluated against the current state before each operation. The current `ConditionDefinition` is descriptive; it does not itself provide an executable predicate. A separate, read-only `ConditionEvaluator` evaluates declared conditions against a restricted view of the current runtime context and returns a structured `ConditionEvaluation` with status (`satisfied`, `not_satisfied`, or `unknown`) and supporting evidence. It is separate from the implementation Registry: evaluating a condition does not select, inspect, or invoke an implementation. Each condition result identifies the `plan_operation_id`, `operation_id`, and condition identifier, and retains sanitized evidence and an optional reason. The `precondition_results` collection groups these evaluations by operation instance. The evaluator receives the declared condition and a read-only view of the relevant execution context; it cannot mutate context or invoke implementations. A condition must not be treated as satisfied merely because it is declared. The mapping from condition definitions to concrete checks and evidence sources remains provider- or domain-specific. The evaluator has a bounded time allowance; timeout, execution error, malformed output, or insufficient evidence yields `unknown`, unless independent evidence positively establishes `not_satisfied`. Diagnostic output is sanitized under the sensitive-data rules.
+No separate precondition-invalidation mechanism is required. Preconditions are evaluated against the current state before each operation. The current Python `ConditionDefinition` is descriptive and contains only a description; it does not itself provide an executable predicate or a stable condition identifier. The conceptual contract assigns each declared condition a stable `condition_id`, so evidence and results remain traceable if declaration order changes. A separate, read-only `ConditionEvaluator` evaluates each declared condition against the current operation and a restricted view of relevant execution context. It returns a `ConditionEvaluation` containing `plan_operation_id`, `operation_id`, `condition_id`, status (`satisfied`, `not_satisfied`, or `unknown`), sanitized evidence, and an optional reason. It is separate from the implementation Registry: evaluating a condition does not select, inspect, or invoke an implementation. The `PreconditionResult` for an operation contains the aggregate status and the individual condition evaluations. All declared conditions are evaluated in declaration order unless an interruption is acknowledged; an interruption prevents starting further condition evaluations. Aggregation is deterministic: any `not_satisfied` condition makes the aggregate `not_satisfied`; otherwise, any `unknown` makes it `unknown`; otherwise the aggregate is `satisfied`. An operation with no declared preconditions is `satisfied` by definition. Both `not_satisfied` and `unknown` block dispatch. The evaluator receives the declared condition, the current `PlanOperation`, resolved parameters, and a read-only view of relevant environment state; it cannot mutate shared context or invoke implementations. The mapping from condition definitions to concrete checks and evidence sources remains provider- or domain-specific. The evaluator has a bounded time allowance; timeout, execution error, malformed output, or insufficient evidence yields `unknown`, unless independent evidence positively establishes `not_satisfied`. Diagnostic output is sanitized under the sensitive-data rules.
 
 ### 7.3 Execution and verification are separate stages
 
@@ -459,7 +459,7 @@ The allowed `execution_status` values are:
 
 - `succeeded`: execution completed and reported success;
 - `failed`: execution completed and reported failure;
-- `blocked`: the operation was reached but execution did not begin because authorization was `denied` or `unknown`, a precondition was `not_satisfied` or `unknown`, or availability was `unavailable` or `unknown`. The corresponding authorization, precondition, or `AvailabilityResult`, together with a stable error code, identifies the blocking cause;
+- `blocked`: the operation was reached but dispatch did not begin because authorization was `denied` or `unknown`, a precondition was `not_satisfied` or `unknown`, availability was `unavailable` or `unknown`, or an acknowledged interruption stopped readiness evaluation before dispatch. The corresponding result or stable interruption code identifies the blocking cause;
 - `not_started`: the operation was not reached because the plan stopped earlier;
 - `indeterminate`: execution began, but its outcome could not be determined.
 
@@ -553,22 +553,22 @@ A cancellation request received after all required results have already been ver
 
 ### 7.7 Post-interruption follow-up and definitive closure
 
-When cancellation or timeout is acknowledged, the coordinator determines whether any operation has unresolved execution or verification work that may affect the plan outcome. An execution response is pending when an invocation has been dispatched but no terminal `InvocationResponse` or equivalent outcome has been received. Verification is pending when an operation may have produced effects but its required result has not yet been conclusively assessed. A received execution response therefore does not, by itself, resolve pending verification.
+When cancellation or timeout is acknowledged, the coordinator determines whether any operation has unresolved readiness evaluation, execution, or verification work. A readiness evaluation is pending when an authorization evaluator, condition evaluator, or availability probe has started but has not returned a terminal result. An execution response is pending when an invocation has been dispatched but no terminal `InvocationResponse` or equivalent outcome has been received. Verification is pending when an operation may have produced effects but its required result has not yet been conclusively assessed. A received execution response therefore does not, by itself, resolve pending verification.
 
-If either kind of work remains pending, the record enters a bounded follow-up period:
+If any of these kinds of work remains pending, the record enters a bounded follow-up period:
 
 - `follow_up_started_at` records the start of that period.
 - `follow_up_deadline` records its deadline, calculated using coordinator configuration.
-- During the period, late execution outcomes and additional verification evidence for already-started operations may be accepted and recorded.
+- During the period, late results from readiness evaluations already in progress, execution outcomes, and additional verification evidence for already-started operations may be accepted and recorded. A late readiness result is recorded but never permits the interrupted plan to advance to another readiness stage or dispatch.
 - No new plan operations or implementation invocations are initiated after interruption acknowledgement. Verification may be initiated or completed for operations that had already been started, including when a late execution outcome first makes verification possible. Such verification is limited to determining the effects of those existing operations; it cannot authorize further plan progress.
-- If all pending execution outcomes and required verifications are resolved before the deadline, the record may close immediately.
-- If the deadline expires first, unresolved execution outcomes are recorded as `indeterminate` and unresolved applicable verifications as `not_verifiable`. No further outcomes or evidence are accepted into that execution record after closure.
+- If all pending readiness evaluations, execution outcomes, and required verifications are resolved before the deadline, the record may close immediately.
+- If the deadline expires first, unresolved readiness evaluations are recorded as `unknown`, unresolved execution outcomes as `indeterminate`, and unresolved applicable verifications as `not_verifiable`. No further outcomes or evidence are accepted into that execution record after closure.
 
-If no operation has unresolved execution or verification work when interruption is acknowledged, no follow-up period is needed and the record may close immediately.
+If no operation has unresolved readiness evaluation, execution, or verification work when interruption is acknowledged, no follow-up period is needed and the record may close immediately.
 
 The follow-up duration is coordinator configuration, not plan content. Its exact value and configuration mechanism remain open.
 
-A record is definitively closed only when there is no pending work within the permitted follow-up scope, either because all such work was resolved or because the follow-up deadline expired and unresolved items were finalized as `indeterminate` or `not_verifiable`. At closure, the coordinator determines the definitive global status and sets `finished_at`.
+A record is definitively closed only when there is no pending work within the permitted follow-up scope, either because all such work was resolved or because the follow-up deadline expired and unresolved items were finalized as `unknown`, `indeterminate`, or `not_verifiable`, as applicable. At closure, the coordinator determines the definitive global status and sets `finished_at`.
 
 The record is open while `finished_at` is null. Its global `status` may change while open as new evidence arrives. Once `finished_at` is set, the record and its status are immutable. No separate `is_final` field is required.
 
@@ -580,9 +580,11 @@ The `events` collection preserves the chronological sequence of significant occu
 
 - record creation and entry into `running`;
 - plan validation;
-- each per-operation authorization outcome, including whether policy or explicit user consent supplied the decision;
-- precondition evaluations and their three-valued outcomes;
+- authorization evaluation start and completion for each operation;
+- each per-operation authorization outcome, including policy and consent components;
+- precondition evaluation start and completion, including individual condition outcomes and the aggregate result;
 - each per-operation availability outcome;
+- readiness-stage start and completion;
 - operation start and completion;
 - verification start and completion;
 - cancellation request, withdrawal, and acknowledgement;
@@ -602,11 +604,11 @@ The operation contract must make relevant effects, scope, persistence, reversibi
 
 Authorization combines established policies with explicit user consent when required by the operation's declared requirements. Policies may permit or prohibit actions for relevant operations, resources, actors, and contexts. Required consent must be an explicit approval of the particular operation and its disclosed scope. Consent is not inferred from silence, from a broader task request, or from approval of another operation. User consent cannot override a policy prohibition.
 
-The evaluator returns `authorized`, `denied`, or `unknown`. Only `authorized` permits the lifecycle to continue. Each `AuthorizationResult` identifies `plan_operation_id` and `operation_id`, and records the combined status, policy outcome (`permitted`, `prohibited`, or `unknown`), consent outcome (`not_required`, `approved`, `denied`, or `unknown`), sanitized evidence, and an optional reason. The `authorization_results` collection retains one result for each operation whose authorization evaluation was reached. A missing consent response is `unknown`, not approval. `denied` and `unknown` block the operation and produce the global outcome `authorization_failed`, while retaining their distinct reasons in the per-operation authorization result. A blocked operation is not passed to precondition evaluation, Availability, or Dispatcher.
+The evaluator returns `authorized`, `denied`, or `unknown`. Only `authorized` permits the lifecycle to continue. Policy evaluation aggregates all applicable rules: any prohibition yields `prohibited`; otherwise, any unresolved applicable rule yields `unknown`; only when all applicable rules permit the action is the policy outcome `permitted`. If policy outcome is `prohibited`, consent is not requested and cannot override it. Consent is requested only when policy permits and the operation declares that explicit consent is required. The combined authorization status is `denied` if policy prohibits or consent is explicitly denied; it is `unknown` if policy is unknown or required consent remains unknown; it is `authorized` only when policy permits and consent is either not required or approved. Each `AuthorizationResult` identifies `plan_operation_id` and `operation_id`, and records the combined status, policy outcome (`permitted`, `prohibited`, or `unknown`), consent outcome (`not_required`, `approved`, `denied`, or `unknown`), sanitized evidence, and an optional reason. The `authorization_results` collection retains one result for each operation whose authorization evaluation was reached. A missing consent response is `unknown`, not approval. `denied` and `unknown` block the operation and produce the global outcome `authorization_failed`, while retaining their distinct reasons in the per-operation authorization result. A blocked operation is not passed to precondition evaluation, Availability, or Dispatcher.
 
 Authorization is evaluated immediately before preconditions, then availability, dispatch, execution, and verification. A new operation always receives a new authorization evaluation, including when its requirements appear identical to those of an earlier operation. If relevant parameters, target, effects, or context change before dispatch, the authorization decision must be evaluated against the changed operation scope rather than reused.
 
-The policy source, consent interaction mechanism, actor identity model, and concrete authorization evaluator interface remain open technical decisions. Authorization evaluation is bounded; timeout, evaluator error, malformed output, or insufficient evidence yields `unknown`. Its diagnostics and persisted evidence follow the sensitive-data handling rules.
+The `AuthorizationEvaluator` is a logical collaborator separate from the implementation Registry and Availability. It receives an authorization request containing the operation-instance identity, semantic operation identity, resolved parameters, declared authorization requirements, and declared effects, together with a restricted authorization-context view and a bounded time allowance. It returns one `AuthorizationResult`; it does not dispatch or mutate the environment. The evaluator applies policy first and requests explicit consent only if policy permits and consent is required. The policy source, consent interaction mechanism, actor identity model, and concrete Python protocol remain open technical decisions. Authorization evaluation is bounded; timeout, evaluator error, malformed output, or insufficient evidence yields `unknown`. Its diagnostics and persisted evidence follow the sensitive-data handling rules.
 
 ## 9. Context, evidence, and execution records
 
@@ -683,7 +685,7 @@ The existing `agents/` and `shared/` boundaries remain unchanged. Agent communic
 
 ### 11.1 Module contracts and dependency boundaries
 
-The coordinator modules interact through explicit inputs and outputs. The contracts below include the initial Python-level interfaces for RuntimeContext, implementation definitions, and availability assessment; they do not prescribe persistence mechanisms or concrete provider-specific adapter implementations.
+The coordinator modules interact through explicit inputs and outputs. The contracts below include the initial Python-level interfaces for RuntimeContext, implementation definitions, and availability assessment. Authorization and condition evaluation are defined as logical collaborators, but their Python protocols and concrete provider-specific implementations remain to be designed.
 
 | Module | Input | Output or responsibility |
 |---|---|---|
@@ -691,8 +693,10 @@ The coordinator modules interact through explicit inputs and outputs. The contra
 | `catalog` | Operation identifier | Returns the corresponding `OperationDefinition`, if defined. |
 | `validator` | Complete plan | Returns a `ValidationResult` containing validity, errors, warnings, and the validated plan when valid. The current increment validates literal parameters only. |
 | `availability` | Current plan operation, implementation registry, and the plan execution's immutable runtime context | Validates and normalizes each candidate's configuration, builds restricted context views, evaluates every declared candidate for the operation about to be dispatched, and returns an operation-level `AvailabilityResult`. It does not select or invoke implementations. |
+| `authorization evaluator` (logical collaborator) | Current plan operation, resolved parameters, declared authorization requirements and effects, restricted authorization context | Evaluates applicable policies and any required explicit consent; returns one operation-scoped `AuthorizationResult`. It does not access the implementation Registry or dispatch. |
+| `condition evaluator` (logical collaborator) | Current plan operation, one `ConditionDefinition`, resolved parameters, restricted read-only environment context | Evaluates one declared condition and returns a `ConditionEvaluation`. It does not access the implementation Registry, mutate context, or dispatch. |
 | `dispatcher` | Plan operation, availability result, resolved parameters | Selects only an `available` candidate according to the explicit-priority policy, invokes it through its invoker, and returns an `InvocationResponse` or a sanitized indeterminate dispatch outcome. If no candidate is available, invokes nothing. It does not create or update `OperationResult`. |
-| `executor` | Plan and the plan execution's immutable runtime context | Coordinates validation, per-operation availability assessment, sequential dispatch, reference resolution, stopping conditions, and final execution state; returns an `ExecutionRecord`. |
+| `executor` | Plan, runtime context, and evaluator collaborators | Coordinates validation, per-operation authorization, precondition and availability evaluation, sequential dispatch, reference resolution, interruption handling, stopping conditions, and final execution state; returns an `ExecutionRecord`. |
 | `execution_record` | Execution events, results, evidence, and state changes | Maintains the execution record; it does not decide what to execute. |
 | `implementations.registry` | Implementation identifier | Returns the corresponding `ImplementationDefinition`, if registered; provides the common candidate definitions used by Availability and Dispatcher, including priority and the optional availability probe. |
 | `adapters.http` | Agent-specific request data | Performs HTTP communication and returns the agent response in the adapter contract. |
@@ -703,13 +707,13 @@ The following dependency boundaries apply:
 - `validator` consults `catalog`, but does not consult the implementation registry.
 - `availability` consults the implementation registry and runtime context to assess registration and contextual readiness; it evaluates every candidate and does not select or invoke implementations.
 - `dispatcher` consults the same registry to resolve the selected implementation and its adapter.
-- `executor` coordinates validation, per-operation availability assessment, dispatcher, and the execution record.
+- `executor` coordinates validation, the authorization and condition evaluators, per-operation availability assessment, dispatcher, interruption control, and the execution record.
 - `execution_record` stores information and exposes record updates; it does not depend on or control the executor.
 - The HTTP adapter encapsulates transport details and agent-specific request/response translation. Other coordinator modules do not depend on HTTP endpoints or transport details.
 
 The validator checks that catalog entries exist and that their declared implementation references are structurally valid according to the catalog definition. It does not establish that those implementations are registered or usable. Availability performs those environment-dependent checks. This separation avoids duplicating registry knowledge in the validator.
 
-Authorization remains conceptually distinct from technical capability and availability. The architecture requires applicable authorization before dispatch, but a dedicated authorization module or mechanism has not been designed or implemented in this initial increment.
+Authorization and precondition evaluation are separate logical collaborators in the execution lifecycle. They are independent of the implementation Registry and Availability. Their contracts are described in sections 7 and 8, but no runtime evaluator, policy source, consent interface, or condition-check implementation exists yet. Their eventual Python module placement remains an implementation decision; this update does not add files or change the approved physical organization.
 
 ## 12. Relationship to the current implementation
 
@@ -740,7 +744,9 @@ The initial workflow has been executed successfully in the owner's Windows envir
 - implementation registry and candidate-level contextual availability assessment;
 - availability aggregation and explicit-priority dispatch selection;
 - operation-level verification as a distinct stage based on `OperationDefinition.verification`;
-- general authorization evaluation.
+- runtime authorization evaluation and explicit-consent handling;
+- runtime precondition evaluation;
+- operation-level readiness orchestration and interruption-aware follow-up.
 
 The current `SlideContent` and agent request/response contracts are specific to the first PowerPoint experiment. They must not be mistaken for the final general-purpose operation or plan model.
 
