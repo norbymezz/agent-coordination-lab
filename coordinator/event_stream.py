@@ -102,10 +102,14 @@ class ExecutionEvent:
 
 @dataclass(frozen=True)
 class EventSpecification:
-    """Caller-supplied event content without stream-assigned metadata."""
+    """Caller-supplied immutable event content without stream-assigned metadata."""
 
     event_type: str
     data: Mapping[str, Any]
+
+    def __post_init__(self) -> None:
+        if isinstance(self.data, Mapping):
+            object.__setattr__(self, "data", _freeze(self.data))
 
 
 @dataclass(frozen=True)
