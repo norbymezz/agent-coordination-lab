@@ -208,12 +208,17 @@ class ExecutionRecordState:
             value = getattr(self, name)
             if value is not None:
                 _validate_timestamp(value, name)
-        if self.status not in {"pending", "running", *_TERMINAL_STATUSES}:
+        if not isinstance(self.status, str) or self.status not in {
+            "pending", "running", *_TERMINAL_STATUSES
+        }:
             raise ValueError(f"Unsupported execution status: {self.status}.")
-        if self.validation_result is not None and not isinstance(
-            self.validation_result, ValidationResultSnapshot
-        ):
-            raise TypeError("validation_result must be a ValidationResultSnapshot or None.")
+        if self.validation_result is not None:
+            if not isinstance(self.validation_result, ValidationResultSnapshot):
+                raise TypeError(
+                    "validation_result must be a ValidationResultSnapshot or None."
+                )
+            if not _is_deeply_immutable(self.validation_result):
+                raise TypeError("validation_result must be deeply immutable.")
         if self.validated_plan is not None:
             plan = tuple(self.validated_plan)
             if any(not isinstance(item, ValidatedPlanOperation) for item in plan):
