@@ -369,11 +369,11 @@ class EventStream:
         with self._lock:
             self._closed = True
 
-    def commit(self, *items: PreparedEventBatch) -> CommitResult:
-        """Validate and publish all supplied event batches atomically.
+    def commit(self, *items: Any) -> CommitResult:
+        """Validate and atomically publish state transitions and event batches.
 
-        This first increment supports event-only batches. State transitions will
-        be added in the subsequent integration increment.
+        All validation and construction happens while holding the shared run
+        lock and before the first observable reference is replaced.
         """
         with self._lock:
             if self._closed:
@@ -381,19 +381,89 @@ class EventStream:
             if not items:
                 return CommitResult(False, rejection_reason="empty_batch")
 
-            prepared: list[tuple[EventEmitter, EventContract, str, Mapping[str, Any]]] = []
+            # Phase 1: validate outer item structure and event collection shape.
+            # Keep normalized tuples local; no transaction-managed state changes.
+            normalized: list[tuple[str, Any, tuple[Any, ...]]] = []
             for item in items:
-                if not isinstance(item, PreparedEventBatch):
-                    return CommitResult(False, rejection_reason="invalid_commit_item")
-                if not item.events:
-                    return CommitResult(False, rejection_reason="empty_batch")
-                emitter = item.emitter
-                if not self._is_registered_emitter(emitter):
-                    return CommitResult(False, rejection_reason="invalid_emitter")
-
-                for specification in item.events:
-                    if not isinstance(specification, EventSpecification):
+                if isinstance(item, PreparedTransition):
+                    try:
+                        cell = item.state_cell
+                        emitter = item.emitter
+                        events = tuple(item.events)
+                    except (AttributeError, TypeError):
+                        return CommitResult(False, rejection_reason="invalid_prepared_transition")
+                    if not isinstance(events, tuple):
+                        return CommitResult(False, rejection_reason="invalid_prepared_transition")
+                    if any(not isinstance(specification, EventSpecification) for specification in events):
                         return CommitResult(False, rejection_reason="invalid_event_specification")
+                    normalized.append(("transition", item, events))
+                elif isinstance(item, PreparedEventBatch):
+                    try:
+                        emitter = item.emitter
+                        events = tuple(item.events)
+                    except (AttributeError, TypeError):
+                        return CommitResult(False, rejection_reason="invalid_prepared_event_batch")
+                    if not events:
+                        return CommitResult(False, rejection_reason="empty_batch")
+                    if any(not isinstance(specification, EventSpecification) for specification in events):
+                        return CommitResult(False, rejection_reason="invalid_event_specification")
+                    normalized.append(("event_batch", item, events))
+                else:
+                    return CommitResult(False, rejection_reason="invalid_commit_item")
+
+            # Phase 2: one transition per StateCell identity.
+            seen_cells: set[int] = set()
+            for kind, item, _ in normalized:
+                if kind != "transition":
+                    continue
+                cell = item.state_cell
+                if isinstance(cell, StateCell):
+                    identity = id(cell)
+                    if identity in seen_cells:
+                        return CommitResult(False, rejection_reason="duplicate_state_cell")
+                    seen_cells.add(identity)
+
+            # Phase 3: validate cell registration and emitter capabilities.
+            registrations: dict[int, _StateCellRegistration] = {}
+            for kind, item, _ in normalized:
+                if kind == "transition":
+                    cell = item.state_cell
+                    emitter = item.emitter
+                    if not isinstance(cell, StateCell):
+                        return CommitResult(False, rejection_reason="invalid_state_cell")
+                    registration = self._state_cells.get(id(cell))
+                    if registration is None or registration.cell is not cell:
+                        return CommitResult(False, rejection_reason="state_cell_not_registered")
+                    if registration.run_id != self._run_id or cell._lock is not self._lock:
+                        return CommitResult(False, rejection_reason="state_cell_run_mismatch")
+                    if (
+                        not self._is_registered_emitter(emitter)
+                        or registration.emitter is not emitter
+                        or emitter._source != registration.owner
+                    ):
+                        return CommitResult(False, rejection_reason="state_cell_emitter_mismatch")
+                    registrations[id(cell)] = registration
+                else:
+                    emitter = item.emitter
+                    if not self._is_registered_emitter(emitter):
+                        return CommitResult(False, rejection_reason="invalid_emitter")
+
+            # Phase 4: validate optimistic state references and exact state types.
+            for kind, item, _ in normalized:
+                if kind != "transition":
+                    continue
+                cell = item.state_cell
+                registration = registrations[id(cell)]
+                if cell._state is not item.expected_state:
+                    return CommitResult(False, rejection_reason="stale_state")
+                if type(item.new_state) is not registration.state_type:
+                    return CommitResult(False, rejection_reason="invalid_state_type")
+
+            # Phase 5: validate event contracts/data in deterministic caller order.
+            prepared_events: list[tuple[EventEmitter, EventContract, str, Mapping[str, Any]]] = []
+            for kind, item, specifications in normalized:
+                emitter = item.emitter
+                for specification in specifications:
                     event_type = specification.event_type
                     if not isinstance(event_type, str) or not event_type.strip():
                         return CommitResult(False, rejection_reason="invalid_event_type")
@@ -402,22 +472,24 @@ class EventStream:
                         return CommitResult(False, rejection_reason="unknown_event_type")
                     if emitter._source not in contract.allowed_sources:
                         return CommitResult(False, rejection_reason="emitter_not_authorized")
-                    if not isinstance(specification.data, Mapping):
+                    data = specification.data
+                    if not isinstance(data, Mapping):
                         return CommitResult(False, rejection_reason="invalid_event_data")
                     try:
-                        frozen_data = _freeze(specification.data)
+                        frozen_data = _freeze(data)
                         if contract.validator is not None:
                             validation = contract.validator(frozen_data)
                             if validation is False:
-                                raise ValueError("Contract validation returned false.")
+                                return CommitResult(False, rejection_reason="invalid_event_data")
                     except (TypeError, ValueError):
                         return CommitResult(False, rejection_reason="invalid_event_data")
-                    prepared.append((emitter, contract, event_type, frozen_data))
+                    prepared_events.append((emitter, contract, event_type, frozen_data))
 
-            # Build every event and the replacement history before publication.
+            # Phase 6: construct every canonical event, replacement history, and
+            # success result before publication. Sequence numbers are provisional.
             created: list[ExecutionEvent] = []
             first_sequence = len(self._events) + 1
-            for offset, (emitter, contract, event_type, frozen_data) in enumerate(prepared):
+            for offset, (emitter, contract, event_type, frozen_data) in enumerate(prepared_events):
                 timestamp = self._clock()
                 _validate_timestamp(timestamp)
                 created.append(
@@ -434,7 +506,22 @@ class EventStream:
 
             committed_events = tuple(created)
             replacement_history = self._events + committed_events
+            result = CommitResult(True, events=committed_events)
 
-            # Publication phase: reference replacement only.
+            # Retain old state references through lock release so finalizers
+            # cannot run during the publication sequence.
+            previous_states = tuple(
+                item.state_cell._state
+                for kind, item, _ in normalized
+                if kind == "transition"
+            )
+
+            # Publication phase: plain reference assignments only.
+            for kind, item, _ in normalized:
+                if kind == "transition":
+                    item.state_cell._state = item.new_state
             self._events = replacement_history
-            return CommitResult(True, events=committed_events)
+
+        # Keep previous state objects alive until after the shared lock releases.
+        del previous_states
+        return result
