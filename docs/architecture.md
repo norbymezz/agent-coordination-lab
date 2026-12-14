@@ -214,6 +214,8 @@ Cancellation may be requested externally for a specific execution, identified by
 
 When a cancellation request is received, the system records a `cancellation_requested` event with its timestamp. The executor checks for pending cancellation before starting each operation. When it detects the request, it records `cancellation_acknowledged`, does not start further operations, and retains all results and evidence collected so far.
 
+A cancellation request may be withdrawn while it is still pending recognition by the executor. Withdrawal is no longer possible once the executor has acknowledged the request. If withdrawal and acknowledgement race, the system must establish a single ordering between them so that only the event that takes effect first determines the outcome.
+
 An operation already in progress is not assumed to be immediately interruptible. The system does not forcibly interrupt it as part of this initial behavior. If its completion can be observed, its result is recorded; otherwise, its outcome is recorded as indeterminate. The exact representation of an indeterminate operation outcome and any technical interruption mechanism remain open.
 
 ### 7.5 Timeouts
