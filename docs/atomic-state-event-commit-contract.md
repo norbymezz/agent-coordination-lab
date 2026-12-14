@@ -30,9 +30,9 @@ A StateCell contains one reference to a complete immutable state value. A transi
 
 The logical owner is identified by a typed role, initially `execution_record` or `execution_control`. Registration binds the cell to that owner, one emitter authorized for that owner, and one immutable `run_id`. EventStream retains the registered object identities and validates the exact cell/emitter association during commit; matching a role name alone is insufficient. This binding cannot be reassigned.
 
-ExecutionRecord and ExecutionControl have separate StateCells and share the synchronization boundary administered by their per-run EventStream.
+ExecutionRecord and ExecutionControl have separate StateCells and share the synchronization boundary administered by their per-run EventStream. Each component retains a reference to that same EventStream so its compatibility methods can submit prepared transitions for commit. The EventStream is created first; component registration creates the StateCell and binds its owner, authorized emitter, and immutable `run_id`. A component may request a commit but cannot publish a state replacement itself.
 
-The complete ExecutionRecord state groups its execution status, creation/start/finish timestamps, validation snapshot, validated plan and its signature, operation identifiers, authorization/precondition/availability results, operation results, verification results, and follow-up timing data. The complete ExecutionControl state groups its control state, interruption cause and sequence, pending request identifier, request statuses, and scope-closed flag. Values and nested collections must be immutable snapshots. The run identity and injected collaborators (such as the control clock) are construction/binding metadata, not mutable state. Component event collections are not stored as independent histories: public typed event views are projections of the canonical EventStream history.
+The complete ExecutionRecord state groups its execution status, creation/start/finish timestamps, validation snapshot, validated plan and its signature, operation identifiers, authorization/precondition/availability results, operation results, verification results, and follow-up timing data. The complete ExecutionControl state groups its control state, interruption cause and sequence, pending request identifier, request statuses, scope-closed flag, and the active deadline data needed to determine the applicable plan, operation, or follow-up time budget. Remaining time is derived when constructing `ExecutionControlView` from the stored deadline/scope data and the injected clock; it is not stored as a separately mutable countdown. Deadline selection and view construction must respect the shared synchronization boundary. Values and nested collections must be immutable snapshots. The run identity and injected collaborators (such as the control clock) are construction/binding metadata, not mutable state. Component event collections are not stored as independent histories: public typed event views are projections of the canonical EventStream history.
 
 A PreparedTransition must use an emitter registered for the same `run_id` and bound to the component that owns its StateCell. EventStream validates this relationship during commit. A valid emitter for another component, another run, or an unrelated event source cannot authorize a transition on that StateCell. A mismatch in StateCell ownership or `run_id` is an expected commit rejection and leaves all state, history, and sequence values unchanged.
 
@@ -61,6 +61,19 @@ Preparation performs the component's domain validation and computes the complete
 The expected-state reference provides optimistic conflict detection and is compared by object identity (`is`), not structural equality. If another transition has replaced the StateCell after preparation, the prepared transition is stale and must be rejected rather than silently applied over the newer state.
 
 A commit batch must not contain more than one transition for the same StateCell. Components that need to combine several internal changes must prepare one complete transition for that cell.
+
+### Preparation result and component APIs
+
+Each state-owning component exposes a `prepare_*` operation for every existing operation that changes its state. Read-only operations do not need preparation methods. A preparation method receives the same functional arguments as the corresponding existing operation and always returns an immutable `PreparationResult`; it performs domain validation and builds the complete replacement state and ordered event specifications, but does not mutate observable state, publish events, or consume sequence numbers.
+
+`PreparationResult` has two mutually exclusive outcomes:
+
+- prepared: contains one `PreparedTransition` and no rejection reason;
+- rejected: contains no transition and a stable component-defined rejection code.
+
+The result must not represent both outcomes, or neither. The concrete Python representation (for example, a frozen dataclass with validated invariants or a discriminated union) remains an implementation decision. Rejection codes identify functional/domain reasons and are distinct from `CommitResult.rejection_reason`, which identifies transaction-boundary rejection.
+
+Existing public mutating methods remain as compatibility façades. Internally they call the corresponding `prepare_*` method and, when preparation succeeds, submit the transition to their associated per-run `EventStream.commit()`. They do not publish state or events directly. Their existing public signatures, return types, and error behavior are preserved wherever compatible with the transaction contract; any incompatibility must be identified explicitly rather than silently changing callers' expectations. This façade path commits one transition at a time, while the future Executor may call preparation methods directly and submit multiple prepared transitions together in one commit.
 
 ## 4. Event construction and canonical representation
 
