@@ -271,7 +271,41 @@ In particular, the following remain outside the initial agreed scope unless sepa
 
 The initial linear-plan constraint takes precedence over broader planning possibilities described in the reference project.
 
-## 11. Relationship to the current implementation
+## 11. Physical organization of the coordinator
+
+The coordinator's logical responsibilities are organized into the following modules and packages:
+
+```text
+coordinator/
+├── main.py
+├── plan.py
+├── catalog.py
+├── validator.py
+├── availability.py
+├── dispatcher.py
+├── executor.py
+├── execution_record.py
+├── implementations/
+│   └── registry.py
+└── adapters/
+    └── http.py
+```
+
+The seven logical modules retain the responsibilities and dependency boundaries defined in the coordinator design:
+
+- `plan.py`: plan and operation representations.
+- `catalog.py`: authoritative operation definitions.
+- `validator.py`: complete plan validation.
+- `availability.py`: contextual implementation availability checks.
+- `dispatcher.py`: implementation resolution and invocation.
+- `executor.py`: sequential plan lifecycle and execution control.
+- `execution_record.py`: execution state, results, evidence, and events.
+
+The `implementations/registry.py` module maintains the common implementation registry used by availability assessment and dispatch. The `adapters/http.py` module encapsulates HTTP communication with the existing agents. `main.py` remains the application entry point and does not absorb the coordinator's execution responsibilities.
+
+The existing `agents/` and `shared/` boundaries remain unchanged. Agent communication contracts stay in `shared/`; coordinator-domain models remain within the coordinator. This is the approved physical organization for the initial declarative-plan increment. It does not introduce additional runtime behavior or change the agreed logical contracts.
+
+## 12. Relationship to the current implementation
 
 **Implemented and verified in the initial experiment:**
 
@@ -298,7 +332,7 @@ The initial workflow has been executed successfully in the owner's Windows envir
 
 The current `SlideContent` and agent request/response contracts are specific to the first PowerPoint experiment. They must not be mistaken for the final general-purpose operation or plan model.
 
-## 12. Reference
+## 13. Reference
 
 Conceptual source adapted from the separate project:
 
