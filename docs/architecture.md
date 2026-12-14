@@ -521,7 +521,7 @@ The global status values are:
 
 The global status summarizes the plan outcome; it is not an inventory of every incident. Individual operation results, verification results, and events preserve all contributing causes.
 
-The definitive global outcome is determined using the following precedence rules:
+A plan that fails validation receives `validation_failed` before entering `running`; no per-operation execution results are created. For executions that pass validation, the definitive global outcome is determined using the following precedence rules:
 
 1. If verification evidence conclusively demonstrates that any required result was not achieved, the outcome is `verification_failed`, regardless of an earlier interruption or other stopping cause.
 2. If every plan operation has its required result verified, the outcome is `success`. An execution report of `failed` does not prevent success when verification independently establishes the intended result.
