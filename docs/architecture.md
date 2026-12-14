@@ -610,6 +610,81 @@ Authorization is evaluated immediately before preconditions, then availability, 
 
 The `AuthorizationEvaluator` is a logical collaborator separate from the implementation Registry and Availability. It receives an authorization request containing the operation-instance identity, semantic operation identity, resolved parameters, declared authorization requirements, and declared effects, together with a restricted authorization-context view and a bounded time allowance. It returns one `AuthorizationResult`; it does not dispatch or mutate the environment. The evaluator applies policy first and requests explicit consent only if policy permits and consent is required. When policy does not permit a decision, consent is not requested and its result is recorded as `not_requested`; when no consent requirement applies, it is `not_required`. The policy source, consent interaction mechanism, actor identity model, and concrete Python protocol remain open technical decisions. Authorization evaluation is bounded; timeout, evaluator error, malformed output, or insufficient evidence yields `unknown`. Its diagnostics and persisted evidence follow the sensitive-data handling rules.
 
+
+### 8.1 Authorization evaluator contract
+
+The authorization evaluator is invoked once for each PlanOperation, after its parameters have been resolved and immediately before precondition evaluation. Its decision applies only to that operation occurrence and the exact action scope represented by its request. It must not reuse a prior operation's decision. A change to the target, resolved parameters, declared effects, actor, or relevant authorization context requires a new evaluation.
+
+The logical synchronous contract is:
+
+```python
+evaluate(
+    request: AuthorizationRequest,
+    timeout_seconds: float,
+) -> AuthorizationResult
+```
+
+timeout_seconds must be positive. The evaluator must honor the supplied budget cooperatively. The coordinator's independent interruption control can acknowledge cancellation or plan timeout while the evaluator is running, but cannot assume that an arbitrary synchronous callable can be forcibly stopped.
+
+AuthorizationRequest is an immutable, operation-scoped input containing:
+
+- plan_operation_id and operation_id;
+- the resolved parameter values for this operation;
+- the complete declared authorization_requirements;
+- the declared effects, including scope, persistence, and reversibility;
+- a restricted, immutable AuthorizationContextView containing only authorization-relevant actor, resource, application, and environment facts.
+
+The view must not expose implementation configuration, the implementation Registry, agent endpoints, credentials, access tokens, or unrelated runtime data. Sensitive identity or policy data is supplied only to the extent required to decide the request and is not copied into diagnostic evidence. The evaluator may consult its configured policy source and, when required, invoke an explicit consent interaction. Such an interaction is limited to obtaining a decision; the evaluator does not execute the requested operation or mutate the target application or resource.
+
+Each AuthorizationRequirement must have a stable requirement_id in addition to its human-readable description. The identifier is the machine-stable key used to associate a requirement with applicable policy rules and to preserve traceability when declaration order changes. The description is explanatory, not an executable policy expression. The evaluator must not infer permission merely by interpreting free text.
+
+The evaluator assesses every declared requirement and returns one aggregate AuthorizationResult for the operation. Its result contains:
+
+- plan_operation_id and operation_id;
+- aggregate status: authorized, denied, or unknown;
+- an ordered requirements collection, with one AuthorizationRequirementResult per declared requirement;
+- an optional sanitized reason code.
+
+Each AuthorizationRequirementResult contains requirement_id, policy_status (permitted, prohibited, or unknown), consent_status (not_required, not_requested, approved, denied, or unknown), sanitized evidence, and an optional stable reason code.
+
+Policy aggregation is fail-closed: any applicable prohibition yields prohibited; otherwise, any unresolved applicable policy yields unknown; only explicit permission from all applicable policy checks yields permitted. No matching rule or missing policy data is unknown, unless the policy source explicitly defines an applicable permissive baseline. Consent is requested only when policy permits and the requirement declares it necessary. If policy is prohibited or unknown, consent is not_requested; if consent is not required, it is not_required. A missing or inconclusive consent response is unknown, never approval. Consent cannot override a policy prohibition.
+
+The aggregate authorization status is denied if any requirement is prohibited or explicitly denied by consent; otherwise it is unknown if any requirement or required consent is unknown; otherwise it is authorized. An operation with no declared authorization requirements is not exempt from applicable policy checks: the policy source must still establish permission, including through an explicitly configured permissive baseline, or the result is unknown.
+
+An exception, timeout, malformed response, or insufficient evidence produces unknown, unless valid evidence already establishes a prohibition. The evaluator returns sanitized evidence and stable reason codes only. Raw exception text, credentials, secrets, and sensitive values must not enter the ExecutionRecord. If interruption is acknowledged while evaluation is running, the operation remains blocked; a late result may be recorded during follow-up but cannot authorize progression.
+
+### 8.2 Condition evaluator contract
+
+The condition evaluator assesses one declared precondition at a time. The Executor invokes it for each condition of the current operation, after authorization has succeeded and before Availability begins. This granularity preserves individual evidence and failure reasons, allows bounded evaluation of each condition, and makes interruption between condition checks explicit.
+
+The logical synchronous contract is:
+
+```python
+evaluate(
+    request: ConditionEvaluationRequest,
+    timeout_seconds: float,
+) -> ConditionEvaluation
+```
+
+timeout_seconds must be positive. The evaluator must honor the supplied budget cooperatively. As with authorization, cancellation and plan timeout are controlled independently; a synchronous evaluation is not assumed to be forcibly interruptible.
+
+ConditionEvaluationRequest is an immutable input containing:
+
+- plan_operation_id and operation_id;
+- the ConditionDefinition being evaluated;
+- the current operation's resolved parameters;
+- a restricted, immutable ConditionContextView containing only environment, resource, and application facts relevant to the condition.
+
+The view is read-only and must not expose implementation configuration, credentials, unrelated runtime data, or mutation methods. The evaluator may use configured read-only observation sources to establish current facts, such as file existence, permissions, application availability, or environment properties. It must not create, modify, delete, launch, or otherwise change the resource or application whose state it is checking. It must not consult or invoke implementation candidates.
+
+Each ConditionDefinition must have a stable condition_id in addition to its human-readable description. The identifier is unique within its OperationDefinition and remains stable when the condition's declaration order changes. The description is explanatory; it is not executable code or sufficient evidence by itself. A condition identifier that the evaluator does not recognize, or for which no concrete read-only check is configured, produces unknown. The evaluator must not infer that a condition is satisfied solely from its wording.
+
+A ConditionEvaluation contains plan_operation_id, operation_id, condition_id, status (satisfied, not_satisfied, or unknown), sanitized evidence, and an optional stable reason code. Timeout, evaluator error, malformed output, or insufficient evidence yields unknown, unless independent valid evidence establishes not_satisfied.
+
+The Executor constructs one PreconditionResult per operation. It contains plan_operation_id, operation_id, aggregate status, and the ordered individual ConditionEvaluation results. All declared conditions are evaluated in catalog declaration order even after one returns not_satisfied, so the record preserves the complete assessment; an acknowledged interruption prevents starting further condition evaluations. Aggregation is deterministic: any not_satisfied result makes the aggregate not_satisfied; otherwise, any unknown makes it unknown; otherwise it is satisfied. An operation with no declared preconditions is satisfied by definition and does not require an evaluator call. Both not_satisfied and unknown block Availability and dispatch.
+
+The evaluator is observational only. It does not decide authorization, select an implementation, dispatch an operation, mutate shared context, or update the ExecutionRecord. Its evidence and diagnostics follow the sensitive-data handling rules. If interruption is acknowledged while a condition is being evaluated, no later condition or readiness stage may start. A late result may be recorded during follow-up but cannot resume the plan.
+
 ## 9. Context, evidence, and execution records
 
 Observations are evidence about a particular context and time. They must not be treated as permanently valid. Preconditions are evaluated immediately before each operation against the current state, including changes caused by earlier operations. Result-reference validation and resolution are part of the broader plan model but are not implemented in the current literal-only validator increment.
@@ -681,11 +756,11 @@ The `implementations/registry.py` module maintains the common implementation reg
 
 The existing `agents/` and `shared/` boundaries remain unchanged. Agent communication contracts stay in `shared/`; coordinator-domain models remain within the coordinator. This is the approved physical organization for the initial declarative-plan increment. It does not introduce additional runtime behavior or change the agreed logical contracts.
 
-**Current Python representation:** `Plan`, `PlanOperation`, the operation-catalog contracts, `ValidationIssue`, and `ValidationResult` are represented by frozen dataclasses. `validate_plan` returns a `ValidationResult` and validates literal parameter values against catalog definitions. The catalog's nested contracts use dedicated dataclasses for parameters, result fields, preconditions, effects, authorization requirements, implementation references, and verification. Parameter and result-field primitive types are annotated with the `DataType` literal alias. Collection fields use lists; frozen dataclasses prevent field reassignment but do not make nested collections deeply immutable. This is an implementation choice, not a change to the conceptual contract.
+**Current Python representation:** `Plan`, `PlanOperation`, the operation-catalog contracts, `ValidationIssue`, and `ValidationResult` are represented by frozen dataclasses. `validate_plan` returns a `ValidationResult` and validates literal parameter values against catalog definitions. The catalog's nested contracts use dedicated dataclasses for parameters, result fields, preconditions, effects, authorization requirements, implementation references, and verification. Parameter and result-field primitive types are annotated with the `DataType` literal alias. Collection fields use lists; frozen dataclasses prevent field reassignment but do not make nested collections deeply immutable. The current Python `ConditionDefinition` and `AuthorizationRequirement` contain only descriptions; the stable `condition_id` and `requirement_id` required by the conceptual evaluator contracts have not yet been added to the code. These are documented design requirements, not implemented fields.
 
 ### 11.1 Module contracts and dependency boundaries
 
-The coordinator modules interact through explicit inputs and outputs. The contracts below include the initial Python-level interfaces for RuntimeContext, implementation definitions, and availability assessment. Authorization and condition evaluation are defined as logical collaborators, but their Python protocols and concrete provider-specific implementations remain to be designed.
+The coordinator modules interact through explicit inputs and outputs. The contracts below include the initial Python-level interfaces for RuntimeContext, implementation definitions, and availability assessment. Authorization and condition evaluation have logical request/result contracts, but their Python protocols, context-view representations, and concrete policy or observation providers remain to be implemented.
 
 | Module | Input | Output or responsibility |
 |---|---|---|
@@ -693,10 +768,10 @@ The coordinator modules interact through explicit inputs and outputs. The contra
 | `catalog` | Operation identifier | Returns the corresponding `OperationDefinition`, if defined. |
 | `validator` | Complete plan | Returns a `ValidationResult` containing validity, errors, warnings, and the validated plan when valid. The current increment validates literal parameters only. |
 | `availability` | Current plan operation, implementation registry, and the plan execution's immutable runtime context | Validates and normalizes each candidate's configuration, builds restricted context views, evaluates every declared candidate for the operation about to be dispatched, and returns an operation-level `AvailabilityResult`. It does not select or invoke implementations. |
-| `authorization evaluator` (logical collaborator) | Current plan operation, resolved parameters, declared authorization requirements and effects, restricted authorization context | Evaluates applicable policies and any required explicit consent; returns one operation-scoped `AuthorizationResult`. It does not access the implementation Registry or dispatch. |
-| `condition evaluator` (logical collaborator) | Current plan operation, one `ConditionDefinition`, resolved parameters, restricted read-only environment context | Evaluates one declared condition and returns a `ConditionEvaluation`. It does not access the implementation Registry, mutate context, or dispatch. |
+| `authorization evaluator` (logical collaborator) | Immutable operation-scoped authorization request and restricted authorization context | Evaluates each declared requirement against applicable policy and obtains explicit consent only when required and permitted; returns one `AuthorizationResult` with per-requirement outcomes. It does not access the implementation Registry or dispatch. |
+| `condition evaluator` (logical collaborator) | Immutable condition-evaluation request and restricted read-only context | Evaluates one identified condition using configured read-only observations and returns one `ConditionEvaluation`; it does not access the implementation Registry, mutate context, or dispatch. |
 | `dispatcher` | Plan operation, availability result, resolved parameters | Selects only an `available` candidate according to the explicit-priority policy, invokes it through its invoker, and returns an `InvocationResponse` or a sanitized indeterminate dispatch outcome. If no candidate is available, invokes nothing. It does not create or update `OperationResult`. |
-| `executor` | Plan, runtime context, and evaluator collaborators | Coordinates validation, per-operation authorization, precondition and availability evaluation, sequential dispatch, reference resolution, interruption handling, stopping conditions, and final execution state; returns an `ExecutionRecord`. |
+| `executor` | Plan, runtime context, and evaluator collaborators | Coordinates validation, one authorization result and one aggregate precondition result per operation, per-condition evaluation, Availability, sequential dispatch, reference resolution, interruption handling, stopping conditions, and final execution state; returns an `ExecutionRecord`. |
 | `execution_record` | Execution events, results, evidence, and state changes | Maintains the execution record; it does not decide what to execute. |
 | `implementations.registry` | Implementation identifier | Returns the corresponding `ImplementationDefinition`, if registered; provides the common candidate definitions used by Availability and Dispatcher, including priority and the optional availability probe. |
 | `adapters.http` | Agent-specific request data | Performs HTTP communication and returns the agent response in the adapter contract. |
