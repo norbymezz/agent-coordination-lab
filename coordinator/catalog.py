@@ -112,3 +112,138 @@ class OperationDefinition:
     authorization_requirements: list[AuthorizationRequirement]
     implementations: list[ImplementationReference]
     verification: VerificationDefinition
+
+
+from types import MappingProxyType
+from typing import Mapping
+
+
+OPERATION_CATALOG: Mapping[str, OperationDefinition] = MappingProxyType(
+    {
+        "create_slide_from_text": OperationDefinition(
+            operation_id="create_slide_from_text",
+            description=(
+                "Create one PowerPoint slide from a local UTF-8 text file. "
+                "The first non-empty line becomes the title, the first prose "
+                "paragraph becomes the summary, and explicitly marked list "
+                "items become key points."
+            ),
+            parameters=[
+                ParameterDefinition(
+                    name="input_path",
+                    data_type="string",
+                    required=True,
+                    description="Path to the source UTF-8 text file.",
+                ),
+                ParameterDefinition(
+                    name="output_path",
+                    data_type="string",
+                    required=True,
+                    description=(
+                        "Destination path for the new .pptx file. "
+                        "An existing file is not overwritten."
+                    ),
+                ),
+            ],
+            required_capabilities=[
+                "text_content_extraction",
+                "powerpoint_slide_creation",
+                "pptx_artifact_verification",
+            ],
+            result_schema=ResultSchema(
+                fields=[
+                    FieldDefinition(
+                        name="output_path",
+                        data_type="string",
+                        required=True,
+                        description="Absolute path of the created PowerPoint file.",
+                    ),
+                    FieldDefinition(
+                        name="output_size_bytes",
+                        data_type="integer",
+                        required=True,
+                        description="Size of the saved PowerPoint file in bytes.",
+                    ),
+                ]
+            ),
+            preconditions=Preconditions(
+                environment=[
+                    ConditionDefinition(
+                        "The execution environment is Windows and has Python COM automation support."
+                    )
+                ],
+                resources=[
+                    ConditionDefinition(
+                        "The source text file exists and is readable."
+                    ),
+                    ConditionDefinition(
+                        "The destination file does not already exist."
+                    ),
+                    ConditionDefinition(
+                        "The destination parent directory can be created or written."
+                    ),
+                ],
+                application=[
+                    ConditionDefinition(
+                        "Microsoft PowerPoint is installed and available for COM automation."
+                    )
+                ],
+            ),
+            effects=Effects(
+                state_changes=[
+                    EffectDefinition(
+                        description=(
+                            "A new presentation is created and displayed in an "
+                            "isolated PowerPoint instance."
+                        ),
+                        scope="The PowerPoint application instance used for this operation.",
+                        persistence="The presentation remains open after the file is saved.",
+                        reversibility=(
+                            "The presentation can be closed by the user; this does not "
+                            "remove the saved file."
+                        ),
+                    )
+                ],
+                resource_changes=[
+                    EffectDefinition(
+                        description="Create a new .pptx file at the requested destination.",
+                        scope="The output file and, if necessary, its parent directory.",
+                        persistence="The saved file persists after the operation completes.",
+                        reversibility="The output file can be deleted; a created directory may remain.",
+                    )
+                ],
+            ),
+            authorization_requirements=[
+                AuthorizationRequirement(
+                    "The user or calling process is authorized to read the source file "
+                    "and create the destination file."
+                )
+            ],
+            implementations=[
+                ImplementationReference("fixed_http_agent_workflow")
+            ],
+            verification=VerificationDefinition(
+                criteria=[
+                    "The output file exists and is non-empty.",
+                    "The PowerPoint package has valid ZIP integrity and required OOXML structure.",
+                    "The presentation contains exactly one slide.",
+                    "The slide title and body match the content extracted from the source file.",
+                ],
+                evidence=[
+                    "The saved .pptx artifact.",
+                    "The independent Verification Agent result and its individual checks.",
+                ],
+                scope=(
+                    "Verifies the saved artifact's package structure, slide count, title, "
+                    "and body text. Does not verify visual rendering, layout fidelity, "
+                    "or the live PowerPoint window state."
+                ),
+            ),
+        )
+    }
+)
+
+
+def get_operation_definition(operation_id: str) -> OperationDefinition | None:
+    """Return a catalog definition, or None when the identifier is unknown."""
+    return OPERATION_CATALOG.get(operation_id)
