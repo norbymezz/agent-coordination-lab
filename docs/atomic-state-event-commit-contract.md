@@ -58,7 +58,7 @@ A commit batch must not contain more than one transition for the same StateCell.
 
 ## 4. Event construction and canonical representation
 
-ExecutionRecord and ExecutionControl prepare event specifications, not canonical events.
+State-owning components and other authorized event sources prepare event specifications, not canonical events. ExecutionRecord and ExecutionControl do so as part of PreparedTransition; sources that do not own a StateCell use PreparedEventBatch.
 
 During commit, EventStream validates each specification against the registered emitter and event contract, then constructs the canonical immutable `ExecutionEvent` values. EventStream assigns:
 
@@ -82,6 +82,7 @@ The conceptual operation is:
 result = event_stream.commit(
     record_transition,
     control_transition,
+    coordinator_event_batch,
 )
 ```
 
