@@ -484,7 +484,7 @@ The verification outcome is separate from the execution outcome:
 
 A verification result does not overwrite the operation's execution status. For example, an operation may have `execution_status = failed` while its verification status is `verified`. In that case, the intended result was achieved despite the execution mechanism reporting a failure, and the coordinator may proceed to the next operation.
 
-If verification demonstrates that the required result was not achieved, or cannot establish whether it was achieved, the plan stops. Later operations are not started. The coordinator does not automatically retry or replan in the initial architecture.
+If verification demonstrates that the required result was not achieved, or cannot establish whether it was achieved, the plan stops. Later operations are not started. The coordinator does not automatically retry or replan in the initial architecture. A `not_verifiable` result is a terminal conclusion for that verification invocation; it may include partial observations and must identify what could not be established. The initial contract does not include streaming evidence, iterative verification, or automatic retries.
 
 ### 7.4 Operation and verification result contracts
 
@@ -527,6 +527,16 @@ The verification result does not include a separate `valid` field because that w
 
 Execution evidence and verification evidence have different roles. Verification may use evidence produced during execution, but the evidence supporting the verification conclusion is recorded as part of `VerificationResult`.
 
+The verifier is a logical collaborator separate from the Executor, invoker, and readiness evaluators. It is invoked only after dispatch has begun and the operation may have produced effects. It is not required to run in a separate process, but its conclusion must be based on evidence evaluated against the declared verification contract, not merely on the invoker's reported status.
+
+The immutable `VerificationRequest` contains the `plan_operation_id`, semantic `operation_id`, resolved operation parameters, the operation's `VerificationDefinition` and relevant declared effects, the execution status and sanitized data/evidence available from its `OperationResult`, a restricted read-only `VerificationContextView`, a positive `timeout_seconds` budget, and the read-only execution-control view. The context view exposes only observations and evidence sources relevant to the declared verification scope. It does not expose unrestricted coordinator state, unrelated implementation configuration, or authority to mutate the target.
+
+The verifier may inspect the resulting artifact or target state and compare observations with the declared criteria. It must not perform the operation, invoke an implementation, dispatch work, mutate the application or resource being verified, update the `ExecutionRecord`, or decide plan progression. It returns one terminal `VerificationResult` with `verified`, `failed`, or `not_verifiable`, plus sanitized evidence and errors. `not_verifiable` may contain partial observations; it must not imply that the intended result failed. Raw exception text and sensitive values are excluded under the existing sanitization rules.
+
+One verification invocation is allowed per operation in the initial contract. It may finish during normal execution or return late during follow-up. If an invocation outcome arrives late and first makes verification applicable, the Executor may start that operation's single verification invocation during follow-up, provided the operation was already dispatched and the follow-up deadline has not expired. The initial contract does not define streaming evidence or repeated verifier attempts. A verifier timeout, exception, malformed response, or insufficient evidence yields `not_verifiable`, unless valid evidence conclusively establishes `failed` or `verified`.
+
+The verifier receives a bounded budget no greater than the remaining applicable plan, operation, or follow-up budget. It must honor that budget cooperatively. Acknowledged interruption forbids new plan work, but does not forbid this narrowly scoped follow-up verification for an operation whose dispatch already began. In follow-up, the verifier may inspect only effects of that already-dispatched operation and must stop when the follow-up budget expires. The exact observation adapters and concrete Python protocol remain implementation decisions.
+
 ### 7.5 Global execution record
 
 The `ExecutionRecord` preserves the global lifecycle and the individual outcomes without conflating them.
@@ -556,7 +566,7 @@ The global status values are:
 **Non-terminal lifecycle states:**
 
 - `pending`: the record exists, but plan processing has not entered execution;
-- `running`: plan validation has succeeded, and the executor is processing operations; authorization, preconditions, and availability are assessed separately for each operation before dispatch.
+- `running`: plan validation has succeeded, and the Executor is processing operations or bounded post-interruption follow-up; authorization, preconditions, and availability are assessed separately for each operation before dispatch. The record remains `running` while `finished_at` is null, including while late outcomes or permitted verification are pending.
 
 **Global outcomes:**
 
@@ -565,7 +575,7 @@ The global status values are:
 - `authorization_failed`: an operation was blocked because authorization was denied or could not be established;
 - `precondition_failed`: an operation was blocked by a precondition that was not satisfied or could not be determined;
 - `availability_failed`: the operation reached availability assessment but had no usable implementation in the current context;
-- `execution_failed`: an execution failure prevented completion and the intended result was not established as achieved;
+- `execution_failed`: a known execution failure prevented completion, and no potentially produced declared effect remains to be verified;
 - `verification_failed`: evidence establishes that at least one required result was not achieved;
 - `not_verifiable`: the required outcome could not be determined and no more specific interruption state applies;
 - `cancelled`: cancellation was acknowledged before the plan was completed;
@@ -578,7 +588,7 @@ A plan that fails validation receives `validation_failed` before entering `runni
 1. If verification evidence conclusively demonstrates that any required result was not achieved, the outcome is `verification_failed`, regardless of an earlier interruption or other stopping cause.
 2. If every plan operation has its required result verified, the outcome is `success`. An execution report of `failed` does not prevent success when verification independently establishes the intended result.
 3. If cancellation or timeout was acknowledged before the plan completed and unresolved work remains, the outcome is the interruption cause that first took effect, as established by the coordinator-assigned event sequence. A later interruption of the other kind is retained as an event but does not replace the first stopping cause.
-4. Otherwise, the outcome is the cause that first prevented further plan progress: `authorization_failed`, `precondition_failed`, `availability_failed`, or `execution_failed`. If execution began but its outcome or required effect remains unresolved and no more specific cause applies, the outcome is `not_verifiable`.
+4. Otherwise, the outcome is the cause that first prevented further plan progress: `authorization_failed`, `precondition_failed`, `availability_failed`, or `execution_failed`. `execution_failed` applies only when a known execution failure prevented completion and no potentially produced declared effect requires verification. If execution or a potentially produced effect remains unresolved, or verification cannot determine whether the result was achieved, the outcome is `not_verifiable`.
 
 These rules separate the event that stopped plan progression from the definitive conclusion supported by subsequent evidence. The event history retains all causes, including causes that do not determine the final status.
 
@@ -608,17 +618,17 @@ Timeout detection and acknowledgement are atomic from the control contract's per
 
 The control facility must accept and serialize cancellation requests while authorization evaluators, condition evaluators, availability probes, invokers, or verifiers are running. It cannot depend on the Executor's synchronous call stack being available to receive the request. The concurrency or external request-handling mechanism remains an implementation decision; a synchronous callable is not assumed to be forcibly interruptible. Once acknowledgement occurs, an already-running callable may finish later; its outcome is handled within the permitted follow-up period and cannot resume plan progression.
 
-The Executor observes `cancellation_pending` at stage boundaries and waits without starting the next stage. If the request is withdrawn, it may continue; if acknowledged, it enters follow-up or closes according to section 7.7. Collaborators already running receive a read-only control view. They must check for acknowledged interruption between internal subchecks and stop starting additional checks after acknowledgement. They do not need to stop merely because cancellation is pending; the active stage may finish, but the Executor cannot begin another stage until the request is resolved. The control view exposes only the acknowledged interruption state and relevant remaining time budget, not request/withdrawal authority, event mutation, or ExecutionRecord mutation.
+The Executor observes `cancellation_pending` at stage boundaries and waits without starting the next stage. If the request is withdrawn, it may continue; if acknowledged, it enters follow-up or closes according to section 7.7. Collaborators already running receive a read-only control view. Readiness collaborators stop starting further readiness subchecks after acknowledgement. A verifier follows the narrower follow-up permission described in section 7.3: it may verify effects of an already-dispatched operation within the follow-up deadline. Collaborators do not need to stop merely because cancellation is pending; the active stage may finish, but the Executor cannot begin another stage until the request is resolved. The control view exposes the acknowledged interruption state and cause, the current permitted work scope (`plan_execution`, `post_interruption_follow_up`, or `closed`), and the relevant remaining time budgets. It does not expose request/withdrawal authority, event mutation, or ExecutionRecord mutation. Readiness evaluators and invokers must not start further plan subchecks after acknowledgement. A verifier may continue or begin only the bounded follow-up verification explicitly permitted for an operation whose dispatch already began; it may not use that permission to start new plan work.
 
 The control facility assigns one monotonically increasing sequence number to every accepted control event and coordinates that order with execution lifecycle events. Timestamps are informational and cannot resolve races. The exact Python API, transport, synchronization primitive, and concurrency mechanism remain implementation decisions.
 
-A plan-level timeout starts when the record enters `running`; it excludes record creation and plan validation, but includes per-operation authorization and precondition evaluation, availability assessment, dispatch, execution, and verification. An optional operation-level timeout may also apply. If both are active, the first to expire stops the plan. The actual timeout values and their configuration remain open and are not part of the declarative plan.
+A plan-level timeout starts when the record enters `running`; it excludes record creation and plan validation, but includes parameter resolution, per-operation authorization and precondition evaluation, availability assessment, dispatch, execution, and verification. An optional operation-level timeout starts immediately before the Executor begins processing that operation, including parameter resolution, and covers its readiness, dispatch, execution, and required verification. It ends when the operation is blocked or its required verification reaches a terminal result. If both are active, the first to expire is acknowledged as the interruption cause and stops plan progression. Once an interruption is acknowledged, the execution-time budgets no longer govern follow-up; the separate follow-up deadline bounds remaining evidence collection and verification. Exact timeout values and their configuration remain open and are not part of the declarative plan.
 
 Neither cancellation nor timeout implies that an in-progress agent or application has been interrupted. An operation already in progress may complete, fail, or remain indeterminate. Any available outcome is recorded. If the operation may have produced effects, those effects are verified when evidence can be obtained.
 
 Cancellation and timeout do not erase earlier results and do not permit the executor to resume the plan or start pending operations. They also do not automatically determine the final result: late outcomes and verification evidence may establish whether the overall goal was achieved.
 
-During follow-up, newly obtained evidence is incorporated into the definitive outcome using the precedence rules in section 7.5. Conclusive evidence that a required result was not achieved yields `verification_failed`. If every plan operation's required result is verified, the outcome is `success`. Otherwise, an acknowledged cancellation or timeout remains the outcome when it was the first interruption to stop plan progression.
+During follow-up, newly obtained evidence is incorporated into the definitive outcome using the precedence rules in section 7.5. Conclusive evidence that a required result was not achieved yields `verification_failed`. If every plan operation's required result is verified, the outcome is `success`. Otherwise, an acknowledged cancellation or timeout remains the outcome when it stopped plan progression before completion, whether or not any in-flight work remained to justify a follow-up period. If no follow-up work remains at acknowledgement, the record closes immediately with that interruption outcome.
 
 A cancellation request received after all required results have already been verified does not undo the completed result.
 
@@ -631,7 +641,7 @@ If any of these kinds of work remains pending, the record enters a bounded follo
 - `follow_up_started_at` records the start of that period.
 - `follow_up_deadline` records its deadline, calculated using coordinator configuration.
 - During the period, late results from readiness evaluations already in progress, execution outcomes, and additional verification evidence for already-started operations may be accepted and recorded. A late readiness result is recorded but never permits the interrupted plan to advance to another readiness stage or dispatch.
-- No new plan operations or implementation invocations are initiated after interruption acknowledgement. Verification may be initiated or completed for operations that had already been started, including when a late execution outcome first makes verification possible. Such verification is limited to determining the effects of those existing operations; it cannot authorize further plan progress.
+- No new plan operations, readiness stages, or implementation invocations are initiated after interruption acknowledgement. Verification may be completed, or its single invocation may be initiated, only for an operation whose dispatch had already begun and may have produced effects, including when a late execution outcome first makes verification applicable. An operation that had only reached readiness and was never dispatched is not eligible for follow-up verification. Such verification is limited to determining effects of that existing dispatch; it cannot authorize further plan progress.
 - If all pending readiness evaluations, execution outcomes, and required verifications are resolved before the deadline, the record may close immediately.
 - If the deadline expires first, unresolved readiness evaluations are recorded as `unknown`, unresolved execution outcomes as `indeterminate`, and unresolved applicable verifications as `not_verifiable`. No further outcomes or evidence are accepted into that execution record after closure.
 
@@ -639,7 +649,7 @@ If no operation has unresolved readiness evaluation, execution, or verification 
 
 The follow-up duration is coordinator configuration, not plan content. Its exact value and configuration mechanism remain open.
 
-A record is definitively closed only when there is no pending work within the permitted follow-up scope, either because all such work was resolved or because the follow-up deadline expired and unresolved items were finalized as `unknown`, `indeterminate`, or `not_verifiable`, as applicable. At closure, the coordinator determines the definitive global status and sets `finished_at`.
+A record is definitively closed only when there is no pending work within the permitted follow-up scope, either because all such work was resolved or because the follow-up deadline expired and unresolved items were finalized as `unknown`, `indeterminate`, or `not_verifiable`, as applicable. At closure, the coordinator determines the definitive global status and sets `finished_at`. While follow-up remains open, the global status remains the non-terminal `running`; the interruption cause is retained in the control state and event history, not represented as a premature terminal global status.
 
 The record is open while `finished_at` is null. Its global `status` may change while open as new evidence arrives. Once `finished_at` is set, the record and its status are immutable. No separate `is_final` field is required.
 
@@ -666,7 +676,7 @@ The `events` collection preserves the chronological sequence of significant occu
 - global status changes;
 - definitive record closure.
 
-The event model must preserve enough ordering information to resolve races, especially cancellation withdrawal versus acknowledgement, competing interruption causes, and operation completion versus interruption. A single coordinator-assigned, monotonically increasing sequence establishes the authoritative order of accepted lifecycle and control events within a run; timestamps alone do not resolve ties. Timeout occurrence is itself the timeout acknowledgement event. Rejected control requests do not mutate the execution record; they may be emitted to a separate operational diagnostic channel. The exact event schema, identifiers, payload structure, and persistence mechanism remain open.
+The event model must preserve enough ordering information to resolve races, especially cancellation withdrawal versus acknowledgement, competing interruption causes, operation completion versus interruption, and follow-up verification start versus deadline expiration. A single coordinator-assigned, monotonically increasing sequence establishes the authoritative order of accepted lifecycle and control events within a run; timestamps alone do not resolve ties. Timeout occurrence is itself the timeout acknowledgement event. Rejected control requests do not mutate the execution record; they may be emitted to a separate operational diagnostic channel. The exact event schema, identifiers, payload structure, and persistence mechanism remain open.
 
 
 ## 8. Authorization and effects
