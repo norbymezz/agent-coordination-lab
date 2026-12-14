@@ -80,6 +80,13 @@ class EventStreamTests(unittest.TestCase):
         self.assertEqual(rejected.reason, "unknown_event_type")
         self.assertEqual(accepted.event.sequence, 1)
 
+    def test_malformed_event_type_is_rejected_without_consuming_sequence(self):
+        rejected = self.record_emitter.record([], {})
+        accepted = self.record_emitter.record("record_created", {"message": "created"})
+        self.assertFalse(rejected.accepted)
+        self.assertEqual(rejected.reason, "invalid_event_type")
+        self.assertEqual(accepted.event.sequence, 1)
+
     def test_invalid_payload_is_rejected_without_consuming_sequence(self):
         rejected = self.record_emitter.record("record_created", {"message": ""})
         accepted = self.record_emitter.record("record_created", {"message": "ok"})
