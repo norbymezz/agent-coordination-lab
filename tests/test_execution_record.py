@@ -195,6 +195,27 @@ class ExecutionRecordTests(unittest.TestCase):
         with self.assertRaises(AttributeError):
             view.events.append("event")
 
+    def test_executor_can_record_scoped_lifecycle_events(self) -> None:
+        record, _ = started_record()
+        record.record_event(
+            "dispatch_started",
+            plan_operation_id="first",
+            operation_id="create_slide_from_text",
+            implementation_id="powerpoint_com",
+            data={"attempt": 1},
+        )
+        event = record.events[-1]
+        self.assertEqual(event.event_type, "dispatch_started")
+        self.assertEqual(event.plan_operation_id, "first")
+        self.assertEqual(event.operation_id, "create_slide_from_text")
+        self.assertEqual(event.implementation_id, "powerpoint_com")
+        with self.assertRaises(ValueError):
+            record.record_event(
+                "dispatch_started",
+                plan_operation_id="first",
+                operation_id="different_operation",
+            )
+
     def test_events_have_monotonic_sequence_and_immutable_data(self) -> None:
         record, _ = started_record()
         sequences = [event.sequence for event in record.events]
