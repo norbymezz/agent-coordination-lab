@@ -557,7 +557,7 @@ If either kind of work remains pending, the record enters a bounded follow-up pe
 - `follow_up_started_at` records the start of that period.
 - `follow_up_deadline` records its deadline, calculated using coordinator configuration.
 - During the period, late execution outcomes and additional verification evidence for already-started operations may be accepted and recorded.
-- No new plan operations, invocations, or verification attempts are initiated after interruption acknowledgement. Verification work already in progress may complete, and late evidence may be evaluated within the follow-up scope.
+- No new plan operations or implementation invocations are initiated after interruption acknowledgement. Verification may be initiated or completed for operations that had already been started, including when a late execution outcome first makes verification possible. Such verification is limited to determining the effects of those existing operations; it cannot authorize further plan progress.
 - If all pending execution outcomes and required verifications are resolved before the deadline, the record may close immediately.
 - If the deadline expires first, unresolved execution outcomes are recorded as `indeterminate` and unresolved applicable verifications as `not_verifiable`. No further outcomes or evidence are accepted into that execution record after closure.
 
