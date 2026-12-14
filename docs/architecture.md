@@ -1,0 +1,289 @@
+# Conceptual architecture
+
+## Status and purpose
+
+This document records the conceptual model agreed for Agent Coordination Lab and the concepts adapted from the `adaptive-application-agent` project.
+
+It describes intended responsibilities and behavior. It does not prescribe programming languages, frameworks, packages, data structures, protocols, process boundaries, or deployment topology.
+
+The status terms used here are:
+
+- **Agreed:** explicitly accepted as part of this project's conceptual model.
+- **Adapted reference:** a concept taken from another project's documentation and adjusted to this project's scope.
+- **Open:** not yet decided.
+- **Implemented:** present in the repository.
+- **Verified:** exercised and supported by recorded test evidence.
+
+An agreement in this document is not evidence that the corresponding functionality has been implemented.
+
+## 1. Project objective
+
+The laboratory explores how a system can interpret a user's request, resolve it into supported work, coordinate independent specialized agents, execute operations against real applications or services, and verify the resulting effects.
+
+The initial experiment is deliberately narrow: create one PowerPoint slide from a local text file through independent processes, then inspect the saved artifact independently.
+
+The longer-term direction is broader than this first application. The architecture should allow new operations, applications, providers, and execution mechanisms to be added without redefining the general semantics of the system.
+
+## 2. Conceptual distinctions
+
+The following terms must not be used interchangeably.
+
+### 2.1 Task, goal, operation, procedure, and action
+
+- **Task:** an assignment or request received from the user.
+- **Goal:** a desired state or result, together with its completion conditions and constraints.
+- **Semantic operation:** a unit of work that contributes to a goal and describes what is to be accomplished, independently of the mechanism used.
+- **Procedure:** a concrete strategy for carrying out an operation. It may combine actions, observations, and other operations.
+- **Elementary action:** an individual interaction performed by an execution mechanism, such as activating a control, typing text, or invoking an application command.
+
+A task may contain multiple goals. A goal may require multiple operations. An operation may be carried out by a procedure containing multiple elementary actions.
+
+These are conceptual levels, not a required software-module hierarchy.
+
+### 2.2 Capabilities, implementations, and providers
+
+- **Capability:** a functional possibility: what a system can do.
+- **Implementation:** a concrete way of providing or invoking a capability.
+- **Provider:** the application, operating system, service, device, or component that exposes an implementation.
+- **Access mechanism:** the means by which an implementation is invoked, such as a user-interface control, keyboard input, or API.
+
+A capability is not the same as an operation. An operation expresses the task to accomplish; it may require one or more capabilities.
+
+The same capability may have different implementations or providers. Their behavior, constraints, and guarantees may differ.
+
+### 2.3 Operation catalog and application-specific support
+
+The system distinguishes the general meaning of an operation from the implementations available in a particular application or environment.
+
+The general catalog defines recognized semantic operations. Application-specific support associates those operations with capabilities, implementations, providers, preconditions, and verification methods.
+
+An operation may be conceptually recognized but unavailable in the current environment. The system must report that limitation rather than assume support or fabricate an execution path.
+
+The catalog is authoritative for the operations the system is permitted to plan. An interpreter or language model may select and compose catalog entries; it cannot create new executable capabilities by generating an unknown operation identifier.
+
+## 3. Semantic operation contract
+
+An operation's conceptual contract should specify, as applicable:
+
+- stable operation identifier and purpose;
+- semantic inputs and their constraints;
+- target and relevant context;
+- required capabilities and dependencies;
+- preconditions;
+- expected result and postconditions;
+- effects and scope;
+- persistence and reversibility;
+- risks and limitations;
+- responsible execution component;
+- result information;
+- verification conditions and evidence requirements;
+- applicable authorization requirements.
+
+This is a conceptual description, not an adopted data schema.
+
+Parameters and assumptions must retain their origin where it matters. Explicit user input must be distinguishable from values inferred from context, proposed by the system, or supplied as provider defaults. Critical ambiguity must not be silently resolved.
+
+## 4. Capability knowledge and availability
+
+The system must distinguish the existence of a capability from its knowledge about that capability and from its availability for a particular execution.
+
+Useful knowledge states are:
+
+- **Unknown:** no relevant evidence is available.
+- **Hypothesized:** capability existence or behavior is inferred but unconfirmed.
+- **Identified:** evidence supports that the capability exists.
+- **Characterized:** its relevant contract, constraints, and behavior are understood.
+- **Validated:** a particular implementation has been tested against the relevant contract.
+
+These labels describe epistemic status; they do not imply a mandatory linear progression.
+
+Validation applies to a particular implementation under recorded conditions. It does not automatically validate every provider or environment. Relevant scope may include application/provider version, operating environment, parameters, and observed state.
+
+Availability is contextual and time-dependent. Historical knowledge that an implementation worked does not prove it is available now. Current readiness and authorization must be evaluated for the actual task.
+
+Evidence about a capability should retain its source and scope. Declaration, inspection, observation, experimentation, and transferred knowledge can identify candidates, but they do not all provide the same strength of validation.
+
+## 5. Plans and composition
+
+### 5.1 Plan contents
+
+The interpreter does not have to return a single operation. It may produce an execution plan containing one or more catalog operations.
+
+Examples:
+
+- An elementary request may produce a plan with one operation.
+- A functional request may produce one higher-level operation.
+- A request involving multiple applications may produce a sequence of operations.
+
+The plan is a coordinator-level representation of work. It is distinct from the procedure an agent uses internally to execute an individual operation.
+
+### 5.2 Two forms of composition
+
+Both forms are allowed:
+
+- **Internal composition:** the plan contains a functional operation; its responsible agent carries out the required lower-level actions or procedure internally.
+- **External composition:** the plan contains multiple operations; the coordinator controls their execution and passes results between them.
+
+The existence of elementary operations does not require every higher-level operation to be decomposed into them.
+
+### 5.3 Initial plan constraints
+
+For the initial laboratory architecture, plans are linear sequences.
+
+They do not initially include:
+- conditional branches;
+- loops;
+- parallel execution;
+- autonomous replanning during execution.
+
+These are deliberate initial scope constraints, not claims that such structures are conceptually impossible. Introducing them requires a separate design decision.
+
+### 5.4 References between operations
+
+A later operation may explicitly refer to the result of an earlier operation.
+
+The coordinator resolves such references and supplies the resulting value to the operation that needs it. Agents do not need to share temporary files or know one another's internal storage mechanisms.
+
+References must point to an available result produced earlier in the same execution plan. Their validity and compatibility are checked before execution begins.
+
+## 6. Authoritative operation catalog
+
+The catalog is the authoritative description of the operations the system can plan and execute.
+
+Each catalog entry is conceptually expected to identify:
+
+- operation identifier;
+- semantic description;
+- required and optional parameters, including constraints;
+- responsible agent or execution component;
+- expected result;
+- preconditions and relevant dependencies;
+- verification conditions and the component or mechanism able to establish them;
+- authorization and other applicable restrictions.
+
+The interpreter may use the catalog to understand available operations and produce plans. The coordinator uses it to validate and dispatch those plans.
+
+Catalog membership alone does not prove that an implementation is currently available, compatible, validated, ready, or authorized. Those are separate determinations.
+
+## 7. Validation and execution lifecycle
+
+### 7.1 Validation before execution
+
+The complete plan is validated before its first operation is executed.
+
+Validation covers:
+
+- whether every operation is in the authoritative catalog;
+- whether required parameters are present and valid;
+- whether parameter values satisfy constraints;
+- whether result references point to valid earlier results;
+- whether dependencies and ordering are coherent;
+- whether the required implementations are known and applicable;
+- whether permissions and restrictions allow the planned work.
+
+Additional operation-specific checks may still be required during execution because application state and resource availability can change.
+
+### 7.2 Execution and verification are separate
+
+An agent's report that it performed an operation is execution evidence. It is not, by itself, proof that the intended effect occurred.
+
+Verification is an explicit part of the plan. It evaluates observable evidence against the operation's expected result and postconditions.
+
+The system distinguishes at least:
+- **Executed:** the responsible agent reports that it attempted or performed the operation.
+- **Verified:** independent or otherwise appropriate evidence establishes the required result.
+- **Not verifiable:** sufficient evidence could not be obtained to establish the result.
+
+A plan or task must not be reported as successfully completed merely because all execution requests returned without transport errors.
+
+### 7.3 Initial failure behavior
+
+For the initial architecture:
+
+- a failed operation stops the plan;
+- later operations are not executed;
+- results and evidence from operations already executed are retained;
+- the failure identifies the operation and its cause;
+- automatic retries are not performed.
+
+The system must preserve the distinction between execution failure, verification failure, and an outcome that cannot be determined.
+
+## 8. Authorization and effects
+
+Technical capability does not imply permission to act.
+
+Capability discovery, implementation knowledge, current readiness, and authorization are distinct. Authorization applies to the specific task and action scope; it must not be inferred merely because an operation is technically possible or appears in the catalog.
+
+The operation contract should make relevant effects, scope, persistence, reversibility, and risks visible before execution. The coordinator or other responsible core component must apply applicable permission and policy constraints before dispatch.
+
+## 9. Context, evidence, and execution records
+
+Observations are evidence about a particular context and time. They must not be treated as permanently valid. If a material state change invalidates a precondition or result reference, the affected determination must be reassessed before dependent work proceeds.
+
+Execution records should preserve enough information to reconstruct what was requested and what happened, including as applicable:
+
+- task/run identity;
+- interpreted goal and plan;
+- operations and parameters;
+- resolved references;
+- validation decisions;
+- execution attempts and agent results;
+- verification requests, observations, and evidence;
+- failures, limitations, and final outcome.
+
+The exact record format, persistence mechanism, and retention policy remain open.
+
+## 10. Project-specific scope versus broader reference concepts
+
+The following concepts from `adaptive-application-agent/docs/concepts.md` are useful foundations for this project: modality-independent semantic intent, the distinction between actions/operations/procedures, capability versus implementation/provider, semantic contracts, capability knowledge and validation, contextual availability, provenance, authorization, and evidence-based verification.
+
+They are adapted to this laboratory's narrower coordinator-and-agents experiment. Their inclusion does not mean that every responsibility or mechanism described in the source project is adopted here.
+
+In particular, the following remain outside the initial agreed scope unless separately decided:
+
+- strategic goal decomposition and a complete goal lifecycle;
+- conditional or branching plans;
+- loops and parallel execution;
+- autonomous replanning and adaptive recovery;
+- learning from execution history;
+- a generalized discovery protocol for arbitrary applications;
+- distributed execution across machines.
+
+The initial linear-plan constraint takes precedence over broader planning possibilities described in the reference project.
+
+## 11. Relationship to the current implementation
+
+**Implemented and verified in the initial experiment:**
+
+- a coordinator and three specialized agents running as independent processes;
+- local HTTP/JSON communication;
+- deterministic content extraction from a local text file;
+- creation of one PowerPoint slide through PowerPoint COM;
+- independent inspection of the saved `.pptx` artifact;
+- a fixed coordinator workflow with execution logging.
+
+The initial workflow has been executed successfully in the owner's Windows environment with PowerPoint 2013. The recorded validation is in [Experiment validation](experiment-validation.md).
+
+**Not yet implemented:**
+
+- natural-language interpretation;
+- the authoritative operation catalog;
+- general plan representation and validation;
+- multi-operation execution;
+- internal/external composition as general mechanisms;
+- result references between operations;
+- generic capability and implementation registration;
+- plan-declared verification operations;
+- general authorization evaluation.
+
+The current `SlideContent` and agent request/response contracts are specific to the first PowerPoint experiment. They must not be mistaken for the final general-purpose operation or plan model.
+
+## 12. Reference
+
+Conceptual source adapted from the separate project:
+
+- `adaptive-application-agent/docs/concepts.md`
+- `adaptive-application-agent/AGENTS.md`
+- `adaptive-application-agent/docs/design/text-insert.md`
+
+These references belong to a different repository. This document records only the concepts selected and adapted for Agent Coordination Lab; it does not make the two projects share an implementation or an identical architecture.
