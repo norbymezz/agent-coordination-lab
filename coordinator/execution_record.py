@@ -1,0 +1,545 @@
+"""Authoritative per-run execution state and immutable read-only snapshots."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from math import isfinite
+from types import MappingProxyType
+from typing import Any, Literal
+
+from coordinator.plan import Plan
+from coordinator.validator import ValidationIssue, ValidationResult
+
+ExecutionStatus = Literal[
+    "pending",
+    "running",
+    "success",
+    "validation_failed",
+    "authorization_failed",
+    "precondition_failed",
+    "availability_failed",
+    "execution_failed",
+    "verification_failed",
+    "not_verifiable",
+    "cancelled",
+    "timed_out",
+]
+OperationExecutionStatus = Literal[
+    "not_started", "running", "succeeded", "failed", "blocked", "indeterminate"
+]
+VerificationStatus = Literal["verified", "failed", "not_verifiable"]
+StageName = Literal["authorization", "precondition", "availability"]
+
+_TERMINAL_STATUSES = frozenset(
+    {
+        "success",
+        "validation_failed",
+        "authorization_failed",
+        "precondition_failed",
+        "availability_failed",
+        "execution_failed",
+        "verification_failed",
+        "not_verifiable",
+        "cancelled",
+        "timed_out",
+    }
+)
+_OPERATION_STATUSES = frozenset(
+    {"not_started", "running", "succeeded", "failed", "blocked", "indeterminate"}
+)
+_VERIFICATION_STATUSES = frozenset({"verified", "failed", "not_verifiable"})
+_STAGE_NAMES = frozenset({"authorization", "precondition", "availability"})
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _validate_timestamp(value: datetime, field_name: str) -> None:
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError(f"{field_name} must be a timezone-aware datetime.")
+
+
+def _freeze(value: Any) -> Any:
+    """Copy supported data into recursively immutable containers."""
+    if value is None or isinstance(value, (str, bool, int)):
+        return value
+    if isinstance(value, float):
+        if not isfinite(value):
+            raise ValueError("Non-finite numbers are not supported in execution data.")
+        return value
+    if isinstance(value, Mapping):
+        frozen: dict[str, Any] = {}
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise TypeError("Execution-data mapping keys must be strings.")
+            frozen[key] = _freeze(item)
+        return MappingProxyType(frozen)
+    if isinstance(value, (list, tuple)):
+        return tuple(_freeze(item) for item in value)
+    if isinstance(value, (set, frozenset)):
+        return frozenset(_freeze(item) for item in value)
+    raise TypeError(f"Unsupported execution-data value: {type(value).__name__}.")
+
+
+@dataclass(frozen=True)
+class ValidationResultSnapshot:
+    """Immutable validation outcome retained by an execution record."""
+
+    valid: bool
+    errors: tuple[ValidationIssue, ...]
+    warnings: tuple[ValidationIssue, ...]
+
+    @classmethod
+    def from_result(cls, result: ValidationResult) -> ValidationResultSnapshot:
+        return cls(
+            valid=result.valid,
+            errors=tuple(result.errors),
+            warnings=tuple(result.warnings),
+        )
+
+
+@dataclass(frozen=True)
+class OperationResult:
+    """Execution outcome for one occurrence of an operation in a plan."""
+
+    plan_operation_id: str
+    execution_status: OperationExecutionStatus = "not_started"
+    data: Mapping[str, Any] = field(default_factory=dict)
+    evidence: Mapping[str, Any] = field(default_factory=dict)
+    error: str | None = None
+
+    def __post_init__(self) -> None:
+        if not self.plan_operation_id:
+            raise ValueError("plan_operation_id must be non-empty.")
+        if self.execution_status not in _OPERATION_STATUSES:
+            raise ValueError(f"Unsupported operation execution status: {self.execution_status}.")
+        if self.error is not None and not isinstance(self.error, str):
+            raise TypeError("error must be a string or None.")
+        object.__setattr__(self, "data", _freeze(self.data))
+        object.__setattr__(self, "evidence", _freeze(self.evidence))
+
+
+@dataclass(frozen=True)
+class VerificationResult:
+    """Independent verification conclusion for one dispatched operation."""
+
+    plan_operation_id: str
+    status: VerificationStatus
+    evidence: tuple[str, ...] = ()
+    errors: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not self.plan_operation_id:
+            raise ValueError("plan_operation_id must be non-empty.")
+        if self.status not in _VERIFICATION_STATUSES:
+            raise ValueError(f"Unsupported verification status: {self.status}.")
+        if any(not isinstance(item, str) for item in (*self.evidence, *self.errors)):
+            raise TypeError("Verification evidence and errors must contain strings.")
+        object.__setattr__(self, "evidence", tuple(self.evidence))
+        object.__setattr__(self, "errors", tuple(self.errors))
+
+
+@dataclass(frozen=True)
+class ExecutionEvent:
+    """One sequenced lifecycle event in an execution."""
+
+    sequence: int
+    timestamp: datetime
+    event_type: str
+    plan_operation_id: str | None = None
+    operation_id: str | None = None
+    implementation_id: str | None = None
+    data: Mapping[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if self.sequence < 1:
+            raise ValueError("Event sequence must be positive.")
+        _validate_timestamp(self.timestamp, "timestamp")
+        if not self.event_type:
+            raise ValueError("event_type must be non-empty.")
+        object.__setattr__(self, "data", _freeze(self.data))
+
+
+@dataclass(frozen=True)
+class ExecutionRecordView:
+    """Immutable snapshot exposed to execution-record consumers."""
+
+    run_id: str
+    plan_id: str
+    status: ExecutionStatus
+    created_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+    validation_result: ValidationResultSnapshot | None
+    authorization_results: tuple[object, ...]
+    precondition_results: tuple[object, ...]
+    availability_results: tuple[object, ...]
+    operation_results: tuple[OperationResult, ...]
+    verification_results: tuple[VerificationResult, ...]
+    events: tuple[ExecutionEvent, ...]
+    follow_up_started_at: datetime | None
+    follow_up_deadline: datetime | None
+
+
+class ExecutionRecord:
+    """Mutable-while-open authoritative record for a single plan execution.
+
+    Only the coordinator's Executor should call the recording methods. The
+    public properties and view() method expose immutable snapshots.
+    """
+
+    def __init__(
+        self,
+        *,
+        run_id: str,
+        plan_id: str,
+        created_at: datetime | None = None,
+    ) -> None:
+        if not run_id:
+            raise ValueError("run_id must be non-empty.")
+        if not plan_id:
+            raise ValueError("plan_id must be non-empty.")
+        timestamp = created_at or _utc_now()
+        _validate_timestamp(timestamp, "created_at")
+
+        self._run_id = run_id
+        self._plan_id = plan_id
+        self._status: ExecutionStatus = "pending"
+        self._created_at = timestamp
+        self._started_at: datetime | None = None
+        self._finished_at: datetime | None = None
+        self._validation_result: ValidationResultSnapshot | None = None
+        self._authorization_results: list[object] = []
+        self._precondition_results: list[object] = []
+        self._availability_results: list[object] = []
+        self._operation_results: list[OperationResult] = []
+        self._verification_results: list[VerificationResult] = []
+        self._events: list[ExecutionEvent] = []
+        self._follow_up_started_at: datetime | None = None
+        self._follow_up_deadline: datetime | None = None
+        self._append_event("record_created", timestamp)
+
+    @property
+    def run_id(self) -> str:
+        return self._run_id
+
+    @property
+    def plan_id(self) -> str:
+        return self._plan_id
+
+    @property
+    def status(self) -> ExecutionStatus:
+        return self._status
+
+    @property
+    def created_at(self) -> datetime:
+        return self._created_at
+
+    @property
+    def started_at(self) -> datetime | None:
+        return self._started_at
+
+    @property
+    def finished_at(self) -> datetime | None:
+        return self._finished_at
+
+    @property
+    def validation_result(self) -> ValidationResultSnapshot | None:
+        return self._validation_result
+
+    @property
+    def authorization_results(self) -> tuple[object, ...]:
+        return tuple(self._authorization_results)
+
+    @property
+    def precondition_results(self) -> tuple[object, ...]:
+        return tuple(self._precondition_results)
+
+    @property
+    def availability_results(self) -> tuple[object, ...]:
+        return tuple(self._availability_results)
+
+    @property
+    def operation_results(self) -> tuple[OperationResult, ...]:
+        return tuple(self._operation_results)
+
+    @property
+    def verification_results(self) -> tuple[VerificationResult, ...]:
+        return tuple(self._verification_results)
+
+    @property
+    def events(self) -> tuple[ExecutionEvent, ...]:
+        return tuple(self._events)
+
+    @property
+    def follow_up_started_at(self) -> datetime | None:
+        return self._follow_up_started_at
+
+    @property
+    def follow_up_deadline(self) -> datetime | None:
+        return self._follow_up_deadline
+
+    @property
+    def is_closed(self) -> bool:
+        return self._finished_at is not None
+
+    def record_validation_result(
+        self,
+        result: ValidationResult,
+        *,
+        timestamp: datetime | None = None,
+    ) -> None:
+        self._ensure_open()
+        if self._status != "pending":
+            raise RuntimeError("Plan validation can only be recorded while pending.")
+        if self._validation_result is not None:
+            raise RuntimeError("A validation result has already been recorded.")
+        when = timestamp or _utc_now()
+        _validate_timestamp(when, "timestamp")
+        self._ensure_not_before_creation(when)
+        self._validation_result = ValidationResultSnapshot.from_result(result)
+        self._append_event(
+            "plan_validation_completed",
+            when,
+            data={"valid": result.valid, "error_count": len(result.errors)},
+        )
+        if not result.valid:
+            self._close("validation_failed", when)
+
+    def start(
+        self,
+        plan: Plan,
+        *,
+        timestamp: datetime | None = None,
+    ) -> None:
+        self._ensure_open()
+        if self._status != "pending":
+            raise RuntimeError("Only a pending execution record can start.")
+        if self._validation_result is None or not self._validation_result.valid:
+            raise RuntimeError("A successful validation result is required before start.")
+        if plan.plan_id != self._plan_id:
+            raise ValueError("The plan_id does not match this execution record.")
+        if not plan.operations:
+            raise ValueError("A validated plan must contain at least one operation.")
+
+        when = timestamp or _utc_now()
+        _validate_timestamp(when, "timestamp")
+        self._ensure_not_before_creation(when)
+        self._started_at = when
+        self._operation_results = [
+            OperationResult(plan_operation_id=operation.id)
+            for operation in plan.operations
+        ]
+        self._status = "running"
+        self._append_event("execution_started", when, data={"operation_count": len(plan.operations)})
+
+    def record_stage_result(
+        self,
+        stage: StageName,
+        result: object,
+        *,
+        timestamp: datetime | None = None,
+    ) -> None:
+        self._ensure_running()
+        if stage not in _STAGE_NAMES:
+            raise ValueError(f"Unsupported execution stage: {stage}.")
+        plan_operation_id = getattr(result, "plan_operation_id", None)
+        operation_id = getattr(result, "operation_id", None)
+        if not isinstance(plan_operation_id, str) or not plan_operation_id:
+            raise ValueError("Stage results must identify plan_operation_id.")
+        self._require_operation(plan_operation_id)
+        when = timestamp or _utc_now()
+        _validate_timestamp(when, "timestamp")
+        target = {
+            "authorization": self._authorization_results,
+            "precondition": self._precondition_results,
+            "availability": self._availability_results,
+        }[stage]
+        target.append(result)
+        self._append_event(
+            f"{stage}_result_recorded",
+            when,
+            plan_operation_id=plan_operation_id,
+            operation_id=operation_id if isinstance(operation_id, str) else None,
+        )
+
+    def update_operation_result(
+        self,
+        result: OperationResult,
+        *,
+        timestamp: datetime | None = None,
+    ) -> None:
+        self._ensure_running()
+        index = self._operation_index(result.plan_operation_id)
+        previous = self._operation_results[index]
+        if not self._valid_operation_transition(
+            previous.execution_status, result.execution_status
+        ):
+            raise RuntimeError(
+                "Invalid operation-result transition: "
+                f"{previous.execution_status} -> {result.execution_status}."
+            )
+        when = timestamp or _utc_now()
+        _validate_timestamp(when, "timestamp")
+        self._operation_results[index] = result
+        self._append_event(
+            "operation_result_updated",
+            when,
+            plan_operation_id=result.plan_operation_id,
+            data={"execution_status": result.execution_status},
+        )
+
+    def record_verification_result(
+        self,
+        result: VerificationResult,
+        *,
+        timestamp: datetime | None = None,
+    ) -> None:
+        self._ensure_running()
+        operation = self._require_operation(result.plan_operation_id)
+        if operation.execution_status not in {"running", "succeeded", "failed", "indeterminate"}:
+            raise RuntimeError("Verification requires an operation whose dispatch began.")
+        if any(
+            item.plan_operation_id == result.plan_operation_id
+            for item in self._verification_results
+        ):
+            raise RuntimeError("A verification result already exists for this operation.")
+        when = timestamp or _utc_now()
+        _validate_timestamp(when, "timestamp")
+        self._verification_results.append(result)
+        self._append_event(
+            "verification_result_recorded",
+            when,
+            plan_operation_id=result.plan_operation_id,
+            data={"verification_status": result.status},
+        )
+
+    def set_follow_up_window(
+        self,
+        *,
+        started_at: datetime,
+        deadline: datetime,
+    ) -> None:
+        self._ensure_running()
+        _validate_timestamp(started_at, "follow_up_started_at")
+        _validate_timestamp(deadline, "follow_up_deadline")
+        if deadline <= started_at:
+            raise ValueError("follow-up deadline must be later than its start.")
+        if self._follow_up_started_at is not None:
+            raise RuntimeError("The follow-up window has already been set.")
+        self._follow_up_started_at = started_at
+        self._follow_up_deadline = deadline
+        self._append_event("follow_up_started", started_at, data={"deadline": deadline.isoformat()})
+
+    def close(
+        self,
+        status: ExecutionStatus,
+        *,
+        timestamp: datetime | None = None,
+    ) -> None:
+        self._ensure_open()
+        if status not in _TERMINAL_STATUSES:
+            raise ValueError("close() requires a terminal execution status.")
+        if self._status != "running":
+            raise RuntimeError("Only a running record can be closed explicitly.")
+        when = timestamp or _utc_now()
+        _validate_timestamp(when, "timestamp")
+        if self._started_at is not None and when < self._started_at:
+            raise ValueError("finished_at cannot precede started_at.")
+        if status == "success" and not self._all_operations_verified():
+            raise RuntimeError("Success requires every plan operation to be verified.")
+        self._close(status, when)
+
+    def view(self) -> ExecutionRecordView:
+        """Return an immutable snapshot that cannot mutate this record."""
+        return ExecutionRecordView(
+            run_id=self._run_id,
+            plan_id=self._plan_id,
+            status=self._status,
+            created_at=self._created_at,
+            started_at=self._started_at,
+            finished_at=self._finished_at,
+            validation_result=self._validation_result,
+            authorization_results=tuple(self._authorization_results),
+            precondition_results=tuple(self._precondition_results),
+            availability_results=tuple(self._availability_results),
+            operation_results=tuple(self._operation_results),
+            verification_results=tuple(self._verification_results),
+            events=tuple(self._events),
+            follow_up_started_at=self._follow_up_started_at,
+            follow_up_deadline=self._follow_up_deadline,
+        )
+
+    def _append_event(
+        self,
+        event_type: str,
+        timestamp: datetime,
+        *,
+        plan_operation_id: str | None = None,
+        operation_id: str | None = None,
+        implementation_id: str | None = None,
+        data: Mapping[str, Any] | None = None,
+    ) -> None:
+        self._events.append(
+            ExecutionEvent(
+                sequence=len(self._events) + 1,
+                timestamp=timestamp,
+                event_type=event_type,
+                plan_operation_id=plan_operation_id,
+                operation_id=operation_id,
+                implementation_id=implementation_id,
+                data=data or {},
+            )
+        )
+
+    def _close(self, status: ExecutionStatus, timestamp: datetime) -> None:
+        self._status = status
+        self._finished_at = timestamp
+        self._append_event("execution_closed", timestamp, data={"status": status})
+
+    def _ensure_open(self) -> None:
+        if self.is_closed:
+            raise RuntimeError("The execution record is closed and immutable.")
+
+    def _ensure_running(self) -> None:
+        self._ensure_open()
+        if self._status != "running":
+            raise RuntimeError("The execution record is not running.")
+
+    def _ensure_not_before_creation(self, timestamp: datetime) -> None:
+        if timestamp < self._created_at:
+            raise ValueError("Lifecycle timestamps cannot precede created_at.")
+
+    def _operation_index(self, plan_operation_id: str) -> int:
+        for index, result in enumerate(self._operation_results):
+            if result.plan_operation_id == plan_operation_id:
+                return index
+        raise ValueError(f"Unknown plan_operation_id: {plan_operation_id}.")
+
+    def _require_operation(self, plan_operation_id: str) -> OperationResult:
+        return self._operation_results[self._operation_index(plan_operation_id)]
+
+    @staticmethod
+    def _valid_operation_transition(previous: str, current: str) -> bool:
+        allowed = {
+            "not_started": {"not_started", "running", "blocked"},
+            "running": {"running", "succeeded", "failed", "indeterminate"},
+            "succeeded": {"succeeded"},
+            "failed": {"failed"},
+            "blocked": {"blocked"},
+            "indeterminate": {"indeterminate"},
+        }
+        return current in allowed[previous]
+
+    def _all_operations_verified(self) -> bool:
+        verified = {
+            result.plan_operation_id
+            for result in self._verification_results
+            if result.status == "verified"
+        }
+        return bool(self._operation_results) and all(
+            result.plan_operation_id in verified for result in self._operation_results
+        )
