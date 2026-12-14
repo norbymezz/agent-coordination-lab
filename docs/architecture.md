@@ -279,6 +279,8 @@ Only a candidate assessed as `available` is eligible for dispatch. The operation
 | All candidates are `unavailable` | `unavailable` |
 | No candidate is `available`, and at least one is `unknown` | `unknown` |
 
+Each candidate assessment retains `implementation_id`, `status`, `evidence`, and `reason`. The operation-level `AvailabilityResult` retains `operation_id`, aggregated `status`, the complete list of candidate assessments, and a global `reason`. All declared candidates are evaluated, including candidates evaluated after another candidate has already been found `available`.
+
 The distinction between `unavailable` and `unknown` must be preserved; lack of evidence is not proof of unavailability. At plan level, every required operation must be `available` for execution to begin. If any required operation is `unavailable` or `unknown`, the plan does not enter execution and its global status is `availability_failed`; the detailed availability result retains the specific operation and candidate states.
 
 Availability assessment does not select or invoke an implementation. The Dispatcher considers only candidates assessed as `available`. In the initial policy, each implementation has an explicitly declared integer priority, and the Dispatcher selects the available candidate with the highest numeric priority. Priority affects ordering among eligible candidates; it does not establish availability. If priorities tie, the candidate whose `implementation_id` is lexicographically smallest is selected, making the result deterministic.
