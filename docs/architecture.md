@@ -222,7 +222,7 @@ A time limit may apply to an individual operation or to the plan as a whole. Whe
 
 If an operation was in progress when its timeout expired and its outcome cannot be determined, that outcome is recorded as indeterminate. Expiration does not imply that the underlying agent or application was successfully interrupted.
 
-Timeout limits may be configured at both levels: individually for an operation and globally for a plan. The actual timeout values, configuration mechanism, precedence when both limits apply, and technical interruption mechanism remain open.
+Timeout limits may be configured at both levels: individually for an operation and globally for a plan. The plan-level timeout starts when the execution record enters `running`; it does not include time spent in `pending`, validation, or availability checks. Operation-level timeouts apply to their respective operations. The actual timeout values, configuration mechanism, precedence when both limits apply, and technical interruption mechanism remain open.
 
 ## 8. Authorization and effects
 
