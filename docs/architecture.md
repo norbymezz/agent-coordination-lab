@@ -138,6 +138,46 @@ They do not initially include:
 
 These are deliberate initial scope constraints, not claims that such structures are conceptually impossible. Introducing them requires a separate design decision.
 
+### 5.5 Initial plan data contract
+
+The initial declarative-plan increment uses two conceptual structures: `Plan` and `PlanOperation`. This is a data contract, not a decision about Python classes, serialization libraries, or implementation details.
+
+A `Plan` represents one complete unit of work for the coordinator:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `plan_id` | string | Identifier of the plan. |
+| `operations` | ordered list of `PlanOperation` | Operations that make up the plan, in execution order. |
+
+A plan must contain at least one operation. Its list order defines the sequential execution order. The initial representation does not include branches, loops, or parallel execution.
+
+Each `PlanOperation` represents one occurrence of a catalog operation within a particular plan:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | string | Unique identifier for this operation occurrence within the plan. |
+| `operation` | string | Identifier of the operation definition in the authoritative catalog. |
+| `parameters` | object | Parameter values, which may be literals or explicit references to earlier operation results. |
+
+The `id` and `operation` fields are distinct: the former identifies an occurrence in the plan; the latter identifies a reusable catalog definition.
+
+A parameter reference uses the following conceptual form:
+
+```json
+{
+  "$ref": {
+    "plan_operation_id": "extract",
+    "result_path": "data"
+  }
+}
+```
+
+A reference must identify an earlier operation in the same plan. The coordinator resolves it and supplies the resulting concrete value to the receiving operation. Agents do not resolve plan references and do not share internal result storage.
+
+The plan contains intent, ordering, and input values or references. It does not contain execution results, runtime states, selected implementations, adapter identifiers, endpoints, or transport configuration. Execution outcomes belong to the `ExecutionRecord`; implementation selection belongs to availability assessment and dispatch.
+
+The exact syntax and semantics of nested `result_path` expressions remain open. Timeout configuration and its placement in the plan representation also remain open; the agreed timeout behavior is specified separately in section 7.5. Additional plan metadata may be considered if a concrete requirement arises, but is not part of this initial contract.
+
 ### 5.4 References between operations
 
 A later operation may explicitly refer to the result of an earlier operation.
