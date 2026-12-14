@@ -267,5 +267,18 @@ class EventStreamTests(unittest.TestCase):
         self.assertEqual(self.stream.events, ())
 
 
+    def test_event_specification_freezes_payload_when_prepared(self):
+        original = {"nested": {"value": "before"}}
+        specification = EventSpecification("cancel_requested", original)
+        original["nested"]["value"] = "after"
+        with self.assertRaises(TypeError):
+            specification.data["nested"]["value"] = "changed"
+        result = self.stream.commit(
+            PreparedEventBatch(self.control_emitter, (specification,))
+        )
+        self.assertTrue(result.committed)
+        self.assertEqual(result.events[0].data["nested"]["value"], "before")
+
+
 if __name__ == "__main__":
     unittest.main()
