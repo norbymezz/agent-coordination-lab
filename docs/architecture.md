@@ -214,6 +214,16 @@ Cancellation may be requested externally while a plan is running. The executor c
 
 An operation already in progress is not assumed to be immediately interruptible. Its outcome must be recorded as either completed or indeterminate when cancellation is recognized; the exact representation of an indeterminate operation outcome remains an open model-design detail. The technical interruption mechanism is also open.
 
+### 7.5 Timeouts
+
+A timeout is distinct from an external cancellation request. Cancellation expresses a request to stop; a timeout occurs when an established time limit expires.
+
+A time limit may apply to an individual operation or to the plan as a whole. When either limit expires, the executor stops the plan and does not start further operations. Results and evidence already obtained are retained.
+
+If an operation was in progress when its timeout expired and its outcome cannot be determined, that outcome is recorded as indeterminate. Expiration does not imply that the underlying agent or application was successfully interrupted.
+
+The actual timeout values, how limits are configured, and the technical interruption mechanism remain open.
+
 ## 8. Authorization and effects
 
 Technical capability does not imply permission to act.
