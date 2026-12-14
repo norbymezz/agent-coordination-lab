@@ -45,6 +45,7 @@ class ResultSchema:
 class ConditionDefinition:
     """A declarative condition that must hold before execution."""
 
+    condition_id: str
     description: str
 
 
@@ -80,6 +81,7 @@ class Effects:
 class AuthorizationRequirement:
     """A permission or authorization condition applicable to an operation."""
 
+    requirement_id: str
     description: str
 
 
@@ -166,23 +168,28 @@ OPERATION_CATALOG: Mapping[str, OperationDefinition] = MappingProxyType(
             preconditions=Preconditions(
                 environment=[
                     ConditionDefinition(
-                        "The execution environment is Windows and has Python COM automation support."
+                        condition_id="windows_com_automation",
+                        description="The execution environment is Windows and has Python COM automation support.",
                     )
                 ],
                 resources=[
                     ConditionDefinition(
-                        "The source text file exists and is readable."
+                        condition_id="source_file_readable",
+                        description="The source text file exists and is readable.",
                     ),
                     ConditionDefinition(
-                        "The destination file does not already exist."
+                        condition_id="destination_file_absent",
+                        description="The destination file does not already exist.",
                     ),
                     ConditionDefinition(
-                        "The destination parent directory can be created or written."
+                        condition_id="destination_parent_writable",
+                        description="The destination parent directory can be created or written.",
                     ),
                 ],
                 application=[
                     ConditionDefinition(
-                        "Microsoft PowerPoint is installed and available for COM automation."
+                        condition_id="powerpoint_com_available",
+                        description="Microsoft PowerPoint is installed and available for COM automation.",
                     )
                 ],
             ),
@@ -212,8 +219,11 @@ OPERATION_CATALOG: Mapping[str, OperationDefinition] = MappingProxyType(
             ),
             authorization_requirements=[
                 AuthorizationRequirement(
-                    "The user or calling process is authorized to read the source file "
-                    "and create the destination file."
+                    requirement_id="source_read_destination_write",
+                    description=(
+                        "The user or calling process is authorized to read the source file "
+                        "and create the destination file."
+                    ),
                 )
             ],
             implementations=[
