@@ -1,0 +1,186 @@
+# Atomic state and event commit contract
+
+## Status
+
+**Agreed architectural contract; not yet implemented.**
+
+This document specifies the internal transaction boundary shared by the per-run `EventStream`, `ExecutionRecord`, and `ExecutionControl`. It refines the ownership and atomic-visibility requirements in `architecture.md`. It does not select a general execution model, persistence mechanism, or concurrency framework.
+
+The guarantee is logical atomicity within one running process. It does not provide crash durability or recovery after process termination.
+
+## 1. Ownership
+
+The three components retain distinct responsibilities:
+
+- **EventStream** owns the canonical per-run event history, event contracts, authorized emitter identities, global sequence assignment, and the transaction boundary.
+- **ExecutionRecord** owns the functional execution state and results for its run.
+- **ExecutionControl** owns interruption requests, acknowledgement, and control state for its run.
+
+Neither ExecutionRecord nor ExecutionControl owns a separately sequenced canonical event history. Each exposes read-only, typed projections of relevant events from the canonical EventStream history. Those projections preserve the canonical global sequence.
+
+The components are not reduced to views of EventStream. EventStream does not interpret their domain transitions or decide their business rules.
+
+## 2. StateCell
+
+Each state-owning component stores its complete observable state in a `StateCell`.
+
+A StateCell contains one reference to a complete immutable state value. A transition replaces that reference; it does not mutate individual fields in place.
+
+ExecutionRecord and ExecutionControl have separate StateCells. They share the synchronization boundary administered by their per-run EventStream.
+
+All public reads of component state, canonical event history, and typed event projections must use that same synchronization boundary. A reader must not observe a state transition without its corresponding events, or the events without their corresponding state transition.
+
+The concrete Python class shape and visibility of StateCell remain implementation details, subject to this contract.
+
+## 3. PreparedTransition
+
+A component prepares a `PreparedTransition` without changing observable state.
+
+A prepared transition contains:
+
+| Field | Meaning |
+|---|---|
+| `state_cell` | The StateCell whose state this transition proposes to replace. |
+| `expected_state` | The exact immutable state reference against which the transition was prepared. |
+| `new_state` | The complete immutable replacement state. |
+| `emitter` | The registered, source-bound emitter authorized to emit this component's events. |
+| `events` | An ordered collection of event specifications for this transition. |
+
+An event specification contains the emitter-supplied `event_type` and `data`. It does not contain a caller-selected source, run identifier, sequence, timestamp, or contract version.
+
+Preparation performs the component's domain validation and computes the complete new state and event specifications. It must not mutate observable state, append to canonical history, or consume a sequence number.
+
+The expected-state reference provides optimistic conflict detection. If another transition has replaced the StateCell after preparation, the prepared transition is stale and must be rejected rather than silently applied over the newer state.
+
+A commit batch must not contain more than one transition for the same StateCell. Components that need to combine several internal changes must prepare one complete transition for that cell.
+
+## 4. Event construction and canonical representation
+
+ExecutionRecord and ExecutionControl prepare event specifications, not canonical events.
+
+During commit, EventStream validates each specification against the registered emitter and event contract, then constructs the canonical immutable `ExecutionEvent` values. EventStream assigns:
+
+- `run_id`;
+- monotonically increasing global `sequence`;
+- `timestamp`;
+- `source`, derived from the registered emitter identity;
+- `contract_version`, derived from the event contract.
+
+The emitter supplies only `event_type` and `data`.
+
+The complete event batch is validated and constructed before any observable state or history is changed. Sequence values are provisional during preparation; a rejected batch consumes none of them.
+
+ExecutionRecord and ExecutionControl may expose component-specific typed projections for compatibility and domain convenience. Such projections are derived from canonical events and are not independently appended, sequenced, or treated as authoritative histories.
+
+## 5. EventStream.commit()
+
+The conceptual operation is:
+
+```python
+result = event_stream.commit(
+    record_transition,
+    control_transition,
+)
+```
+
+It accepts one or more PreparedTransition objects and confirms them as one logical unit.
+
+The operation follows these phases:
+
+1. Acquire the per-run shared synchronization lock.
+2. Reject a closed stream.
+3. Check that every StateCell still contains its transition's `expected_state`.
+4. Check that no StateCell appears more than once in the batch.
+5. Validate every emitter, event type, contract, authorization rule, and event data value.
+6. Construct and freeze every canonical event, assigning the contiguous sequence range and timestamps.
+7. Prepare the complete replacement canonical history without mutating the currently visible history.
+8. Enter the commit phase: replace the prepared StateCell references and publish the prepared history reference while still holding the shared lock.
+9. Release the lock and return the successful CommitResult.
+
+All validation, data freezing, timestamp acquisition, event construction, and allocation of the replacement history occur before the commit phase. The commit phase performs only publication of already prepared references; it does not execute domain logic, validators, callbacks, or other business operations.
+
+Because all public readers use the same lock, they observe either the complete pre-commit state and history or the complete post-commit state and history. They cannot observe an intermediate combination.
+
+The lock is per execution. Different runs have independent state cells, streams, histories, and transaction boundaries.
+
+## 6. CommitResult and rejection semantics
+
+The conceptual result is an immutable `CommitResult` containing:
+
+| Field | Meaning |
+|---|---|
+| `committed` | Whether the complete batch was committed. |
+| `events` | The canonical events created by a successful commit, in global sequence order; empty on rejection. |
+| `rejection_reason` | A stable reason code for an expected rejection; absent on success. |
+
+Expected rejection reasons include:
+
+- stream closed;
+- stale expected state;
+- duplicate StateCell in the batch;
+- emitter not registered or not authorized;
+- event type or contract not recognized;
+- event data invalid under its contract.
+
+The exact Python enum or string representation of reason codes remains open. The result must provide enough information for the caller to distinguish the rejection category without exposing mutable internals.
+
+An expected rejection returns `committed = false`, no canonical events, and a rejection reason. It changes no StateCell, canonical history, or sequence counter.
+
+Expected rejections are represented by CommitResult rather than exceptions. Exceptions are reserved for unexpected internal failures or programming errors. Such failures must not be misreported as a successful commit. The implementation must keep all potentially failing work outside the publication phase so that ordinary validation and construction failures cannot produce partial publication.
+
+## 7. Multi-event and multi-component transactions
+
+One PreparedTransition may contain zero or more event specifications. All events belonging to that transition are committed together.
+
+A commit may include transitions for both ExecutionRecord and ExecutionControl. Their state replacements and all corresponding events form one indivisible observable transaction.
+
+For example, a control transition that acknowledges an interruption may be committed together with the corresponding execution-record update when the domain operation requires both. The event sequence order is the order of the event specifications in the submitted transition batch, with the transition ordering defined by the caller's batch order.
+
+A transition that contains several event specifications is rejected as a whole if any one event is invalid. No prefix of the batch is appended and no sequence is consumed.
+
+## 8. Read synchronization and projections
+
+Every public read that could expose transaction-managed information must participate in the same synchronization boundary, including:
+
+- current ExecutionRecord state and results;
+- current ExecutionControl state;
+- canonical EventStream history and filtered history queries;
+- ExecutionRecord and ExecutionControl typed event projections;
+- immutable views combining state and event information.
+
+A view that combines multiple StateCells and event history must be assembled while holding the shared lock. It must return immutable snapshots or immutable values, not mutable internal references.
+
+A read-only projection may filter or convert canonical events, but it must preserve their original global sequence and must not create a second event identity or sequence domain.
+
+## 9. Closure
+
+EventStream closure is serialized through the same synchronization boundary. Once closure succeeds, no subsequent event commit is accepted. Closure preserves the canonical history.
+
+The Coordinator remains responsible for definitive per-run stream closure after Executor has completed its permitted work and ExecutionRecord has been closed. No event is appended after successful stream closure; closure is represented by the stream's closed state.
+
+## 10. Guarantees and explicit non-goals
+
+This contract guarantees:
+
+- one canonical event history and one global sequence per run;
+- atomic logical visibility of related state and event changes to in-process readers;
+- all-or-nothing validation and construction of a commit batch;
+- no state, history, or sequence mutation on expected rejection;
+- isolation of transaction state between runs.
+
+It does not guarantee:
+
+- durability across process or machine failure;
+- rollback of external application effects;
+- forced interruption of arbitrary synchronous collaborators;
+- cross-process or distributed transactions;
+- a specific Python synchronization primitive or execution technology;
+- a particular public Python signature beyond the conceptual contracts stated here.
+
+The exact Python class definitions, lock-sharing mechanism, result reason-code type, and integration with existing dataclasses remain implementation decisions. They must preserve the guarantees above.
+
+## 11. Relationship to current implementation
+
+The existing EventStream, ExecutionRecord, and ExecutionControl implementations were developed as standalone components and currently have their own state/event handling arrangements. Their existing tests establish only the behavior covered by those implementations; they do not establish this integrated transaction contract.
+
+Implementation of StateCell, PreparedTransition, shared read synchronization, canonical event projections, and EventStream.commit() is a subsequent increment. Until that work is implemented and tested, the integrated atomicity guarantee is an agreed architectural requirement, not a verified runtime capability.
