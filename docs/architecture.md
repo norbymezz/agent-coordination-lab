@@ -1034,7 +1034,9 @@ Authorization and precondition evaluation are separate logical collaborators in 
 
 ### 11.2 Coordinator runtime ownership
 
-The module tree above describes the intended physical organization for the initial declarative-plan increment and does not yet include a dedicated Coordinator implementation. The Coordinator is an agreed logical responsibility. Its public lifecycle and operation semantics are now specified in section 7.9; exact Python signatures, physical module placement, and the concurrency mechanism remain implementation decisions. It must not be conflated with the current procedural `coordinator/main.py` workflow. A future composition root may construct the Coordinator and shared collaborators, while the Coordinator creates per-run execution contexts and Executor conducts each plan. The inspected branch now contains `coordinator/executor.py` as a minimal atomic transition bridge. The full Executor described in section 7.9 remains to be implemented.
+The module tree above describes the intended physical organization for the initial declarative-plan increment and does not yet include a dedicated Coordinator implementation. The Coordinator is an agreed logical responsibility. Its public lifecycle and operation semantics are specified in section 7.9; exact Python signatures, physical module placement, and the concurrency mechanism remain implementation decisions. It must not be conflated with the current procedural `coordinator/main.py` workflow. The composition root constructs shared collaborators and a Registry; the Coordinator will create per-run execution contexts, including one immutable RuntimeContext per execution, and inject them into the full Executor. The current `coordinator/executor.py` remains the minimal atomic transition bridge, not the full plan orchestrator.
+
+**Current Python implementation:** `coordinator/runtime_context.py` provides `RuntimeContext`, `RuntimeContextView`, and their factories. `coordinator/implementations/registry.py` provides immutable implementation definitions, configuration specifications, and the read-only `Registry`. These components do not yet perform availability assessment, configuration normalization against live runtime input, dispatch, or plan orchestration.
 
 ## 12. Relationship to the current implementation
 
@@ -1055,8 +1057,11 @@ The initial workflow has been executed successfully in the owner's Windows envir
 - a static authoritative operation catalog containing the initial `create_slide_from_text` definition;
 - structural plan validation against catalog parameters, accepting literal values only and rejecting result references;
 - stable `condition_id` and `requirement_id` identifiers in catalog definitions;
-- the initial `ExecutionRecord` lifecycle and immutable result, event, and read-only view models;
-- standalone `ExecutionControl` and `EventStream` components, each with its current per-component state/event handling.
+- immutable per-execution `RuntimeContext` and restricted `RuntimeContextView`, including recursive freezing and defensive copying of supported data;
+- immutable `ImplementationDefinition`, declarative configuration specifications, field constraints, default validation, and a duplicate-safe read-only `Registry`;
+- transactional `ExecutionRecord` and `ExecutionControl` state integrated with the canonical `EventStream`;
+- coherent EventStream snapshots and atomic multi-owner state/event commits;
+- the minimal Executor bridge that commits prepared ExecutionRecord and ExecutionControl transitions atomically; it does not yet orchestrate plan execution.
 
 **Not yet implemented:**
 
@@ -1064,7 +1069,7 @@ The initial workflow has been executed successfully in the owner's Windows envir
 - multi-operation execution;
 - internal/external composition as general mechanisms;
 - result references between operations;
-- generic capability and implementation registration;
+- generic capability registration;
 - implementation registry and candidate-level contextual availability assessment;
 - availability aggregation and explicit-priority dispatch selection;
 - operation-level verification as a distinct stage based on `OperationDefinition.verification`;
