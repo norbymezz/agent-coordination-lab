@@ -771,10 +771,10 @@ The Coordinator receives the shared collaborators from the application compositi
 
 The agreed logical public operations are:
 
-- `create_execution(plan) -> run_id`: allocates a unique identifier, creates the isolated per-run context, creates its EventStream and fixed event contracts, creates ExecutionRecord and ExecutionControl, and prepares one Executor. It does not start plan processing.
+- `create_execution(plan) -> run_id`: allocates a unique identifier, creates the isolated per-run context, creates its EventStream and fixed event contracts, creates ExecutionRecord and ExecutionControl, and prepares one Executor. It does not start plan processing. The identifier is allocated before initialization; if initialization subsequently fails, the call still returns that `run_id` and the failed run remains queryable.
 - `execute(run_id)`: requests the one permitted start of that execution and returns without waiting for plan completion. It is asynchronous in behavior; the concrete concurrency mechanism is not prescribed.
 - `cancel_execution(run_id)`: requests cancellation for that run through its ExecutionControl, subject to the lifecycle rules below.
-- `get_execution(run_id)`: returns an immutable administrative view, including the run identifier, lifecycle state, administrative result when determined, creation/start/finalization timestamps, and sanitized failure information when applicable. It does not expose Executor, ExecutionRecord, ExecutionControl, EventStream, or other mutable internals.
+- `get_execution(run_id)`: returns an immutable administrative view, including the run identifier, lifecycle state, administrative result when determined, creation/start/finalization timestamps, sanitized failure information when applicable, the immutable `ExecutionRecordView` when a record exists, and the canonical event history available for that run. It does not expose Executor, mutable ExecutionRecord or ExecutionControl objects, EventStream, or other mutable internals.
 - `get_active_executions()`: returns immutable views for runs in `created`, `starting`, `running`, or `finalizing`.
 - `retry_finalization(run_id)`: retries only the administrative closure of a run left in `finalizing`; it never restarts the Executor or plan.
 
