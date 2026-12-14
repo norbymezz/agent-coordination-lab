@@ -55,9 +55,9 @@ def run_workflow(
     output_path: str | Path,
     content_agent_url: str = "http://127.0.0.1:8765",
     powerpoint_agent_url: str = "http://127.0.0.1:8766",
-    verification_agent_url: str = "http://127.0.0.1:8767",
     timeout: int = 120,
     log_path: str | Path = "logs/coordinator.jsonl",
+    verification_agent_url: str = "http://127.0.0.1:8767",
 ) -> dict[str, Any]:
     """Delegate extraction and slide creation, then independently verify the saved artifact."""
     source = Path(input_path).expanduser().resolve()
@@ -172,9 +172,13 @@ def main() -> int:
 
     try:
         result = run_workflow(
-            args.input_file, args.output, args.content_agent_url,
-            args.powerpoint_agent_url, args.verification_agent_url,
-            args.timeout, args.log,
+            args.input_file,
+            args.output,
+            content_agent_url=args.content_agent_url,
+            powerpoint_agent_url=args.powerpoint_agent_url,
+            timeout=args.timeout,
+            log_path=args.log,
+            verification_agent_url=args.verification_agent_url,
         )
     except (OSError, ValueError, RuntimeError) as exc:
         print(json.dumps({"status": "error", "message": str(exc)}, ensure_ascii=False), file=sys.stderr)
