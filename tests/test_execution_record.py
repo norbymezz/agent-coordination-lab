@@ -177,6 +177,34 @@ class ExecutionRecordTests(unittest.TestCase):
         self.assertEqual(record.status, "success")
         self.assertIsNotNone(record.finished_at)
 
+    def test_pending_record_allows_only_exceptional_closure(self) -> None:
+        for terminal_status in ("cancelled", "initialization_failed"):
+            record = ExecutionRecord(
+                run_id=f"run-{terminal_status}",
+                plan_id="plan-1",
+                created_at=BASE_TIME,
+            )
+            record.close(
+                terminal_status,
+                timestamp=BASE_TIME + timedelta(seconds=1),
+            )
+            self.assertEqual(record.status, terminal_status)
+            self.assertIsNone(record.started_at)
+            self.assertEqual(record.operation_results, ())
+            self.assertEqual(record.events[-1].event_type, "execution_closed")
+            self.assertEqual(record.events[-1].data["status"], terminal_status)
+
+        record = ExecutionRecord(
+            run_id="run-pending-invalid",
+            plan_id="plan-1",
+            created_at=BASE_TIME,
+        )
+        with self.assertRaises(RuntimeError):
+            record.close("execution_failed")
+        self.assertEqual(record.status, "pending")
+        self.assertIsNone(record.finished_at)
+        self.assertEqual(len(record.events), 1)
+
     def test_closed_record_rejects_mutation(self) -> None:
         invalid_plan = Plan(plan_id="plan-1", operations=[])
         record = ExecutionRecord(run_id="run-1", plan_id="plan-1", created_at=BASE_TIME)
