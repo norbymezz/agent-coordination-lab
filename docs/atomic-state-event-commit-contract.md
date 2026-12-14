@@ -2,7 +2,7 @@
 
 ## Status
 
-**Agreed architectural contract; partially implemented.**
+**Agreed architectural contract; core components implemented, Executor-level integration committed and awaiting test verification.**
 
 This document specifies the internal transaction boundary shared by the per-run `EventStream`, `ExecutionRecord`, and `ExecutionControl`. It refines the ownership and atomic-visibility requirements in `architecture.md`. It does not select a general execution model, persistence mechanism, or concurrency framework.
 
@@ -552,10 +552,10 @@ For the ExecutionRecord migration, additionally verify:
 - A failed plan validation publishes `plan_validation_completed` and `execution_closed` together, with contiguous canonical sequences and no intermediate visible state.
 - `record_event` rejects unregistered event types at the commit boundary and applies the specific registered payload validator; it never falls back to an unrestricted event schema.
 
-The integrated test suite must also include a real Executor-level test in which multiple prepared component transitions are committed together and the resulting snapshot proves that state and canonical history agree.
+The integrated suite now includes Executor-level tests that commit prepared ExecutionRecord and ExecutionControl transitions together, verify their canonical event ordering and coherent snapshot, and confirm that a stale transition rejects both state changes. These tests are committed; their execution result is pending.
 
 ## 16. Implementation boundary
 
-This design completes the technical choices needed for the integrated EventStream increment. It does not implement StateCell, change current component behavior, add a general Coordinator, select a thread/process/async execution mechanism for Coordinator lifecycle, introduce persistence, or expand the initial linear-plan model.
+The core StateCell/EventStream transaction contract and both state-owning components are implemented. The initial Executor atomic-commit bridge is implemented separately from plan orchestration. This does not add a general Coordinator, select a thread/process/async execution mechanism for Coordinator lifecycle, introduce persistence, or expand the initial linear-plan model.
 
 The current repository's `docs/architecture.md` remains authoritative for the broader Coordinator and execution lifecycle. This document is authoritative for the per-run state/event transaction boundary and its Python implementation design. If a future implementation detail conflicts with either contract, the conflict must be resolved in documentation before code is changed.

@@ -1,0 +1,63 @@
+"""Execution-level coordination of prepared per-run state transitions."""
+
+from __future__ import annotations
+
+from coordinator.event_stream import CommitResult, EventStream, PreparedTransition
+from coordinator.execution_control import ExecutionControl
+from coordinator.execution_record import ExecutionRecord
+
+
+class Executor:
+    """Own the atomic publication boundary for one record/control pair.
+
+    This initial implementation deliberately does not perform plan progression
+    or invoke collaborators. It joins already-prepared domain transitions and
+    submits them in a deterministic order to the run's EventStream.
+    """
+
+    def __init__(
+        self,
+        *,
+        execution_record: ExecutionRecord,
+        execution_control: ExecutionControl,
+        event_stream: EventStream,
+    ) -> None:
+        if not isinstance(execution_record, ExecutionRecord):
+            raise TypeError("execution_record must be an ExecutionRecord.")
+        if not isinstance(execution_control, ExecutionControl):
+            raise TypeError("execution_control must be an ExecutionControl.")
+        if not isinstance(event_stream, EventStream):
+            raise TypeError("event_stream must be an EventStream.")
+        if execution_record.event_stream is not event_stream:
+            raise ValueError("ExecutionRecord must belong to the supplied EventStream.")
+        if execution_control.event_stream is not event_stream:
+            raise ValueError("ExecutionControl must belong to the supplied EventStream.")
+        if execution_record.run_id != execution_control.run_id or execution_record.run_id != event_stream.run_id:
+            raise ValueError("Executor components must belong to the same run.")
+
+        self._execution_record = execution_record
+        self._execution_control = execution_control
+        self._event_stream = event_stream
+
+    def commit_prepared(
+        self,
+        *,
+        record_transition: PreparedTransition,
+        control_transition: PreparedTransition,
+    ) -> CommitResult:
+        """Atomically commit one prepared transition from each state owner.
+
+        Record events precede control events in canonical sequence order.
+        EventStream remains responsible for validation, stale-state detection,
+        sequence assignment, and all-or-nothing publication.
+        """
+        if not isinstance(record_transition, PreparedTransition):
+            raise TypeError("record_transition must be a PreparedTransition.")
+        if not isinstance(control_transition, PreparedTransition):
+            raise TypeError("control_transition must be a PreparedTransition.")
+        if record_transition.state_cell is not self._execution_record._state_cell:
+            raise ValueError("record_transition does not target this Executor's ExecutionRecord.")
+        if control_transition.state_cell is not self._execution_control._state_cell:
+            raise ValueError("control_transition does not target this Executor's ExecutionControl.")
+
+        return self._event_stream.commit(record_transition, control_transition)
