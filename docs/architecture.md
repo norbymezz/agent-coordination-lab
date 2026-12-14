@@ -504,6 +504,8 @@ The `implementations/registry.py` module maintains the common implementation reg
 
 The existing `agents/` and `shared/` boundaries remain unchanged. Agent communication contracts stay in `shared/`; coordinator-domain models remain within the coordinator. This is the approved physical organization for the initial declarative-plan increment. It does not introduce additional runtime behavior or change the agreed logical contracts.
 
+**Current Python representation:** `Plan`, `PlanOperation`, and the operation-catalog contracts are represented by frozen dataclasses. The catalog's nested contracts use dedicated dataclasses for parameters, result fields, preconditions, effects, authorization requirements, implementation references, and verification. Parameter and result-field primitive types are annotated with the `DataType` literal alias. Collection fields use lists; frozen dataclasses prevent field reassignment but do not make nested collections deeply immutable. This is an implementation choice, not a change to the conceptual contract.
+
 ### 11.1 Module contracts and dependency boundaries
 
 The coordinator modules interact through explicit inputs and outputs. These contracts describe responsibilities and information flow; they do not prescribe specific Python classes, function signatures, or storage mechanisms.
