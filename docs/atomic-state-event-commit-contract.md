@@ -28,7 +28,7 @@ A StateCell contains one reference to a complete immutable state value. A transi
 
 ExecutionRecord and ExecutionControl have separate StateCells. Each StateCell is bound to exactly one owning component and one `run_id`; that ownership is established when the per-run context is created and cannot be reassigned. They share the synchronization boundary administered by their per-run EventStream.
 
-A PreparedTransition must use an emitter registered for the same `run_id` and bound to the component that owns its StateCell. EventStream validates this relationship during commit. A valid emitter for another component, another run, or an unrelated event source cannot authorize a transition on that StateCell.
+A PreparedTransition must use an emitter registered for the same `run_id` and bound to the component that owns its StateCell. EventStream validates this relationship during commit. A valid emitter for another component, another run, or an unrelated event source cannot authorize a transition on that StateCell. A mismatch in StateCell ownership or `run_id` is an expected commit rejection and leaves all state, history, and sequence values unchanged.
 
 All public reads of component state, canonical event history, and typed event projections must use that same synchronization boundary. A reader must not observe a state transition without its corresponding events, or the events without their corresponding state transition.
 
@@ -110,9 +110,9 @@ The lock is per execution. Different runs have independent state cells, streams,
 
 Some events describe administrative or observational activity without changing the state owned by ExecutionRecord or ExecutionControl. Coordinator lifecycle events are one example.
 
-A `PreparedEventBatch` represents an ordered collection of event specifications plus the registered, source-bound emitter authorized to emit them. It does not contain a StateCell and does not propose a state change. Its emitter must be registered for this EventStream's `run_id`, and the event contracts must authorize that source for each event type.
+A `PreparedEventBatch` represents a non-empty ordered collection of event specifications plus the registered, source-bound emitter authorized to emit them. It does not contain a StateCell and does not propose a state change. An empty PreparedEventBatch is invalid and is rejected without changing state, history, or sequence. Its emitter must be registered for this EventStream's `run_id`, and the event contracts must authorize that source for each event type.
 
-A PreparedEventBatch is submitted to the same `EventStream.commit()` operation as PreparedTransition objects. Its events participate in the same validation, sequence assignment, all-or-nothing behavior, and canonical history publication. Event-only batches cannot bypass commit through a direct append operation. A commit containing only event batches is valid; a commit with no items is rejected as an invalid empty batch and changes nothing.
+A PreparedEventBatch is submitted to the same `EventStream.commit()` operation as PreparedTransition objects. Its events participate in the same validation, sequence assignment, all-or-nothing behavior, and canonical history publication. Event-only batches cannot bypass commit through a direct append operation. If an `EventEmitter.record()` convenience method is retained, it must act only as a façade that creates a PreparedEventBatch and submits it to `EventStream.commit()`; it must not append to canonical history directly. No public or internal event-writing path may bypass this transaction boundary. A commit containing only event batches is valid; a commit with no items is rejected as an invalid empty batch and changes nothing.
 
 ## 7. CommitResult and rejection semantics
 
@@ -129,6 +129,10 @@ Expected rejection reasons include:
 - stream closed;
 - stale expected state;
 - duplicate StateCell in the batch;
+- StateCell owner does not match the emitter's bound component;
+- StateCell or emitter `run_id` does not match this EventStream;
+- empty commit batch or empty PreparedEventBatch;
+- invalid commit item or malformed event specification;
 - emitter not registered or not authorized;
 - event type or contract not recognized;
 - event data invalid under its contract.
