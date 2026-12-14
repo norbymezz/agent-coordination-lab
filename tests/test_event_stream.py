@@ -4,6 +4,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import FrozenInstanceError
 from datetime import datetime, timedelta, timezone
+from threading import Lock
 
 from coordinator.event_stream import (
     CommitResult,
@@ -11,7 +12,10 @@ from coordinator.event_stream import (
     EventEmitter,
     EventSpecification,
     EventStream,
+    PreparationResult,
     PreparedEventBatch,
+    PreparedTransition,
+    StateCell,
 )
 
 BASE_TIME = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -278,6 +282,157 @@ class EventStreamTests(unittest.TestCase):
         )
         self.assertTrue(result.committed)
         self.assertEqual(result.events[0].data["nested"]["value"], "before")
+
+    def test_state_cell_reads_initial_state_and_uses_stream_lock(self):
+        initial_state = {"status": "pending"}
+        cell = self.stream.register_state_cell(
+            owner="execution_record",
+            emitter=self.record_emitter,
+            initial_state=initial_state,
+        )
+        self.assertIsInstance(cell, StateCell)
+        self.assertIs(cell.read(), initial_state)
+        self.assertIs(cell._lock, self.stream._lock)
+        self.assertFalse(hasattr(cell, "__dict__"))
+
+    def test_state_cell_registration_is_unique_per_owner(self):
+        self.stream.register_state_cell(
+            owner="execution_record",
+            emitter=self.record_emitter,
+            initial_state=object(),
+        )
+        with self.assertRaises(ValueError):
+            self.stream.register_state_cell(
+                owner="execution_record",
+                emitter=self.record_emitter,
+                initial_state=object(),
+            )
+
+    def test_state_cell_registration_rejects_invalid_owner_and_emitter(self):
+        with self.assertRaises(ValueError):
+            self.stream.register_state_cell(
+                owner="coordinator",
+                emitter=self.record_emitter,
+                initial_state=object(),
+            )
+        with self.assertRaises(ValueError):
+            self.stream.register_state_cell(
+                owner="execution_record",
+                emitter=self.control_emitter,
+                initial_state=object(),
+            )
+        forged = EventEmitter(self.stream, "execution_record", self.stream._capability)
+        with self.assertRaises(ValueError):
+            self.stream.register_state_cell(
+                owner="execution_record",
+                emitter=forged,
+                initial_state=object(),
+            )
+
+    def test_state_cell_registration_rejects_closed_stream(self):
+        self.stream.close()
+        with self.assertRaises(RuntimeError):
+            self.stream.register_state_cell(
+                owner="execution_record",
+                emitter=self.record_emitter,
+                initial_state=object(),
+            )
+
+    def test_state_cell_cannot_be_constructed_or_subclassed_publicly(self):
+        with self.assertRaises(TypeError):
+            StateCell(object(), Lock())
+        with self.assertRaises(TypeError):
+            type("DerivedStateCell", (StateCell,), {})
+
+    def test_state_cells_are_isolated_between_streams(self):
+        other_stream = EventStream(
+            run_id="run-2",
+            contracts=(EventContract("record_created", 1, frozenset({"execution_record"})),),
+        )
+        other_emitter = other_stream.register_emitter("execution_record")
+        first = self.stream.register_state_cell(
+            owner="execution_record",
+            emitter=self.record_emitter,
+            initial_state=object(),
+        )
+        second = other_stream.register_state_cell(
+            owner="execution_record",
+            emitter=other_emitter,
+            initial_state=object(),
+        )
+        self.assertIsNot(first._lock, second._lock)
+
+    def test_prepared_transition_is_frozen_and_normalizes_events(self):
+        state = {"status": "pending"}
+        cell = self.stream.register_state_cell(
+            owner="execution_record",
+            emitter=self.record_emitter,
+            initial_state=state,
+        )
+        specification = EventSpecification("record_created", {"message": "created"})
+        transition = PreparedTransition(
+            state_cell=cell,
+            expected_state=state,
+            new_state={"status": "running"},
+            emitter=self.record_emitter,
+            events=[specification],
+        )
+        self.assertEqual(transition.events, (specification,))
+        with self.assertRaises(FrozenInstanceError):
+            transition.new_state = state
+
+    def test_prepared_transition_rejects_invalid_structure(self):
+        with self.assertRaises(TypeError):
+            PreparedTransition(
+                state_cell=object(),
+                expected_state=object(),
+                new_state=object(),
+                emitter=self.record_emitter,
+                events=(),
+            )
+        cell = self.stream.register_state_cell(
+            owner="execution_record",
+            emitter=self.record_emitter,
+            initial_state=object(),
+        )
+        with self.assertRaises(TypeError):
+            PreparedTransition(
+                state_cell=cell,
+                expected_state=object(),
+                new_state=object(),
+                emitter=self.record_emitter,
+                events=(object(),),
+            )
+
+    def test_preparation_result_enforces_exclusive_outcomes(self):
+        cell = self.stream.register_state_cell(
+            owner="execution_record",
+            emitter=self.record_emitter,
+            initial_state=object(),
+        )
+        transition = PreparedTransition(
+            state_cell=cell,
+            expected_state=cell.read(),
+            new_state=object(),
+            emitter=self.record_emitter,
+            events=(),
+        )
+        prepared = PreparationResult(transition=transition)
+        rejected = PreparationResult(rejection_reason="invalid_domain_state")
+        self.assertIs(prepared.transition, transition)
+        self.assertEqual(rejected.rejection_reason, "invalid_domain_state")
+        with self.assertRaises(ValueError):
+            PreparationResult()
+        with self.assertRaises(ValueError):
+            PreparationResult(transition=transition, rejection_reason="conflict")
+        with self.assertRaises(ValueError):
+            PreparationResult(rejection_reason="  ")
+
+    def test_emitter_registration_uses_identity_not_dataclass_equality(self):
+        forged = EventEmitter(self.stream, "execution_record", self.stream._capability)
+        self.assertIsNot(forged, self.record_emitter)
+        self.assertFalse(self.stream._is_registered_emitter(forged))
+        self.assertTrue(self.stream._is_registered_emitter(self.record_emitter))
 
 
 if __name__ == "__main__":
