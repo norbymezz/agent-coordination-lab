@@ -26,6 +26,29 @@ Given an input file such as `informe.txt`, the system will:
 
 The agents are intended to run independently. The coordinator does not perform their specialized tasks itself.
 
+## Current implementation status
+
+- **Content Agent:** implemented as a deterministic command-line process. It takes the first non-empty line as the title, the first prose paragraph as the summary, and explicitly marked list items as key points. It emits JSON.
+- **PowerPoint Agent:** entry-point placeholder; not implemented yet.
+- **Coordinator:** entry-point placeholder; not implemented yet.
+- **Inter-process communication:** not implemented yet.
+
+The Content Agent does not perform semantic summarization or rewrite text. It extracts existing document structure so that the first coordination experiment can be tested without an LLM.
+
+### Run the Content Agent
+
+From the repository root:
+
+```powershell
+python -m agents.content_agent.main examples/informe.txt
+```
+
+### Run its tests
+
+```powershell
+python -m unittest discover -s tests -v
+```
+
 ## Initial technical approach
 
 The initial prototype is planned around:
