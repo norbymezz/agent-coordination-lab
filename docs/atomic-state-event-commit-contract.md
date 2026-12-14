@@ -46,21 +46,25 @@ The Python state model is a frozen, slotted `ExecutionRecordState` with these fi
 |---|---|---|
 | `status` | `ExecutionStatus` | Current record lifecycle status. |
 | `created_at` | timezone-aware `datetime` | Record creation time. |
-| `started_at` | `datetime (or None)` | Execution start time. |
-| `finished_at` | `datetime | None` | Terminal closure time. |
-| `validation_result` | `ValidationResultSnapshot (or None)` | Immutable validation outcome. |
-| `validated_plan` | tuple of `ValidatedPlanOperation` (or `None`) | Immutable ordered plan snapshot retained after successful validation. |
-| `validated_plan_signature` | immutable tuple (or `None`) | Content signature used to detect later mutation of the original Plan. |
+| `started_at` | `datetime` or `None` | Execution start time. |
+| `finished_at` | `datetime` or `None` | Terminal closure time. |
+| `validation_result` | `ValidationResultSnapshot` or `None` | Immutable validation outcome. |
+| `validated_plan` | tuple of `ValidatedPlanOperation` or `None` | Immutable ordered plan snapshot retained after successful validation. |
+| `validated_plan_signature` | immutable tuple or `None` | Content signature used to detect later mutation of the original Plan. |
 | `operation_ids` | immutable mapping of string to string | Mapping from plan-operation occurrence ID to catalog operation ID, populated at start. |
 | `authorization_results` | tuple | Ordered immutable authorization results. |
 | `precondition_results` | tuple | Ordered immutable precondition results. |
 | `availability_results` | tuple | Ordered immutable availability results. |
 | `operation_results` | tuple of `OperationResult` | One result slot per operation after start. |
 | `verification_results` | tuple of `VerificationResult` | Immutable verification outcomes. |
-| `follow_up_started_at` | `datetime | None` | Follow-up start time. |
-| `follow_up_deadline` | `datetime | None` | Follow-up deadline. |
+| `follow_up_started_at` | `datetime` or `None` | Follow-up start time. |
+| `follow_up_deadline` | `datetime` or `None` | Follow-up deadline. |
 
-`ValidatedPlanOperation` is itself frozen and slotted, with `id`, `operation`, and recursively frozen `parameters`. Its ordered tuple preserves the validated plan's operation order. The signature is calculated from the same captured content. Mapping fields use immutable mappings; all result collections are tuples. The state contains no reference to the mutable original Plan object. The validated-plan snapshot is an ordered tuple of frozen operation snapshots; each contains `id`, `operation`, and recursively immutable `parameters`. The original mutable `Plan` instance is not retained in this state. ExecutionRecord keeps that exact instance as fixed binding metadata solely to enforce the existing identity check at `start()`; it also recomputes the content signature at start and rejects any mutation since validation. The state signature and snapshot are derived together during validation and are never mutated afterward. The complete ExecutionControl state groups its control state, interruption cause and sequence, pending request identifier, request statuses, scope-closed flag, and the active deadline data needed to determine the applicable plan, operation, or follow-up time budget. Remaining time is derived when constructing `ExecutionControlView` from the stored deadline/scope data and the injected clock; it is not stored as a separately mutable countdown. Deadline selection and view construction must respect the shared synchronization boundary. Values and nested collections must be immutable snapshots. Run identity, plan identity, original Plan reference, EventStream, StateCell, emitter handles, and injected clocks are construction/binding metadata, not mutable state. Component event collections are not stored as independent histories: public typed event views are projections of the canonical EventStream history.
+`ValidatedPlanOperation` is itself frozen and slotted, with `id`, `operation`, and recursively frozen `parameters`. Its ordered tuple preserves the validated plan's operation order. The signature is calculated from the same captured content. Mapping fields use immutable mappings; all result collections are tuples.
+
+The original mutable `Plan` instance is not retained in this state. ExecutionRecord keeps that exact instance as fixed binding metadata solely to enforce the existing identity check at `start()`; it also recomputes the content signature at start and rejects any mutation since validation. Run identity, plan identity, EventStream, StateCell, emitter handles, the original Plan reference, and injected clocks are fixed construction/binding metadata, not replaceable state.
+
+The complete ExecutionControl state groups its control state, interruption cause and sequence, pending request identifier, request statuses, scope-closed flag, and the active deadline data needed to determine the applicable plan, operation, or follow-up time budget. Remaining time is derived when constructing `ExecutionControlView` from the stored deadline/scope data and the injected clock; it is not stored as a separately mutable countdown. Deadline selection and view construction must respect the shared synchronization boundary. Values and nested collections must be immutable snapshots. Component event collections are not stored as independent histories: public typed event views are projections of the canonical EventStream history.
 
 A PreparedTransition must use an emitter registered for the same `run_id` and bound to the component that owns its StateCell. EventStream validates this relationship during commit. A valid emitter for another component, another run, or an unrelated event source cannot authorize a transition on that StateCell. A mismatch in StateCell ownership or `run_id` is an expected commit rejection and leaves all state, history, and sequence values unchanged.
 
