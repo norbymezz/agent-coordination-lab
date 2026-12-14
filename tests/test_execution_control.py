@@ -19,6 +19,21 @@ class FakeClock:
         return value
 
 
+class FailingClock:
+    def __init__(self, fail_on_call):
+        self.current = BASE_TIME
+        self.call_count = 0
+        self.fail_on_call = fail_on_call
+
+    def __call__(self):
+        self.call_count += 1
+        if self.call_count == self.fail_on_call:
+            raise RuntimeError("clock failure")
+        value = self.current
+        self.current += timedelta(seconds=1)
+        return value
+
+
 class ExecutionControlTests(unittest.TestCase):
     def setUp(self):
         self.control = ExecutionControl(run_id="run-1", clock=FakeClock())
@@ -172,6 +187,55 @@ class ExecutionControlTests(unittest.TestCase):
         self.control.withdraw_cancel("request-1")
         self.assertEqual(len(events_snapshot), 1)
         self.assertEqual(len(self.control.events), 2)
+
+    def test_failed_event_creation_leaves_single_event_transitions_unchanged(self):
+        for action in ("request", "withdraw", "acknowledge"):
+            with self.subTest(action=action):
+                clock = FailingClock(fail_on_call=2 if action != "request" else 1)
+                control = ExecutionControl(run_id="run-atomic", clock=clock)
+                if action != "request":
+                    control.request_cancel("request-1")
+                before_events = control.events
+                before_view = control.view()
+
+                with self.assertRaises(RuntimeError):
+                    if action == "request":
+                        control.request_cancel("request-1")
+                    elif action == "withdraw":
+                        control.withdraw_cancel("request-1")
+                    else:
+                        control.acknowledge_cancel("request-1")
+
+                self.assertEqual(control.events, before_events)
+                self.assertEqual(control.view(), before_view)
+
+    def test_failed_timeout_event_batch_leaves_pending_cancellation_unchanged(self):
+        clock = FailingClock(fail_on_call=3)
+        control = ExecutionControl(run_id="run-timeout-atomic", clock=clock)
+        control.request_cancel("request-1")
+        before_events = control.events
+        before_view = control.view()
+
+        with self.assertRaises(RuntimeError):
+            control.acknowledge_timeout(
+                scope="plan", deadline=BASE_TIME + timedelta(minutes=1)
+            )
+
+        self.assertEqual(control.events, before_events)
+        self.assertEqual(control.view(), before_view)
+
+    def test_failed_close_event_batch_leaves_pending_cancellation_unchanged(self):
+        clock = FailingClock(fail_on_call=3)
+        control = ExecutionControl(run_id="run-close-atomic", clock=clock)
+        control.request_cancel("request-1")
+        before_events = control.events
+        before_view = control.view()
+
+        with self.assertRaises(RuntimeError):
+            control.close()
+
+        self.assertEqual(control.events, before_events)
+        self.assertEqual(control.view(), before_view)
 
     def test_invalid_inputs_are_rejected(self):
         with self.assertRaises(ValueError):
