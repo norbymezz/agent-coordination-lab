@@ -213,6 +213,7 @@ class ExecutionRecord:
         self._finished_at: datetime | None = None
         self._validation_result: ValidationResultSnapshot | None = None
         self._validated_plan: Plan | None = None
+        self._validated_plan_signature: tuple[object, ...] | None = None
         self._operation_ids: dict[str, str] = {}
         self._authorization_results: list[object] = []
         self._precondition_results: list[object] = []
@@ -304,6 +305,9 @@ class ExecutionRecord:
         self._ensure_not_before_creation(when)
         self._validation_result = ValidationResultSnapshot.from_result(result)
         self._validated_plan = result.plan if result.valid else None
+        self._validated_plan_signature = (
+            self._plan_signature(result.plan) if result.valid and result.plan is not None else None
+        )
         self._append_event(
             "plan_validation_completed",
             when,
@@ -327,6 +331,8 @@ class ExecutionRecord:
             raise ValueError("The plan_id does not match this execution record.")
         if plan is not self._validated_plan:
             raise ValueError("start() requires the exact Plan instance that was validated.")
+        if self._plan_signature(plan) != self._validated_plan_signature:
+            raise ValueError("The validated plan was modified before execution started.")
         if not plan.operations:
             raise ValueError("A validated plan must contain at least one operation.")
 
@@ -542,6 +548,13 @@ class ExecutionRecord:
     def _ensure_not_before_creation(self, timestamp: datetime) -> None:
         if timestamp < self._created_at:
             raise ValueError("Lifecycle timestamps cannot precede created_at.")
+
+    @staticmethod
+    def _plan_signature(plan: Plan) -> tuple[object, ...]:
+        return tuple(
+            (operation.id, operation.operation, _freeze(operation.parameters))
+            for operation in plan.operations
+        )
 
     def _operation_index(self, plan_operation_id: str) -> int:
         for index, result in enumerate(self._operation_results):
