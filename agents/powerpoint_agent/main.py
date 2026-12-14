@@ -50,16 +50,18 @@ def build_body_text(content: SlideContent) -> str:
 
 def create_powerpoint_slide(content: SlideContent, output_path: str | Path) -> dict[str, Any]:
     """Create and save one slide using an isolated PowerPoint COM instance."""
+    target = Path(output_path).expanduser().resolve()
+    if target.suffix.lower() != ".pptx":
+        raise ValueError("Output path must have a .pptx extension.")
+    if target.exists():
+        raise FileExistsError(f"Output file already exists: {target}. Choose a different path; existing files are not overwritten.")
+    target.parent.mkdir(parents=True, exist_ok=True)
+
     try:
         import pythoncom
         import win32com.client
     except ImportError as exc:
         raise RuntimeError("PowerPoint automation requires pywin32. Install requirements.txt.") from exc
-
-    target = Path(output_path).expanduser().resolve()
-    if target.suffix.lower() != ".pptx":
-        raise ValueError("Output path must have a .pptx extension.")
-    target.parent.mkdir(parents=True, exist_ok=True)
 
     pythoncom.CoInitialize()
     application = None
