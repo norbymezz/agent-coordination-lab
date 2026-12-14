@@ -150,6 +150,24 @@ During commit, EventStream validates each specification against the registered e
 - `contract_version`, derived from the event contract.
 
 The emitter supplies only `event_type` and `data`. For `execution_record` events, `data` has one uniform envelope: `_record` contains exactly the three metadata keys `plan_operation_id`, `operation_id`, and `implementation_id` (using `None` when a value does not apply); `payload` contains the event-specific data mapping. The event contract validates this envelope. `ExecutionRecord` projection filters canonical events by `source == "execution_record"`, reads the envelope without inference or repair, and exposes `payload` as the legacy typed event's `data` while exposing the three metadata values as its existing attributes. The projected `ExecutionEvent` retains the exact canonical event object in a private, non-comparing, non-repr reference and exposes it through a read-only `canonical_event` property. Its existing public fields and constructor order remain compatible; a read-only `run_id` property delegates to the canonical event. Thus the projection preserves canonical identity, `run_id`, `sequence`, and `timestamp` without creating a second event identity or local sequence.
+The existing built-in ExecutionRecord event inventory and payload contracts are:
+
+| Event type | Required `_record` metadata | `payload` |
+|---|---|---|
+| `record_created` | All three values `None` | Empty mapping. |
+| `plan_validation_completed` | All three values `None` | `valid` (boolean), `error_count` (non-negative integer). |
+| `execution_started` | All three values `None` | `operation_count` (positive integer). |
+| `authorization_result_recorded`, `authorization_result_updated` | `plan_operation_id`, matching `operation_id`; `implementation_id=None` | Empty mapping. |
+| `precondition_result_recorded`, `precondition_result_updated` | `plan_operation_id`, matching `operation_id`; `implementation_id=None` | Empty mapping. |
+| `availability_result_recorded`, `availability_result_updated` | `plan_operation_id`, matching `operation_id`; `implementation_id=None` | Empty mapping. |
+| `operation_result_updated` | `plan_operation_id`, matching `operation_id`; `implementation_id=None` | `execution_status`: one of `not_started`, `running`, `succeeded`, `failed`, `blocked`, `indeterminate`. |
+| `verification_result_recorded` | `plan_operation_id`, matching `operation_id`; `implementation_id=None` | `verification_status`: `verified`, `failed`, or `not_verifiable`. |
+| `follow_up_started` | All three values `None` | `deadline`: timezone-aware ISO-8601 datetime string. |
+| `execution_closed` | All three values `None` | `status`: an admitted terminal ExecutionStatus. |
+
+All three `_record` keys are present in every envelope; non-applicable values are explicitly `None`. The listed payload keys are exact for the built-in events. A validation failure publishes `plan_validation_completed` followed by `execution_closed` in the same transition/commit.
+
+`record_event` is the compatibility path for additional coordinator lifecycle event types. It cannot reserve or introduce an event type: the Coordinator must have registered its EventContract before the run accepts work. Its metadata is optional except that `operation_id` requires `plan_operation_id`, and a supplied operation identifier must match the validated plan. Its payload is checked by that event type's own registered contract; there is no permissive catch-all payload contract.
 
 The complete event batch is validated and constructed before any observable state or history is changed. Sequence values are provisional during preparation; a rejected batch consumes none of them.
 
