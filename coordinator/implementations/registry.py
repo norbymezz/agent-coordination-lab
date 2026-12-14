@@ -182,6 +182,11 @@ class Registry:
 
     __slots__ = ("_definitions",)
 
+    def __setattr__(self, name: str, value: Any) -> None:
+        if hasattr(self, name):
+            raise AttributeError("Registry is immutable after construction.")
+        object.__setattr__(self, name, value)
+
     def __init__(self, definitions: Iterable[ImplementationDefinition] = ()) -> None:
         registered: dict[str, ImplementationDefinition] = {}
         for definition in definitions:

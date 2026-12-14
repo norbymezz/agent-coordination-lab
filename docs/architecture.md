@@ -681,7 +681,7 @@ The stream validates the event type, emitter authorization, and event data befor
 
 Read-only queries expose the complete ordered history, events filtered by type or source, and events from an inclusive sequence number. The Coordinator owns the stream and is solely responsible for definitive closure after permitted follow-up is complete. Closure preserves the history and rejects later registrations without consuming a sequence. The stream is in-memory; persistence and retention remain open.
 
-**Current Python implementation:** `coordinator/event_stream.py` provides `EventContract`, `ExecutionEvent`, `EventEmitter`, `PreparedTransition`, `PreparationResult`, `PreparedEventBatch`, `StateCell`, `EventStreamSnapshot`, and `EventStream`. A per-run lock protects state registration, coherent snapshots, and atomic commits. `ExecutionRecord` and `ExecutionControl` each hold one immutable state in a registered StateCell and expose typed projections of their events from the canonical stream; neither maintains a separate event history or sequence. Their preparation methods are pure, and their compatibility façades commit through EventStream. `coordinator/executor.py` now provides the first integration boundary: it accepts one prepared transition from each component and submits both in deterministic record-then-control order through a single EventStream commit. This is only the atomic commit bridge; plan validation, collaborator orchestration, progression, and the general asynchronous Executor lifecycle remain unimplemented. The component and stream suites have passed locally; the new Executor integration tests are awaiting execution.
+**Current Python implementation:** `coordinator/event_stream.py` provides `EventContract`, `ExecutionEvent`, `EventEmitter`, `PreparedTransition`, `PreparationResult`, `PreparedEventBatch`, `StateCell`, `EventStreamSnapshot`, and `EventStream`. A per-run lock protects state registration, coherent snapshots, and atomic commits. `ExecutionRecord` and `ExecutionControl` each hold one immutable state in a registered StateCell and expose typed projections of their events from the canonical stream; neither maintains a separate event history or sequence. Their preparation methods are pure, and their compatibility façades commit through EventStream. `coordinator/executor.py` now provides the first integration boundary: it accepts one prepared transition from each component and submits both in deterministic record-then-control order through a single EventStream commit. This is only the atomic commit bridge; plan validation, collaborator orchestration, progression, and the general asynchronous Executor lifecycle remain unimplemented. The user executed the component and stream suites and the Executor integration tests successfully: the complete suite reported 148 tests OK.
 
 
 ### 7.9 Coordinator component contracts and ownership
@@ -1070,14 +1070,11 @@ The initial workflow has been executed successfully in the owner's Windows envir
 - internal/external composition as general mechanisms;
 - result references between operations;
 - generic capability registration;
-- implementation registry and candidate-level contextual availability assessment;
 - availability aggregation and explicit-priority dispatch selection;
 - operation-level verification as a distinct stage based on `OperationDefinition.verification`;
 - runtime authorization evaluation and explicit-consent handling;
 - runtime precondition evaluation;
 - operation-level readiness orchestration and interruption-aware follow-up;
-- integration of `ExecutionRecord` and `ExecutionControl` with one canonical per-run EventStream history;
-- atomic commit of record/control state transitions together with their event batches;
 - the multi-run Coordinator lifecycle, including initialization/execution/finalization failure handling and queryable retained run results.
 
 The current `SlideContent` and agent request/response contracts are specific to the first PowerPoint experiment. They must not be mistaken for the final general-purpose operation or plan model.

@@ -2,7 +2,7 @@
 
 ## Status
 
-**Agreed architectural contract; core components implemented, Executor-level integration committed and awaiting test verification.**
+**Agreed architectural contract; core components and Executor atomic-commit bridge implemented and verified by the complete 148-test suite.**
 
 This document specifies the internal transaction boundary shared by the per-run `EventStream`, `ExecutionRecord`, and `ExecutionControl`. It refines the ownership and atomic-visibility requirements in `architecture.md`. It does not select a general execution model, persistence mechanism, or concurrency framework.
 
@@ -552,7 +552,7 @@ For the ExecutionRecord migration, additionally verify:
 - A failed plan validation publishes `plan_validation_completed` and `execution_closed` together, with contiguous canonical sequences and no intermediate visible state.
 - `record_event` rejects unregistered event types at the commit boundary and applies the specific registered payload validator; it never falls back to an unrestricted event schema.
 
-The integrated suite now includes Executor-level tests that commit prepared ExecutionRecord and ExecutionControl transitions together, verify their canonical event ordering and coherent snapshot, and confirm that a stale transition rejects both state changes. These tests are committed; their execution result is pending.
+The integrated suite now includes Executor-level tests that commit prepared ExecutionRecord and ExecutionControl transitions together, verify their canonical event ordering and coherent snapshot, and confirm that a stale transition rejects both state changes. The user executed these tests successfully as part of the complete 148-test suite.
 
 ## 16. Implementation boundary
 
