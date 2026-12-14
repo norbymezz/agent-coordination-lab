@@ -4,7 +4,7 @@
 
 This document records the conceptual model agreed for Agent Coordination Lab and the concepts adapted from the `adaptive-application-agent` project.
 
-It describes intended responsibilities and behavior. It does not prescribe programming languages, frameworks, packages, data structures, protocols, process boundaries, or deployment topology.
+It describes the conceptual model and records the initial technical contracts explicitly agreed for this project. Where a section defines a technical contract, that contract is intentional; details not specified there remain open. This document does not prescribe frameworks, packages, process boundaries, or deployment topology unless stated explicitly.
 
 The status terms used here are:
 
@@ -303,14 +303,13 @@ The coordinator obtains or receives the environment data and implementation conf
 The initial Python representation is:
 
 - `RuntimeContext` and `RuntimeContextView` are frozen dataclasses;
-- mappings are copied and recursively converted to read-only `MappingProxyType` instances;
-- lists are converted to tuples;
-- sets are converted to frozensets;
-- scalar values are retained;
-- mapping keys must be strings;
-- unsupported mutable or arbitrary object types are rejected.
+- mappings must have string keys and are copied into newly allocated dictionaries before being recursively converted to read-only `MappingProxyType` instances; the wrapped dictionaries remain private to the context;
+- lists and tuples are recursively converted to tuples;
+- sets and frozensets are recursively converted to frozensets; every converted member must be hashable, so a set cannot contain mappings or other unhashable values;
+- the accepted scalar types are `str`, `bool`, `int`, finite `float`, and `None`;
+- non-finite floating-point values, cyclic structures, unsupported mutable values, and arbitrary object types are rejected.
 
-The accepted context data domain is JSON-compatible data, extended with tuples and frozensets. The factory performs a recursive conversion and creates independent immutable structures, so later mutations to the caller's original input objects cannot change the context. The context does not expose a reference to those original objects.
+The accepted context data domain is JSON-compatible data, extended with tuples and frozensets. Mapping keys must be strings. The factory performs a recursive conversion and creates independent immutable structures, so later mutations to the caller's original input objects cannot change the context. Cycles are rejected rather than preserved or silently truncated. The context does not expose a reference to the caller's original objects.
 
 A probe does not receive unrestricted access to the complete context. Availability constructs a `RuntimeContextView` for each probe. The view is a frozen, read-only structure with two attributes:
 
