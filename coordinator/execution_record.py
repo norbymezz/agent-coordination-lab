@@ -116,6 +116,8 @@ class OperationResult:
             raise ValueError("plan_operation_id must be non-empty.")
         if self.execution_status not in _OPERATION_STATUSES:
             raise ValueError(f"Unsupported operation execution status: {self.execution_status}.")
+        if not isinstance(self.data, Mapping) or not isinstance(self.evidence, Mapping):
+            raise TypeError("Operation data and evidence must be mappings.")
         if self.error is not None and not isinstance(self.error, str):
             raise TypeError("error must be a string or None.")
         object.__setattr__(self, "data", _freeze(self.data))
@@ -160,6 +162,8 @@ class ExecutionEvent:
         _validate_timestamp(self.timestamp, "timestamp")
         if not self.event_type:
             raise ValueError("event_type must be non-empty.")
+        if not isinstance(self.data, Mapping):
+            raise TypeError("Event data must be a mapping.")
         object.__setattr__(self, "data", _freeze(self.data))
 
 
@@ -313,6 +317,8 @@ class ExecutionRecord:
             raise ValueError("operation_id requires plan_operation_id.")
         when = timestamp or _utc_now()
         _validate_timestamp(when, "timestamp")
+        if self._status == "running":
+            self._ensure_not_before_start(when)
         self._append_event(
             event_type,
             when,
@@ -405,6 +411,7 @@ class ExecutionRecord:
             raise ValueError("Stage result operation_id does not match the plan.")
         when = timestamp or _utc_now()
         _validate_timestamp(when, "timestamp")
+        self._ensure_not_before_start(when)
         target = {
             "authorization": self._authorization_results,
             "precondition": self._precondition_results,
@@ -446,6 +453,7 @@ class ExecutionRecord:
             )
         when = timestamp or _utc_now()
         _validate_timestamp(when, "timestamp")
+        self._ensure_not_before_start(when)
         self._operation_results[index] = result
         self._append_event(
             "operation_result_updated",
@@ -472,6 +480,7 @@ class ExecutionRecord:
             raise RuntimeError("A verification result already exists for this operation.")
         when = timestamp or _utc_now()
         _validate_timestamp(when, "timestamp")
+        self._ensure_not_before_start(when)
         self._verification_results.append(result)
         self._append_event(
             "verification_result_recorded",
@@ -494,6 +503,8 @@ class ExecutionRecord:
             raise ValueError("follow-up deadline must be later than its start.")
         if self._started_at is not None and started_at < self._started_at:
             raise ValueError("follow-up cannot start before execution started.")
+        self._ensure_not_before_creation(started_at)
+        self._ensure_not_before_creation(deadline)
         if self._follow_up_started_at is not None:
             raise RuntimeError("The follow-up window has already been set.")
         self._follow_up_started_at = started_at
@@ -581,6 +592,11 @@ class ExecutionRecord:
     def _ensure_not_before_creation(self, timestamp: datetime) -> None:
         if timestamp < self._created_at:
             raise ValueError("Lifecycle timestamps cannot precede created_at.")
+
+    def _ensure_not_before_start(self, timestamp: datetime) -> None:
+        self._ensure_not_before_creation(timestamp)
+        if self._started_at is not None and timestamp < self._started_at:
+            raise ValueError("Execution events cannot precede started_at.")
 
     @staticmethod
     def _plan_signature(plan: Plan) -> tuple[object, ...]:
