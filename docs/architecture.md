@@ -550,18 +550,22 @@ A cancellation request received after all required results have already been ver
 
 ### 7.7 Post-interruption follow-up and definitive closure
 
-When cancellation or timeout is acknowledged while one or more operations are still in progress or may have produced effects whose outcomes are unresolved, the record enters a bounded follow-up period.
+When cancellation or timeout is acknowledged, the coordinator determines whether any operation has unresolved execution or verification work that may affect the plan outcome. An execution response is pending when an invocation has been dispatched but no terminal `InvocationResponse` or equivalent outcome has been received. Verification is pending when an operation may have produced effects but its required result has not yet been conclusively assessed. A received execution response therefore does not, by itself, resolve pending verification.
+
+If either kind of work remains pending, the record enters a bounded follow-up period:
 
 - `follow_up_started_at` records the start of that period.
 - `follow_up_deadline` records its deadline, calculated using coordinator configuration.
-- During the period, late operation outcomes and additional verification evidence may be recorded.
-- No new plan operations are started.
-- If all outstanding outcomes and verifications are resolved before the deadline, the record may close immediately.
-- If the deadline expires first, unresolved execution outcomes are recorded as `indeterminate` and unresolved applicable verifications as `not_verifiable`.
+- During the period, late execution outcomes and additional verification evidence for already-started operations may be accepted and recorded.
+- No new plan operations, invocations, or verification attempts are initiated after interruption acknowledgement. Verification work already in progress may complete, and late evidence may be evaluated within the follow-up scope.
+- If all pending execution outcomes and required verifications are resolved before the deadline, the record may close immediately.
+- If the deadline expires first, unresolved execution outcomes are recorded as `indeterminate` and unresolved applicable verifications as `not_verifiable`. No further outcomes or evidence are accepted into that execution record after closure.
+
+If no operation has unresolved execution or verification work when interruption is acknowledged, no follow-up period is needed and the record may close immediately.
 
 The follow-up duration is coordinator configuration, not plan content. Its exact value and configuration mechanism remain open.
 
-A record is definitively closed only when no operation response or verification evidence remains pending within the permitted follow-up scope. At closure, the coordinator determines the definitive global status and sets `finished_at`.
+A record is definitively closed only when there is no pending work within the permitted follow-up scope, either because all such work was resolved or because the follow-up deadline expired and unresolved items were finalized as `indeterminate` or `not_verifiable`. At closure, the coordinator determines the definitive global status and sets `finished_at`.
 
 The record is open while `finished_at` is null. Its global `status` may change while open as new evidence arrives. Once `finished_at` is set, the record and its status are immutable. No separate `is_final` field is required.
 
