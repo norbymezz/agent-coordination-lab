@@ -434,7 +434,7 @@ The initial linear lifecycle is:
 
 1. **Create the execution record.** Create a pending record associated with the run_id and plan_id. Record creation is outside the plan-level execution timeout.
 2. **Validate the complete plan.** Run structural validation before entering running. If validation fails, record validation_failed, close the record, and do not create per-operation results or invoke any runtime evaluator.
-3. **Enter execution.** After successful validation, set started_at, enter running, and create exactly one OperationResult slot per PlanOperation, in plan order, initially not_started. These slots represent the final execution outcome for every operation occurrence; lifecycle progress within an operation is represented by events and the readiness/verification result collections, not by adding transient execution-status values.
+3. **Enter execution.** After successful validation, set started_at, enter running, and create exactly one OperationResult slot per PlanOperation, in plan order, initially not_started. These slots represent every operation occurrence. The current operation's slot transitions from not_started to running when dispatch begins, then to a terminal execution outcome; lifecycle progress within readiness and verification is represented by events and their respective result collections.
 4. **Process operations sequentially.** For each operation, perform the readiness and execution sequence below. Do not begin the next operation until the current operation's required verification is verified.
 5. **Close or follow up.** If every operation's required result is verified, close with success. If a stage blocks progress or an interruption is acknowledged, stop starting new plan work, determine whether in-flight work requires bounded follow-up, and close according to sections 7.5–7.7.
 
@@ -464,7 +464,7 @@ The control view must not grant a collaborator authority to start new plan work,
 
 #### Operation-result lifecycle
 
-OperationResult.execution_status describes whether the operation's implementation was dispatched and what is known about that invocation; it is not a readiness-stage status. Its initial not_started value remains in place while the operation is being prepared or assessed for readiness. If readiness blocks dispatch, it becomes blocked. Once dispatch begins, it is finalized as succeeded, failed, or indeterminate from the invocation outcome, subject to late resolution during follow-up. Verification remains separate and does not rewrite the execution status.
+OperationResult.execution_status describes whether the operation's implementation was dispatched and what is known about that invocation; it is not a readiness-stage status. Its initial not_started value remains in place while the operation is being prepared or assessed for readiness. If readiness blocks dispatch, it becomes blocked. When dispatch begins, it becomes running until a terminal InvocationResponse is received; it then becomes succeeded, failed, or indeterminate. If interruption is acknowledged while dispatch is running, the status remains running during follow-up and becomes indeterminate only if the outcome remains unresolved at the follow-up deadline. Verification remains separate and does not rewrite the execution status.
 
 The Executor updates the single pre-created result slot for the operation; it does not append a second result when a late outcome arrives. The result and its evidence may be refined while the record is open, but the record becomes immutable at definitive closure. The event history records readiness-stage starts and completions, dispatch, execution, verification, interruption, and follow-up so that a consumer can reconstruct why an operation remained not_started, became blocked, or was dispatched.
 
@@ -500,11 +500,17 @@ After plan validation succeeds and the execution enters `running`, the `Executio
 
 The allowed `execution_status` values are:
 
+**Non-terminal state:**
+
+- `running`: dispatch has begun, but no terminal invocation outcome has been received;
+
+**Terminal outcomes:**
+
 - `succeeded`: execution completed and reported success;
 - `failed`: execution completed and reported failure;
 - `blocked`: the operation was reached but dispatch did not begin because authorization was `denied` or `unknown`, a precondition was `not_satisfied` or `unknown`, availability was `unavailable` or `unknown`, or an acknowledged interruption stopped readiness evaluation before dispatch. The corresponding result or stable interruption code identifies the blocking cause;
-- `not_started`: the operation was not reached because the plan stopped earlier;
-- `indeterminate`: execution began, but its outcome could not be determined.
+- `not_started`: dispatch was never started; this includes later operations not reached and the current operation while readiness is still being assessed;
+- `indeterminate`: dispatch began, but its outcome could not be determined by the end of permitted follow-up.
 
 `indeterminate` does not mean that execution failed or that the underlying agent or application was successfully interrupted. It describes the coordinator's knowledge of the execution outcome.
 
