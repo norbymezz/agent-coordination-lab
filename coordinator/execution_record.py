@@ -289,6 +289,39 @@ class ExecutionRecord:
     def is_closed(self) -> bool:
         return self._finished_at is not None
 
+    def record_event(
+        self,
+        event_type: str,
+        *,
+        timestamp: datetime | None = None,
+        plan_operation_id: str | None = None,
+        operation_id: str | None = None,
+        implementation_id: str | None = None,
+        data: Mapping[str, Any] | None = None,
+    ) -> None:
+        """Append a coordinator lifecycle event while the record is open."""
+        self._ensure_open()
+        if not event_type or event_type in {"record_created", "execution_closed"}:
+            raise ValueError("event_type must be a non-reserved non-empty value.")
+        if plan_operation_id is not None:
+            self._require_operation(plan_operation_id)
+            expected_operation_id = self._operation_ids[plan_operation_id]
+            if operation_id is not None and operation_id != expected_operation_id:
+                raise ValueError("Event operation_id does not match the plan.")
+            operation_id = expected_operation_id
+        elif operation_id is not None:
+            raise ValueError("operation_id requires plan_operation_id.")
+        when = timestamp or _utc_now()
+        _validate_timestamp(when, "timestamp")
+        self._append_event(
+            event_type,
+            when,
+            plan_operation_id=plan_operation_id,
+            operation_id=operation_id,
+            implementation_id=implementation_id,
+            data=data,
+        )
+
     def record_validation_result(
         self,
         result: ValidationResult,
