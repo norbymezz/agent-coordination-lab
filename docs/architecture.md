@@ -79,7 +79,7 @@ An operation's conceptual contract should specify, as applicable:
 - verification conditions and evidence requirements;
 - applicable authorization requirements.
 
-This is a conceptual description, not an adopted data schema.
+The broader semantic contract is represented in the initial catalog through the `OperationDefinition` data contract in section 6.1. The field structure is an agreed conceptual contract; it does not prescribe programming-language classes, serialization formats, or implementation mechanisms.
 
 Parameters and assumptions must retain their origin where it matters. Explicit user input must be distinguishable from values inferred from context, proposed by the system, or supplied as provider defaults. Critical ambiguity must not be silently resolved.
 
@@ -190,16 +190,50 @@ References must point to an available result produced earlier in the same execut
 
 The catalog is the authoritative description of the operations the system can plan and execute.
 
-Each catalog entry is conceptually expected to identify:
+Each catalog entry is represented by an `OperationDefinition`, whose initial conceptual data contract is specified below.
 
-- operation identifier;
-- semantic description;
-- required and optional parameters, including constraints;
-- responsible agent or execution component;
-- expected result;
-- preconditions and relevant dependencies;
-- verification conditions and the component or mechanism able to establish them;
-- authorization and other applicable restrictions.
+### 6.1 OperationDefinition contract
+
+An `OperationDefinition` describes a recognized semantic operation independently of the mechanism used to execute it.
+
+| Field | Meaning |
+|---|---|
+| `operation_id` | Stable identifier of the operation. |
+| `description` | What the operation does and the result it is intended to achieve. |
+| `parameters` | Admitted inputs, including their types, required/optional status, and constraints. |
+| `required_capabilities` | Functional capabilities needed to perform the operation. |
+| `result_schema` | Structure and types of the expected operation result. |
+| `preconditions` | Conditions that must hold before execution. |
+| `effects` | Changes the operation may cause and their scope. |
+| `authorization_requirements` | Applicable permission or authorization conditions for the operation. |
+| `implementations` | References to concrete implementations capable of performing the operation. |
+| `verification` | Conditions for establishing success, the evidence relevant to them, and the scope and limits of verification. |
+
+The three precondition categories are:
+
+- `environment`: relevant state of the execution environment.
+- `resources`: relevant state of the resources involved.
+- `application`: relevant state of the target application.
+
+The three effect categories are:
+
+- `state_changes`: changes to application or object state.
+- `resource_changes`: creation, modification, or deletion of files and other persistent resources.
+- `external_effects`: consequences outside the local execution environment.
+
+An effect describes the affected object, the nature and scope of the change, and, where relevant, its persistence and reversibility.
+
+Verification has three components:
+
+- `criteria`: conditions that determine whether the operation's intended result has been achieved.
+- `evidence`: observations or artifacts that can establish whether those criteria are met.
+- `scope`: the part of the result covered by verification and the limits of that verification.
+
+These categories describe semantic content, not prescribed technical checking procedures. In particular, preconditions do not encode implementation availability, and authorization requirements do not themselves perform authorization evaluation.
+
+`required_capabilities` states what the operation needs functionally; `implementations` identifies concrete ways that may provide those capabilities. The selected implementation and the execution component responsible for a particular attempt are determined during contextual availability assessment and dispatch, not by the semantic meaning of the operation.
+
+This contract does not prescribe programming-language classes, serialization formats, a fixed representation for nested values, or implementation-specific verification mechanisms. Those details remain separate design decisions.
 
 The interpreter may use the catalog to understand available operations and produce plans. The coordinator uses it to validate and dispatch those plans.
 
