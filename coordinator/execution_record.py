@@ -162,6 +162,92 @@ class VerificationResult:
         object.__setattr__(self, "errors", tuple(self.errors))
 
 
+@dataclass(frozen=True, slots=True)
+class ValidatedPlanOperation:
+    """Immutable snapshot of one validated plan-operation occurrence."""
+
+    id: str
+    operation: str
+    parameters: Mapping[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.id, str) or not self.id:
+            raise ValueError("Validated plan operation id must be non-empty.")
+        if not isinstance(self.operation, str) or not self.operation:
+            raise ValueError("Validated plan operation name must be non-empty.")
+        if not isinstance(self.parameters, Mapping):
+            raise TypeError("Validated plan operation parameters must be a mapping.")
+        object.__setattr__(self, "parameters", _freeze(self.parameters))
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutionRecordState:
+    """Complete immutable observable state for one execution record."""
+
+    status: ExecutionStatus
+    created_at: datetime
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    validation_result: ValidationResultSnapshot | None = None
+    validated_plan: tuple[ValidatedPlanOperation, ...] | None = None
+    validated_plan_signature: tuple[object, ...] | None = None
+    operation_ids: Mapping[str, str] = field(default_factory=dict)
+    authorization_results: tuple[object, ...] = ()
+    precondition_results: tuple[object, ...] = ()
+    availability_results: tuple[object, ...] = ()
+    operation_results: tuple[OperationResult, ...] = ()
+    verification_results: tuple[VerificationResult, ...] = ()
+    follow_up_started_at: datetime | None = None
+    follow_up_deadline: datetime | None = None
+
+    def __post_init__(self) -> None:
+        _validate_timestamp(self.created_at, "created_at")
+        for name in (
+            "started_at", "finished_at", "follow_up_started_at", "follow_up_deadline"
+        ):
+            value = getattr(self, name)
+            if value is not None:
+                _validate_timestamp(value, name)
+        if self.status not in {"pending", "running", *_TERMINAL_STATUSES}:
+            raise ValueError(f"Unsupported execution status: {self.status}.")
+        if self.validation_result is not None and not isinstance(
+            self.validation_result, ValidationResultSnapshot
+        ):
+            raise TypeError("validation_result must be a ValidationResultSnapshot or None.")
+        if self.validated_plan is not None:
+            plan = tuple(self.validated_plan)
+            if any(not isinstance(item, ValidatedPlanOperation) for item in plan):
+                raise TypeError("validated_plan must contain ValidatedPlanOperation values.")
+            object.__setattr__(self, "validated_plan", plan)
+        if self.validated_plan_signature is not None:
+            signature = tuple(self.validated_plan_signature)
+            if not _is_deeply_immutable(signature):
+                raise TypeError("validated_plan_signature must be deeply immutable.")
+            object.__setattr__(self, "validated_plan_signature", signature)
+        if not isinstance(self.operation_ids, Mapping):
+            raise TypeError("operation_ids must be a mapping.")
+        operation_ids = dict(self.operation_ids)
+        if any(
+            not isinstance(key, str) or not key
+            or not isinstance(value, str) or not value
+            for key, value in operation_ids.items()
+        ):
+            raise ValueError("operation_ids must map non-empty strings to non-empty strings.")
+        object.__setattr__(self, "operation_ids", MappingProxyType(operation_ids))
+        for name in (
+            "authorization_results", "precondition_results", "availability_results",
+            "operation_results", "verification_results",
+        ):
+            values = tuple(getattr(self, name))
+            if not all(_is_deeply_immutable(item) for item in values):
+                raise TypeError(f"{name} must contain deeply immutable values.")
+            object.__setattr__(self, name, values)
+        if any(not isinstance(item, OperationResult) for item in self.operation_results):
+            raise TypeError("operation_results must contain OperationResult values.")
+        if any(not isinstance(item, VerificationResult) for item in self.verification_results):
+            raise TypeError("verification_results must contain VerificationResult values.")
+
+
 @dataclass(frozen=True)
 class ExecutionEvent:
     """One sequenced lifecycle event in an execution."""
