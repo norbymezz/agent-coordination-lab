@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import FrozenInstanceError
 from datetime import datetime, timedelta, timezone
 
-from coordinator.event_stream import EventContract, EventStream
+from coordinator.event_stream import EventContract, EventEmitter, EventStream
 
 BASE_TIME = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
@@ -156,9 +156,23 @@ class EventStreamTests(unittest.TestCase):
         self.assertEqual(sequences, list(range(1, 41)))
         self.assertEqual(len(set(sequences)), 40)
 
+    def test_emitter_identity_is_immutable_and_unregistered_handles_are_rejected(self):
+        with self.assertRaises(FrozenInstanceError):
+            self.record_emitter._source = "execution_control"
+        forged = EventEmitter(self.stream, "execution_record", object())
+        rejected = self.stream._append(forged, "record_created", {"message": "forged"})
+        self.assertFalse(rejected.accepted)
+        self.assertEqual(rejected.reason, "invalid_emitter")
+        self.assertEqual(self.stream.events, ())
+
     def test_invalid_emitter_source_cannot_be_registered(self):
         with self.assertRaises(ValueError):
             self.stream.register_emitter("unregistered_component")
+
+    def test_closed_stream_cannot_register_new_emitters(self):
+        self.stream.close()
+        with self.assertRaises(RuntimeError):
+            self.stream.register_emitter("execution_record")
 
     def test_duplicate_contract_types_are_rejected(self):
         with self.assertRaises(ValueError):
