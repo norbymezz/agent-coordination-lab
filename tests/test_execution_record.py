@@ -1,9 +1,8 @@
 """Tests for authoritative execution records and immutable views."""
 
 import unittest
-from dataclasses import FrozenInstanceError
+from dataclasses import FrozenInstanceError, dataclass
 from datetime import datetime, timedelta, timezone
-from types import SimpleNamespace
 
 from coordinator.execution_record import (
     ExecutionRecord,
@@ -15,6 +14,12 @@ from coordinator.validator import validate_plan
 
 
 BASE_TIME = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+
+@dataclass(frozen=True)
+class StageResult:
+    plan_operation_id: str
+    operation_id: str
 
 
 def valid_plan() -> Plan:
@@ -92,6 +97,9 @@ class ExecutionRecordTests(unittest.TestCase):
         other_plan = Plan(plan_id="different", operations=plan.operations)
         with self.assertRaises(ValueError):
             record.start(other_plan)
+        same_id_different_instance = Plan(plan_id=plan.plan_id, operations=plan.operations)
+        with self.assertRaises(ValueError):
+            record.start(same_id_different_instance)
 
     def test_unknown_operation_result_is_rejected(self) -> None:
         record, _ = started_record()
@@ -184,13 +192,18 @@ class ExecutionRecordTests(unittest.TestCase):
 
     def test_stage_results_are_scoped_to_known_plan_operations(self) -> None:
         record, _ = started_record()
-        result = SimpleNamespace(plan_operation_id="first", operation_id="create_slide_from_text")
+        result = StageResult(plan_operation_id="first", operation_id="create_slide_from_text")
         record.record_stage_result("authorization", result)
         self.assertEqual(record.authorization_results, (result,))
         with self.assertRaises(ValueError):
             record.record_stage_result(
                 "availability",
-                SimpleNamespace(plan_operation_id="unknown", operation_id="create_slide_from_text"),
+                StageResult(plan_operation_id="unknown", operation_id="create_slide_from_text"),
+            )
+        with self.assertRaises(TypeError):
+            record.record_stage_result(
+                "precondition",
+                {"plan_operation_id": "first", "operation_id": "create_slide_from_text"},
             )
 
     def test_follow_up_window_requires_positive_duration_and_is_single_assignment(self) -> None:
