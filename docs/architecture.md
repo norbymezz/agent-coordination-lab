@@ -138,7 +138,7 @@ They do not initially include:
 
 These are deliberate initial scope constraints, not claims that such structures are conceptually impossible. Introducing them requires a separate design decision.
 
-### 5.5 Initial plan data contract
+### 5.4 Initial plan data contract
 
 The initial declarative-plan increment uses two conceptual structures: `Plan` and `PlanOperation`. This is a data contract, not a decision about Python classes, serialization libraries, or implementation details.
 
@@ -178,7 +178,7 @@ The plan contains intent, ordering, and input values or references. It does not 
 
 The exact syntax and semantics of nested `result_path` expressions remain open. Timeout configuration and its placement in the plan representation also remain open; the agreed timeout behavior is specified separately in section 7.5. Additional plan metadata may be considered if a concrete requirement arises, but is not part of this initial contract.
 
-### 5.4 References between operations
+### 5.5 References between operations
 
 A later operation may explicitly refer to the result of an earlier operation.
 
@@ -239,7 +239,7 @@ The interpreter may use the catalog to understand available operations and produ
 
 Catalog membership alone does not prove that an implementation is currently available, compatible, validated, ready, or authorized. Those are separate determinations.
 
-## 7. Validation and execution lifecycle
+## 7. Validation, execution, and verification lifecycle
 
 ### 7.1 Validation before execution
 
@@ -256,52 +256,176 @@ Validation covers:
 
 The validator does not consult the implementation registry and does not determine whether an implementation is registered, configured, or currently available. Those checks belong to the availability assessment. Authorization remains a separate requirement before dispatch; a general authorization mechanism is not part of the initial declarative-plan increment.
 
-Additional operation-specific checks may still be required during execution because application state and resource availability can change.
+Plan validation checks the structural and semantic coherence of declared preconditions. It does not establish that the current environment already satisfies every precondition.
 
-### 7.2 Execution and verification are separate
+### 7.2 Availability and precondition assessment
 
-An agent's report that it performed an operation is execution evidence. It is not, by itself, proof that the intended effect occurred.
+Availability is assessed after successful plan validation and before execution. It determines whether each required operation has at least one implementation that is usable in the current context. If any required operation has no usable implementation, the plan does not enter execution and its global status is `availability_failed`.
 
-Verification is an explicit part of the plan. It evaluates observable evidence against the operation's expected result and postconditions.
+Preconditions are declared by each `OperationDefinition`. Their actual satisfaction is evaluated immediately before the corresponding operation is dispatched, not globally at the beginning of the plan. This allows each evaluation to account for the current environment and for changes caused by earlier operations.
 
-The system distinguishes at least:
-- **Executed:** the responsible agent reports that it attempted or performed the operation.
-- **Verified:** independent or otherwise appropriate evidence establishes the required result.
-- **Not verifiable:** sufficient evidence could not be obtained to establish the result.
+Each precondition evaluation has one of three outcomes:
 
-A plan or task must not be reported as successfully completed merely because all execution requests returned without transport errors.
+- `satisfied`: evidence establishes that the condition holds;
+- `not_satisfied`: evidence establishes that the condition does not hold;
+- `unknown`: available information is insufficient to determine whether it holds.
 
-### 7.3 Initial failure behavior
+Both `not_satisfied` and `unknown` block the operation, but their distinct causes must be recorded. A blocked operation is not executed, the plan stops, prior results are retained, and later operations remain `not_started`. The global status is `precondition_failed`.
 
-For the initial architecture:
+No separate precondition-invalidation mechanism is required. Preconditions are evaluated against the current state before each operation.
 
-- a failed operation stops the plan;
-- later operations are not executed;
-- results and evidence from operations already executed are retained;
-- the failure identifies the operation and its cause;
-- automatic retries are not performed.
+### 7.3 Execution and verification are separate stages
 
-The system must preserve the distinction between execution failure, verification failure, and an outcome that cannot be determined.
+Execution and verification are distinct outcomes. An agent's report describes what its execution mechanism believes happened; verification evaluates evidence against the intended result declared by `OperationDefinition.verification`.
 
-### 7.4 Cancellation
+For the initial linear-plan model, each operation is verified before the coordinator starts the next operation. This ensures that unverified outputs are not passed into later operations as if their intended effects had been established.
 
-Cancellation may be requested externally for a specific execution, identified by its `run_id`. The request and its recognition by the executor are distinct events: requesting cancellation does not mean that the plan has already been cancelled.
+Verification applies when an operation reports `succeeded` or `failed`. A reported failure may have occurred after partial effects, so verification is still attempted. Verification also applies when execution is `indeterminate`, if the operation may have produced effects. No verification is performed for `blocked` or `not_started` operations.
 
-When a cancellation request is received, the system records a `cancellation_requested` event with its timestamp. The executor checks for pending cancellation before starting each operation. When it detects the request, it records `cancellation_acknowledged`, does not start further operations, and retains all results and evidence collected so far.
+The verification outcome is separate from the execution outcome:
 
-A cancellation request may be withdrawn while it is still pending recognition by the executor. Withdrawal is no longer possible once the executor has acknowledged the request. If withdrawal and acknowledgement race, the system must establish a single ordering between them so that only the event that takes effect first determines the outcome.
+- `verified`: sufficient evidence confirms the intended result;
+- `failed`: sufficient evidence demonstrates that the intended result was not achieved;
+- `not_verifiable`: available evidence is insufficient to determine whether the result was achieved.
 
-An operation already in progress is not assumed to be immediately interruptible. The system does not forcibly interrupt it as part of this initial behavior. If its completion can be observed, its result is recorded; otherwise, its outcome is recorded as indeterminate. The exact representation of an indeterminate operation outcome and any technical interruption mechanism remain open.
+A verification result does not overwrite the operation's execution status. For example, an operation may have `execution_status = failed` while its verification status is `verified`. In that case, the intended result was achieved despite the execution mechanism reporting a failure, and the coordinator may proceed to the next operation.
 
-### 7.5 Timeouts
+If verification demonstrates that the required result was not achieved, or cannot establish whether it was achieved, the plan stops. Later operations are not started. The coordinator does not automatically retry or replan in the initial architecture.
 
-A timeout is distinct from an external cancellation request. Cancellation expresses a request to stop; a timeout occurs when an established time limit expires.
+### 7.4 Operation and verification result contracts
 
-A time limit may apply to an individual operation or to the plan as a whole. When either limit expires, the executor stops the plan and does not start further operations. Results and evidence already obtained are retained.
+Each attempted plan operation has an `OperationResult` containing:
 
-If an operation was in progress when its timeout expired and its outcome cannot be determined, that outcome is recorded as indeterminate. Expiration does not imply that the underlying agent or application was successfully interrupted.
+| Field | Meaning |
+|---|---|
+| `plan_operation_id` | Identifies the operation occurrence in the plan. |
+| `execution_status` | Outcome reported or determined for the execution attempt. |
+| `data` | Result data made available by the operation, when any. |
+| `evidence` | Evidence observed or produced during execution. |
+| `error` | Execution error information, when applicable. |
 
-Every operation is subject to the plan-level timeout. An individual operation may additionally have its own timeout; this operation-level limit is optional. The plan-level timeout starts when the execution record enters `running`; it does not include time spent in `pending`, validation, or availability checks. When both the plan-level and operation-level timeouts are active, the first one to expire determines the timeout event. Either timeout stops the plan. The actual timeout values, configuration mechanism, and technical interruption mechanism remain open.
+The allowed `execution_status` values are:
+
+- `succeeded`: execution completed and reported success;
+- `failed`: execution completed and reported failure;
+- `blocked`: execution did not begin because a precondition was `not_satisfied` or `unknown`;
+- `not_started`: the operation was not reached because the plan stopped earlier;
+- `indeterminate`: execution began, but its outcome could not be determined.
+
+`indeterminate` does not mean that execution failed or that the underlying agent or application was successfully interrupted. It describes the coordinator's knowledge of the execution outcome.
+
+Each operation for which verification is applicable has a separate `VerificationResult`:
+
+| Field | Meaning |
+|---|---|
+| `plan_operation_id` | Identifies the operation whose result is evaluated. |
+| `status` | `verified`, `failed`, or `not_verifiable`. |
+| `evidence` | Evidence used to support the verification conclusion. |
+| `errors` | Problems encountered while performing verification. |
+
+The verification result does not include a separate `valid` field because that would duplicate the meaning already expressed by `status`.
+
+Execution evidence and verification evidence have different roles. Verification may use evidence produced during execution, but the evidence supporting the verification conclusion is recorded as part of `VerificationResult`.
+
+### 7.5 Global execution record
+
+The `ExecutionRecord` preserves the global lifecycle and the individual outcomes without conflating them.
+
+Its conceptual fields are:
+
+| Field | Meaning |
+|---|---|
+| `run_id` | Unique identifier of this execution. |
+| `plan_id` | Identifier of the plan being executed. |
+| `status` | Current global conclusion or lifecycle state. |
+| `created_at` | Time at which the execution record was created. |
+| `started_at` | Time at which execution entered `running`; null before then. |
+| `finished_at` | Time at which the record was definitively closed; null while open. |
+| `validation_result` | Result of validating the complete plan. |
+| `availability_result` | Result of assessing implementation availability. |
+| `operation_results` | Individual operation execution results. |
+| `verification_results` | Individual operation verification results. |
+| `events` | Chronological history of significant lifecycle events. |
+| `follow_up_started_at` | Start of post-interruption follow-up, when required. |
+| `follow_up_deadline` | Deadline for receiving late outcomes and evidence, when follow-up is required. |
+
+The global status values are:
+
+**Non-terminal lifecycle states:**
+
+- `pending`: the record exists, but plan processing has not entered execution;
+- `running`: validation and availability have succeeded, and the executor is processing the plan.
+
+**Global outcomes:**
+
+- `success`: all required results have been verified;
+- `validation_failed`: the plan did not pass validation;
+- `availability_failed`: at least one required operation has no usable implementation;
+- `precondition_failed`: an operation was blocked by a precondition that was not satisfied or could not be determined;
+- `execution_failed`: an execution failure prevented completion and the intended result was not established as achieved;
+- `verification_failed`: evidence establishes that at least one required result was not achieved;
+- `not_verifiable`: the required outcome could not be determined and no more specific interruption state applies;
+- `cancelled`: cancellation was acknowledged before the plan was completed;
+- `timed_out`: an applicable time limit expired before the plan was completed.
+
+The global status summarizes the plan outcome; it is not an inventory of every incident. Individual operation results, verification results, and events preserve all contributing causes.
+
+When multiple causes coexist, evidence that conclusively demonstrates that a required result was not achieved takes precedence and yields `verification_failed`. If all required results are verified, the global outcome is `success`, even if an agent reported an execution failure for an operation whose intended result was independently verified. Otherwise, a blocking precondition yields `precondition_failed`; an execution failure that prevents completion yields `execution_failed`; and an undetermined result yields `not_verifiable`, unless an acknowledged cancellation or timeout remains the specific reason that the plan could not be completed.
+
+`validation_failed` and `availability_failed` occur before execution. They are not competing outcomes with execution-stage failures.
+
+### 7.6 Cancellation and timeout
+
+Cancellation and timeout are distinct interruption causes. Cancellation is an external request; timeout occurs when an established time limit expires.
+
+A cancellation request is associated with the execution's `run_id`. The request and its recognition are separate events. A pending request may be withdrawn before acknowledgement. The system must establish a single ordering when withdrawal and acknowledgement race. Once cancellation is acknowledged, no further plan operations are started.
+
+A plan-level timeout starts when the record enters `running`; it excludes record creation, validation, and availability assessment. An optional operation-level timeout may also apply. If both are active, the first to expire stops the plan. The actual timeout values and their configuration remain open and are not part of the declarative plan.
+
+Neither cancellation nor timeout implies that an in-progress agent or application has been interrupted. An operation already in progress may complete, fail, or remain indeterminate. Any available outcome is recorded. If the operation may have produced effects, those effects are verified when evidence can be obtained.
+
+Cancellation and timeout do not erase earlier results and do not permit the executor to resume the plan or start pending operations. They also do not automatically determine the final result: late outcomes and verification evidence may establish whether the overall goal was achieved.
+
+If all required results are eventually verified, the global status becomes `success`. If evidence demonstrates that a required result was not achieved, it becomes `verification_failed`. If the evidence remains inconclusive, the record retains `cancelled` or `timed_out`, as applicable.
+
+A cancellation request received after all required results have already been verified does not undo the completed result.
+
+### 7.7 Post-interruption follow-up and definitive closure
+
+When cancellation or timeout is acknowledged while one or more operations are still in progress or may have produced effects whose outcomes are unresolved, the record enters a bounded follow-up period.
+
+- `follow_up_started_at` records the start of that period.
+- `follow_up_deadline` records its deadline, calculated using coordinator configuration.
+- During the period, late operation outcomes and additional verification evidence may be recorded.
+- No new plan operations are started.
+- If all outstanding outcomes and verifications are resolved before the deadline, the record may close immediately.
+- If the deadline expires first, unresolved execution outcomes are recorded as `indeterminate` and unresolved applicable verifications as `not_verifiable`.
+
+The follow-up duration is coordinator configuration, not plan content. Its exact value and configuration mechanism remain open.
+
+A record is definitively closed only when no operation response or verification evidence remains pending within the permitted follow-up scope. At closure, the coordinator determines the definitive global status and sets `finished_at`.
+
+The record is open while `finished_at` is null. Its global `status` may change while open as new evidence arrives. Once `finished_at` is set, the record and its status are immutable. No separate `is_final` field is required.
+
+A closed record does not imply that an external application or agent has ceased producing effects. It means only that the coordinator has ended the evidence-collection and evaluation period for that execution. Information arriving after closure does not mutate the record.
+
+### 7.8 Execution events
+
+The `events` collection preserves the chronological sequence of significant occurrences, including:
+
+- record creation and entry into `running`;
+- validation and availability outcomes;
+- precondition evaluations and their three-valued outcomes;
+- operation start and completion;
+- verification start and completion;
+- cancellation request, withdrawal, and acknowledgement;
+- timeout occurrence;
+- follow-up start and deadline expiration;
+- global status changes;
+- definitive record closure.
+
+The event model must preserve enough ordering information to resolve races, especially cancellation withdrawal versus acknowledgement and completion versus interruption. The exact event schema, identifiers, payload structure, and persistence mechanism remain open.
+
 
 ## 8. Authorization and effects
 
@@ -313,7 +437,7 @@ The operation contract should make relevant effects, scope, persistence, reversi
 
 ## 9. Context, evidence, and execution records
 
-Observations are evidence about a particular context and time. They must not be treated as permanently valid. If a material state change invalidates a precondition or result reference, the affected determination must be reassessed before dependent work proceeds.
+Observations are evidence about a particular context and time. They must not be treated as permanently valid. Preconditions are evaluated immediately before each operation against the current state, including changes caused by earlier operations. Result references are validated before execution and resolved by the coordinator when the receiving operation is prepared.
 
 Execution records should preserve enough information to reconstruct what was requested and what happened, including as applicable:
 
@@ -432,7 +556,7 @@ The initial workflow has been executed successfully in the owner's Windows envir
 - internal/external composition as general mechanisms;
 - result references between operations;
 - generic capability and implementation registration;
-- plan-declared verification operations;
+- operation-level verification as a distinct stage based on `OperationDefinition.verification`;
 - general authorization evaluation.
 
 The current `SlideContent` and agent request/response contracts are specific to the first PowerPoint experiment. They must not be mistaken for the final general-purpose operation or plan model.
