@@ -415,12 +415,12 @@ class ExecutionRecord:
         self._ensure_running()
         if stage not in _STAGE_NAMES:
             raise ValueError(f"Unsupported execution stage: {stage}.")
+        if not is_dataclass(result) or not _is_deeply_immutable(result):
+            raise TypeError("Stage results must be deeply immutable dataclass instances.")
         plan_operation_id = getattr(result, "plan_operation_id", None)
         operation_id = getattr(result, "operation_id", None)
         if not isinstance(plan_operation_id, str) or not plan_operation_id:
             raise ValueError("Stage results must identify plan_operation_id.")
-        if not is_dataclass(result) or not _is_deeply_immutable(result):
-            raise TypeError("Stage results must be deeply immutable dataclass instances.")
         self._require_operation(plan_operation_id)
         expected_operation_id = self._operation_ids[plan_operation_id]
         if operation_id != expected_operation_id:
