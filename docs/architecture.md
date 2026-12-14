@@ -208,6 +208,12 @@ For the initial architecture:
 
 The system must preserve the distinction between execution failure, verification failure, and an outcome that cannot be determined.
 
+### 7.4 Cancellation
+
+Cancellation may be requested externally while a plan is running. The executor checks for a cancellation request before starting each operation. Once it recognizes the request, it does not start further operations and retains all results and evidence collected so far.
+
+An operation already in progress is not assumed to be immediately interruptible. Its outcome must be recorded as either completed or indeterminate when cancellation is recognized; the exact representation of an indeterminate operation outcome remains an open model-design detail. The technical interruption mechanism is also open.
+
 ## 8. Authorization and effects
 
 Technical capability does not imply permission to act.
