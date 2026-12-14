@@ -148,7 +148,6 @@ A `Plan` represents one complete unit of work for the coordinator:
 |---|---|---|
 | `plan_id` | string | Identifier of the plan. |
 | `operations` | ordered list of `PlanOperation` | Operations that make up the plan, in execution order. |
-
 A plan must contain at least one operation. Its list order defines the sequential execution order. The initial representation does not include branches, loops, or parallel execution.
 
 Each `PlanOperation` represents one occurrence of a catalog operation within a particular plan:
@@ -297,7 +296,6 @@ The runtime context is independent of the implementation registry. It contains t
 - `implementation_config`: configuration values indexed by `implementation_id`, such as service addresses, ports, or paths.
 
 One `RuntimeContext` is constructed for each plan execution and reused by every Availability assessment belonging to that execution. It is immutable for its entire lifetime. Each per-operation assessment observes the current external environment through its probes, while all candidate probes receive views derived from the same context instance. External observations may reveal changes in the real environment, but probes cannot modify the context.
-
 The coordinator obtains or receives the environment data and implementation configuration. It constructs the context before handing the plan execution to the Executor. The context does not discover or read environment data, files, or external configuration sources by itself. The factory `build_runtime_context(environment, implementation_config)` validates and freezes the supplied data. It either returns a valid context or reports a construction error; an invalid context is never passed to Availability.
 
 The initial Python representation is:
@@ -447,7 +445,6 @@ For each PlanOperation, the Executor performs these stages in order:
 5. **Dispatch and execution.** Ask Dispatcher to select the highest-priority available candidate and invoke it. Record the selected implementation and invocation lifecycle events. Convert the terminal InvocationResponse into the operation's OperationResult; the invoker and Dispatcher do not write that result themselves.
 6. **Verification.** If invocation reports succeeded, failed, or indeterminate, perform the required verification whenever effects may have occurred. Record one VerificationResult. Continue to the next operation only when verification is verified. A failed verification stops with verification_failed; not_verifiable stops with not_verifiable. An invocation response of failed does not by itself prevent progression if independent verification establishes the intended result.
 7. **Advance.** Only after verification is verified may the Executor begin preparing the next operation. No result or evidence from an operation whose required result remains unverified is treated as an established input to later work.
-
 The readiness result collections contain one entry for each operation whose corresponding stage was reached: one AuthorizationResult when authorization begins, one aggregate PreconditionResult when precondition assessment begins (including the empty-precondition case), and one AvailabilityResult when availability begins. If an interruption is acknowledged before a stage begins, no result for that stage is fabricated. If interruption occurs during a stage, the in-flight stage is retained as pending for follow-up; its eventual result is recorded if received within the follow-up period. Results are associated with both plan_operation_id and operation_id.
 
 A stage result is a gate, not an instruction to continue. The Executor checks interruption state before starting each stage and again after receiving its result. A positive result received after interruption acknowledgement is recorded as late evidence but never opens the next gate. If interruption occurs inside a started stage, the stage result records completed subchecks and explicitly marks subchecks that were not started because of interruption as unknown with a stable interruption reason; it must not imply that those checks ran. A blocked operation is the first operation whose required stage did not permit dispatch; later operations retain not_started. If dispatch has not begun, the current operation is blocked, including when interruption acknowledgement stops its readiness sequence. If dispatch began and its outcome is unresolved, the current operation remains running during follow-up; if no terminal outcome arrives before the follow-up deadline, it becomes indeterminate.
@@ -597,7 +594,6 @@ These rules separate the event that stopped plan progression from the definitive
 ### 7.6 Cancellation and timeout
 
 Cancellation and timeout are distinct interruption causes. Cancellation is an external request; timeout occurs when an established time limit expires.
-
 A cancellation request is associated with one `run_id` and has a unique `request_id`. Request acceptance and acknowledgement are distinct events. Acceptance places the run in `cancellation_pending`; while pending, the Executor must not start another readiness stage, dispatch, or plan operation. A readiness stage already in progress, including its internal condition evaluations or candidate probes, may finish normally while the request is pending. When that stage completes, the Executor waits at the next stage boundary until the request is either withdrawn or acknowledged. This provisional gate prevents progression to additional work while preserving the ability to withdraw the request. If the request is withdrawn before acknowledgement, the run returns to its prior active state and the Executor may continue from the next valid stage boundary. If it is acknowledged, the run enters the irreversible `interrupted` state and no new plan work may begin.
 
 The logical control state transitions are:
@@ -679,6 +675,87 @@ The `events` collection preserves the chronological sequence of significant occu
 The event model must preserve enough ordering information to resolve races, especially cancellation withdrawal versus acknowledgement, competing interruption causes, operation completion versus interruption, and follow-up verification start versus deadline expiration. A single coordinator-assigned, monotonically increasing sequence establishes the authoritative order of accepted lifecycle and control events within a run; timestamps alone do not resolve ties. Timeout occurrence is itself the timeout acknowledgement event. Rejected control requests do not mutate the execution record; they may be emitted to a separate operational diagnostic channel. The exact event schema, identifiers, payload structure, and persistence mechanism remain open.
 
 
+### 7.9 Coordinator component contracts and ownership
+
+The coordinator is composed from explicit collaborators. The contracts in this section define responsibility boundaries; they do not imply that the corresponding components or interfaces have been implemented.
+
+#### DispatchResult
+
+Dispatcher returns one immutable `DispatchResult` for an attempted dispatch. It distinguishes implementation selection, the invoker's response, and the overall outcome of dispatch.
+
+Its fields are:
+
+| Field | Meaning |
+|---|---|
+| `plan_operation_id` | Identifies the operation occurrence in the plan. |
+| `operation_id` | Identifies the semantic operation definition. |
+| `implementation_id` | Selected implementation identifier; absent if no implementation was selected. |
+| `invocation_response` | Immutable `InvocationResponse`; absent if invocation did not produce a response. |
+| `status` | Overall dispatch outcome: `succeeded`, `failed`, or `indeterminate`. |
+| `reason` | Optional sanitized reason code explaining a dispatch outcome. |
+
+The overall status is `succeeded` when the invoker returns `InvocationResponse.status = succeeded`; it is `failed` when dispatch cannot proceed or the invoker returns `failed`; and it is `indeterminate` when invocation began but its outcome cannot be determined. A dispatch failure before invocation has no selected implementation or invocation response. An exception or timeout after invocation may have begun is indeterminate unless a structured response establishes a known failure.
+
+A failed or indeterminate dispatch may still have produced effects. The Executor therefore determines whether verification is required from the operation's dispatch history and declared effects; a failed status is not proof that no effect occurred. DispatchResult does not contain a verification conclusion. Verification remains a separate evaluator responsibility.
+
+#### ExecutionControlView
+
+`ExecutionControlView` is an immutable, read-only projection of the authoritative per-run control state. It provides information needed by the Executor and its collaborators without granting authority to request, withdraw, or acknowledge interruption.
+
+Its agreed fields are:
+
+| Field | Meaning |
+|---|---|
+| `run_id` | Execution to which the view applies. |
+| `state` | `active`, `cancellation_pending`, `interrupted`, or `closed`. |
+| `interruption_cause` | `cancellation`, `timeout`, or absent if no interruption has been acknowledged. |
+| `interruption_sequence` | Sequence of the first acknowledged interruption, if any. |
+| `remaining_time_seconds` | Remaining applicable time budget, when one applies. |
+| `scope` | `plan_execution`, `post_interruption_follow_up`, or `closed`. |
+
+The view exposes no cancellation or withdrawal methods, acknowledgement authority, deadline mutation, event mutation, or ExecutionRecord mutation. It does not expose concurrency primitives or other control internals. It is produced from ExecutionControl's authoritative state and scoped to the work currently permitted.
+
+`cancellation_pending` is distinct from `interrupted`: pending cancellation prevents the start of another stage while allowing an already active stage to finish; acknowledged interruption is irreversible and prevents new plan work. The follow-up scope permits only the bounded handling and verification of work that had already been dispatched, as specified in section 7.7.
+
+#### ExecutionRecord ownership and read-only view
+
+ExecutionRecord is the authoritative record for one run. It is created in `pending`, remains mutable while open, and becomes immutable at definitive closure. Its fields and lifecycle are specified in section 7.5 and the operation-result lifecycle in sections 7.4 and 7.7.
+
+The Executor is the sole component authorized to incorporate collaborator results into the record and to change its execution lifecycle state. Collaborators receive immutable requests and restricted read-only context/control views. They return immutable results; they do not receive a mutable ExecutionRecord, update it, or decide plan progression. ExecutionControl independently manages interruption state and event ordering, but does not decide plan progression or mutate ExecutionRecord.
+
+A separate read-only ExecutionRecord view is available to consumers that need to inspect an execution. The view does not expose mutation operations or mutable internal collections. The concrete Python representation and serialization of this view remain implementation decisions.
+
+All collaborator result objects are immutable at their public contract boundary. The Executor is responsible for incorporating their values into the record through its internal recording operations. This prevents evaluators, availability probes, dispatchers, invokers, verifiers, and adapters from altering the execution history indirectly.
+
+#### Dependency composition and Executor interface
+
+`main.py` is the composition root. It constructs the catalog and implementation Registry, registers implementations, constructs adapters and evaluator collaborators, constructs Availability, Dispatcher, and ExecutionControl, then injects the dependencies into Executor. It also constructs the plan and runtime context and initiates execution.
+
+The Executor receives its dependencies explicitly:
+
+```python
+executor = Executor(
+    validator=...,
+    authorization_evaluator=...,
+    condition_evaluator=...,
+    availability=...,
+    dispatcher=...,
+    verification_evaluator=...,
+    registry=...,
+    execution_control=...,
+)
+
+record = executor.execute(
+    plan=plan,
+    runtime_context=runtime_context,
+    timeout_seconds=60,
+)
+```
+
+The interface is a proposed logical contract, not an implemented Python signature. Executor does not construct or discover its collaborators internally. Availability and Dispatcher receive the same authoritative Registry instance and therefore cannot operate against divergent implementation sets during one execution. ExecutionControl maintains independent control state for each `run_id`; it is not a single global interruption state shared by concurrent executions.
+
+The Executor is the sole owner of plan lifecycle and progression. It validates the complete plan, processes operations sequentially, invokes the readiness evaluators, Availability, Dispatcher, and verifier in the agreed order, incorporates immutable results into ExecutionRecord, observes ExecutionControl at stage boundaries, and determines the global outcome. No evaluator, Registry, Availability, Dispatcher, invoker, verifier, adapter, or ExecutionRecord operation independently advances the plan.
+
 ## 8. Authorization and effects
 
 Technical capability does not imply permission to act. Capability discovery, implementation knowledge, current readiness, and authorization are distinct. Authorization applies to the specific operation instance and its action scope; it must not be inferred merely because an operation is technically possible or appears in the catalog.
@@ -747,8 +824,7 @@ The logical synchronous contract is:
 
 ```python
 evaluate(
-    request: ConditionEvaluationRequest,
-    timeout_seconds: float,
+    request: ConditionEvaluationRequest,    timeout_seconds: float,
 ) -> ConditionEvaluation
 ```
 
@@ -822,23 +898,27 @@ coordinator/
 ├── dispatcher.py
 ├── executor.py
 ├── execution_record.py
+├── execution_control.py
 ├── implementations/
 │   └── registry.py
 └── adapters/
     └── http.py
 ```
 
-The seven logical modules retain the responsibilities and dependency boundaries defined in the coordinator design:
+The coordinator modules retain the responsibilities and dependency boundaries defined in the coordinator design:
 
 - `plan.py`: plan and operation representations.
 - `catalog.py`: authoritative operation definitions. The initial implementation is a static, read-only mapping keyed by `operation_id`; `get_operation_definition` returns the definition or `None` when the identifier is unknown. It contains the initial `create_slide_from_text` definition. Dynamic registration and discovery are not part of this increment.
 - `validator.py`: complete plan validation.
 - `availability.py`: contextual implementation availability checks.
-- `dispatcher.py`: implementation resolution and invocation.
-- `executor.py`: sequential plan lifecycle and execution control.
-- `execution_record.py`: execution state, results, evidence, and events.
+- `dispatcher.py`: selection of an available implementation and invocation; returns an immutable `DispatchResult` and does not update ExecutionRecord.
+- `executor.py`: sole owner of sequential plan lifecycle, stage orchestration, and progression decisions.
+- `execution_record.py`: authoritative per-run state, results, evidence, and events; it records outcomes but does not coordinate execution.
+- `execution_control.py`: per-run cancellation, interruption acknowledgement, deadline handling, and ordered control events; it does not decide plan progression or mutate ExecutionRecord.
 
 The `implementations/registry.py` module maintains the common implementation registry used by availability assessment and dispatch. Each implementation definition has a unique `implementation_id`, an integer `priority`, a declarative configuration specification, an invocation object, and an optional availability probe. Duplicate identifiers and invalid configuration specifications are rejected; registration does not silently overwrite an existing definition. The registry stores implementation definitions, not environment-specific runtime configuration. The `adapters/http.py` module encapsulates HTTP communication with the existing agents. `main.py` remains the application entry point and does not absorb the coordinator's execution responsibilities.
+
+`main.py` is the composition root: it constructs the collaborators and injects them explicitly into Executor. Availability and Dispatcher share the same Registry instance. ExecutionControl maintains independent state per `run_id`.
 
 The existing `agents/` and `shared/` boundaries remain unchanged. Agent communication contracts stay in `shared/`; coordinator-domain models remain within the coordinator. This is the approved physical organization for the initial declarative-plan increment. It does not introduce additional runtime behavior or change the agreed logical contracts.
 
@@ -846,7 +926,7 @@ The existing `agents/` and `shared/` boundaries remain unchanged. Agent communic
 
 ### 11.1 Module contracts and dependency boundaries
 
-The coordinator modules interact through explicit inputs and outputs. The contracts below include the initial Python-level interfaces for RuntimeContext, implementation definitions, and availability assessment. Authorization and condition evaluation have logical request/result contracts, but their Python protocols, context-view representations, and concrete policy or observation providers remain to be implemented.
+The coordinator modules interact through explicit inputs and outputs. The contracts below include the initial Python-level interfaces for RuntimeContext, implementation definitions, and availability assessment, together with the agreed ownership boundaries for execution. Authorization and condition evaluation have logical request/result contracts, but their Python protocols, context-view representations, and concrete policy or observation providers remain to be implemented.
 
 | Module | Input | Output or responsibility |
 |---|---|---|
@@ -856,9 +936,10 @@ The coordinator modules interact through explicit inputs and outputs. The contra
 | `availability` | Current plan operation, implementation registry, and the plan execution's immutable runtime context | Validates and normalizes each candidate's configuration, builds restricted context views, evaluates every declared candidate for the operation about to be dispatched, and returns an operation-level `AvailabilityResult`. It does not select or invoke implementations. |
 | `authorization evaluator` (logical collaborator) | Immutable operation-scoped authorization request and restricted authorization context | Evaluates each declared requirement against applicable policy and obtains explicit consent only when required and permitted; returns one `AuthorizationResult` with per-requirement outcomes. It does not access the implementation Registry or dispatch. |
 | `condition evaluator` (logical collaborator) | Immutable condition-evaluation request and restricted read-only context | Evaluates one identified condition using configured read-only observations and returns one `ConditionEvaluation`; it does not access the implementation Registry, mutate context, or dispatch. |
-| `dispatcher` | Plan operation, availability result, resolved parameters | Selects only an `available` candidate according to the explicit-priority policy, invokes it through its invoker, and returns an `InvocationResponse` or a sanitized indeterminate dispatch outcome. If no candidate is available, invokes nothing. It does not create or update `OperationResult`. |
-| `executor` | Plan, runtime context, and evaluator collaborators | Coordinates validation, one authorization result and one aggregate precondition result per operation, per-condition evaluation, Availability, sequential dispatch, reference resolution, interruption handling, stopping conditions, and final execution state; returns an `ExecutionRecord`. |
-| `execution_record` | Execution events, results, evidence, and state changes | Maintains the execution record; it does not decide what to execute. |
+| `dispatcher` | Plan operation, availability result, resolved parameters | Selects only an `available` candidate according to the explicit-priority policy, invokes it through its invoker, and returns an immutable `DispatchResult`. If no candidate is available, invokes nothing. It does not create or update `OperationResult`. |
+| `executor` | Plan, runtime context, and explicitly injected collaborators | Solely coordinates validation, authorization, preconditions, Availability, sequential dispatch, verification, interruption-aware progression, result recording, and final execution state; returns an `ExecutionRecord`. |
+| `execution_record` | Executor-authorized recording operations | Maintains the authoritative execution record and exposes a read-only view; it does not decide what to execute or authorize collaborator writes. |
+| `execution_control` | Per-run control requests, deadline events, and lifecycle coordination | Maintains independent interruption/deadline state per `run_id`, serializes control events, and supplies immutable scoped control views; it does not decide plan progression or mutate ExecutionRecord. |
 | `implementations.registry` | Implementation identifier | Returns the corresponding `ImplementationDefinition`, if registered; provides the common candidate definitions used by Availability and Dispatcher, including priority and the optional availability probe. |
 | `adapters.http` | Agent-specific request data | Performs HTTP communication and returns the agent response in the adapter contract. |
 
@@ -868,9 +949,11 @@ The following dependency boundaries apply:
 - `validator` consults `catalog`, but does not consult the implementation registry.
 - `availability` consults the implementation registry and runtime context to assess registration and contextual readiness; it evaluates every candidate and does not select or invoke implementations.
 - `dispatcher` consults the same registry to resolve the selected implementation and its adapter.
-- `executor` coordinates validation, the authorization and condition evaluators, per-operation availability assessment, dispatcher, interruption control, and the execution record.
-- `execution_record` stores information and exposes record updates; it does not depend on or control the executor.
-- The HTTP adapter encapsulates transport details and agent-specific request/response translation. Other coordinator modules do not depend on HTTP endpoints or transport details.
+- `executor` is the sole owner of plan progression and coordinates the authorization and condition evaluators, per-operation availability assessment, dispatcher, verification evaluator, ExecutionControl, and ExecutionRecord.
+- `execution_record` accepts recording operations only from Executor, exposes a read-only view to other consumers, and does not coordinate execution.
+- `execution_control` owns interruption and deadline state independently per run, serializes control events, and exposes read-only views; it does not advance the plan or mutate ExecutionRecord.
+- All collaborator requests and returned results are immutable at their public contract boundaries. Executor alone incorporates returned results into ExecutionRecord.
+- The HTTP adapter encapsulates transport details and agent-specific request/response translation. Other coordinator modules do not depend on HTTP endpoints or transport details. The adapter returns immutable contract results and does not update ExecutionRecord.
 
 The validator checks that catalog entries exist and that their declared implementation references are structurally valid according to the catalog definition. It does not establish that those implementations are registered or usable. Availability performs those environment-dependent checks. This separation avoids duplicating registry knowledge in the validator.
 
@@ -897,8 +980,7 @@ The initial workflow has been executed successfully in the owner's Windows envir
 
 **Not yet implemented:**
 
-- natural-language interpretation;
-- multi-operation execution;
+- natural-language interpretation;- multi-operation execution;
 - internal/external composition as general mechanisms;
 - result references between operations;
 - generic capability and implementation registration;
@@ -914,9 +996,3 @@ The current `SlideContent` and agent request/response contracts are specific to 
 ## 13. Reference
 
 Conceptual source adapted from the separate project:
-
-- `adaptive-application-agent/docs/concepts.md`
-- `adaptive-application-agent/AGENTS.md`
-- `adaptive-application-agent/docs/design/text-insert.md`
-
-These references belong to a different repository. This document records only the concepts selected and adapted for Agent Coordination Lab; it does not make the two projects share an implementation or an identical architecture.
