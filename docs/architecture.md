@@ -399,7 +399,7 @@ Availability validates each probe result. An exception, timeout, malformed resul
 
 Each candidate assessment is represented by an immutable `CandidateAvailability` containing `implementation_id`, `status`, `evidence`, and `reason`. It also represents cases where the probe was not invoked because configuration was missing or invalid, the implementation was not registered, or no probe was declared.
 
-Each operation-level `AvailabilityResult` is immutable and contains `operation_id`, aggregated `status`, the complete ordered collection of candidate assessments, and an optional global `reason`. Candidate assessments are ordered by `implementation_id` in ascending lexicographic order, independently of catalog declaration order and implementation priority. Each implementation identifier may occur at most once in an operation's implementation references. The aggregate status follows these rules:
+Each per-instance `AvailabilityResult` is immutable and contains `plan_operation_id`, `operation_id`, aggregated `status`, the complete ordered collection of candidate assessments, and an optional global `reason`. `plan_operation_id` identifies the specific operation occurrence in the plan; `operation_id` identifies its reusable semantic definition. Candidate assessments are ordered by `implementation_id` in ascending lexicographic order, independently of catalog declaration order and implementation priority. Each implementation identifier may occur at most once in an operation's implementation references. The aggregate status follows these rules:
 
 | Candidate assessments | Operation availability |
 |---|---|
@@ -493,7 +493,7 @@ Its conceptual fields are:
 | `started_at` | Time at which execution entered `running`; null before then. |
 | `finished_at` | Time at which the record was definitively closed; null while open. |
 | `validation_result` | Result of validating the complete plan. |
-| `availability_results` | Ordered results of assessing availability immediately before each operation dispatch that is reached. |
+| `availability_results` | Ordered results of assessing availability immediately before each operation dispatch that is reached. Each result is associated with a specific `plan_operation_id` and its semantic `operation_id`. |
 | `operation_results` | Individual operation execution results. |
 | `verification_results` | Individual operation verification results. |
 | `events` | Chronological history of significant lifecycle events. |
@@ -562,7 +562,7 @@ A closed record does not imply that an external application or agent has ceased 
 
 ### 7.8 Execution events
 
-The `events` collection preserves the chronological sequence of significant occurrences, including:
+The `events` collection preserves the chronological sequence of significant occurrences. Every event associated with a plan operation identifies that occurrence by `plan_operation_id`; where relevant, it also identifies the semantic `operation_id` and selected `implementation_id`. Events are ordered by a coordinator-assigned sequence number, which provides an unambiguous order even when timestamps are equal. The collection includes:
 
 - record creation and entry into `running`;
 - plan validation and each per-operation availability outcome;
