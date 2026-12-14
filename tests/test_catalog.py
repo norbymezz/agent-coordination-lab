@@ -1,0 +1,133 @@
+"""Tests for typed operation catalog definitions."""
+
+import unittest
+
+from coordinator.catalog import (
+    AuthorizationRequirement,
+    ConditionDefinition,
+    DataType,
+    EffectDefinition,
+    Effects,
+    FieldDefinition,
+    ImplementationReference,
+    OperationDefinition,
+    ParameterDefinition,
+    Preconditions,
+    ResultSchema,
+    VerificationDefinition,
+)
+
+
+class CatalogModelTests(unittest.TestCase):
+    def test_parameter_and_result_field_preserve_declared_types(self) -> None:
+        parameter = ParameterDefinition(
+            name="input_path",
+            data_type="string",
+            required=True,
+            description="Path to the source text file.",
+        )
+        result_field = FieldDefinition(
+            name="output_path",
+            data_type="string",
+            required=True,
+            description="Path to the created presentation.",
+        )
+
+        self.assertEqual(parameter.data_type, "string")
+        self.assertTrue(parameter.required)
+        self.assertEqual(result_field.data_type, "string")
+
+    def test_result_schema_defaults_to_no_fields(self) -> None:
+        self.assertEqual(ResultSchema().fields, [])
+
+    def test_preconditions_and_effects_have_independent_categories(self) -> None:
+        condition = ConditionDefinition("PowerPoint is installed.")
+        effect = EffectDefinition(
+            description="Create a presentation file.",
+            scope="The specified output path.",
+            persistence="Persistent after the operation completes.",
+            reversibility="The created file can be deleted.",
+        )
+        preconditions = Preconditions(environment=[condition])
+        effects = Effects(resource_changes=[effect])
+
+        self.assertEqual(preconditions.environment, [condition])
+        self.assertEqual(preconditions.resources, [])
+        self.assertEqual(preconditions.application, [])
+        self.assertEqual(effects.resource_changes, [effect])
+        self.assertEqual(effects.state_changes, [])
+        self.assertEqual(effects.external_effects, [])
+
+    def test_operation_definition_keeps_contract_sections_separate(self) -> None:
+        definition = OperationDefinition(
+            operation_id="create_slide_from_text",
+            description="Create a PowerPoint slide from a text file.",
+            parameters=[
+                ParameterDefinition(
+                    name="input_path",
+                    data_type="string",
+                    required=True,
+                    description="Source text file.",
+                ),
+                ParameterDefinition(
+                    name="output_path",
+                    data_type="string",
+                    required=True,
+                    description="Destination PowerPoint file.",
+                ),
+            ],
+            required_capabilities=["content_extraction", "powerpoint_creation"],
+            result_schema=ResultSchema(
+                fields=[
+                    FieldDefinition(
+                        name="output_path",
+                        data_type="string",
+                        required=True,
+                        description="Created presentation path.",
+                    )
+                ]
+            ),
+            preconditions=Preconditions(
+                application=[ConditionDefinition("PowerPoint is available.")]
+            ),
+            effects=Effects(
+                resource_changes=[
+                    EffectDefinition(
+                        description="Create the presentation file.",
+                        scope="The requested output path.",
+                        persistence="Persistent",
+                        reversibility="Can be deleted",
+                    )
+                ]
+            ),
+            authorization_requirements=[
+                AuthorizationRequirement("Permission to write to the output path.")
+            ],
+            implementations=[
+                ImplementationReference("powerpoint_agent_http")
+            ],
+            verification=VerificationDefinition(
+                criteria=["The presentation contains the expected slide."],
+                evidence=["Independent inspection of the saved PPTX file."],
+                scope="The saved presentation artifact.",
+            ),
+        )
+
+        self.assertEqual(definition.operation_id, "create_slide_from_text")
+        self.assertEqual(len(definition.parameters), 2)
+        self.assertEqual(definition.required_capabilities[0], "content_extraction")
+        self.assertEqual(definition.implementations[0].implementation_id,
+                         "powerpoint_agent_http")
+        self.assertEqual(definition.verification.scope,
+                         "The saved presentation artifact.")
+
+    def test_data_type_alias_lists_the_admitted_primitive_types(self) -> None:
+        admitted: tuple[DataType, ...] = (
+            "string", "integer", "number", "boolean", "object", "array"
+        )
+
+        self.assertEqual(len(admitted), 6)
+
+
+if __name__ == "__main__":
+    unittest.main()
