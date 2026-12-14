@@ -359,7 +359,7 @@ An `ImplementationDefinition` is an immutable registered description of one conc
 - `invoker`: the implementation-specific invocation object used by Dispatcher;
 - `availability_probe`: an optional callable probe.
 
-The Registry maintains one common set of these definitions for Availability and Dispatcher. It rejects duplicate identifiers and never silently overwrites an existing definition. It stores implementation definitions, not environment-specific runtime configuration. Registry validates the declarative configuration specification at registration; it does not assess current availability or execute probes.
+The Registry maintains one authoritative set of these definitions shared by Availability and Dispatcher. The `invoker` is required; `availability_probe` is optional. It rejects duplicate identifiers and never silently overwrites an existing definition. Registered definitions are immutable. The set of registered definitions must remain stable while a plan execution is active, so Availability and Dispatcher cannot observe different registrations for the same execution. It stores implementation definitions, not environment-specific runtime configuration. Registry validates the declarative configuration specification at registration; it does not assess current availability or execute probes.
 
 The invocation object is separate from the availability probe. It encapsulates the mechanism for executing the implementation and is used only by Dispatcher after candidate selection. The Registry stores the invoker but does not execute it. The initial invoker contract is a synchronous callable receiving an immutable `InvocationRequest` and a positive `timeout_seconds`, and returning an immutable `InvocationResponse`.
 
@@ -399,7 +399,7 @@ Availability validates each probe result. An exception, timeout, malformed resul
 
 Each candidate assessment is represented by an immutable `CandidateAvailability` containing `implementation_id`, `status`, `evidence`, and `reason`. It also represents cases where the probe was not invoked because configuration was missing or invalid, the implementation was not registered, or no probe was declared.
 
-Each operation-level `AvailabilityResult` is immutable and contains `operation_id`, aggregated `status`, the complete ordered collection of candidate assessments, and an optional global `reason`. The aggregate status follows these rules:
+Each operation-level `AvailabilityResult` is immutable and contains `operation_id`, aggregated `status`, the complete ordered collection of candidate assessments, and an optional global `reason`. Candidate assessments are ordered by `implementation_id` in ascending lexicographic order, independently of catalog declaration order and implementation priority. Each implementation identifier may occur at most once in an operation's implementation references. The aggregate status follows these rules:
 
 | Candidate assessments | Operation availability |
 |---|---|
@@ -409,7 +409,7 @@ Each operation-level `AvailabilityResult` is immutable and contains `operation_i
 
 All declared candidates are evaluated, even after an available candidate has been found. If an operation declares no implementations, its availability is `unavailable`, with reason `no_implementations_declared`. If the catalog references an implementation absent from the Registry, that candidate is `unavailable`, with reason `implementation_not_registered`. A registered implementation without an availability probe is `unknown`, with reason `availability_probe_not_declared`, unless explicit contextual evidence supplied through a separately defined mechanism establishes its status.
 
-Availability does not select or invoke implementations. Dispatcher considers only candidates assessed as `available` and selects the candidate with the highest numeric priority. If priorities tie, the candidate whose `implementation_id` is lexicographically smallest is selected. This makes selection deterministic and keeps priority separate from availability.
+Availability does not select or invoke implementations. Dispatcher uses the same authoritative Registry definitions used by Availability and considers only candidates assessed as `available`. It selects the candidate with the highest numeric priority. If priorities tie, the candidate whose `implementation_id` is lexicographically smallest is selected. This makes selection deterministic and keeps priority separate from availability. The evaluation order of candidate assessments does not affect selection order.
 
 Immediately before each operation is dispatched, its availability must be `available`. If it is `unavailable` or `unknown`, that operation is not dispatched and the plan stops with `availability_failed`; detailed operation and candidate states remain available in the assessment results. Earlier verified operation results are retained.
 
