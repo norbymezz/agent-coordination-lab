@@ -343,7 +343,11 @@ Availability validates actual runtime configuration against the registered speci
 
 If an implementation has no implementation-specific configuration requirements, its probe receives an empty configuration. If required configuration is missing and no default supplies it, Availability does not invoke the probe and assesses the candidate as `unknown`, with reason `implementation_config_missing`. If supplied configuration is invalid, Availability does not invoke the probe and assesses the candidate as `unknown`, with reason `implementation_config_invalid`.
 
-Sensitive configuration values may be validated, but must never be disclosed in `evidence`, `reason`, error messages, or execution records. Diagnostics may identify the affected field and problem category, but must not include the sensitive value. Probe authors are responsible for not copying sensitive values into their results or exception messages; coordinator diagnostics must not persist raw exception text without applying the same redaction requirement.
+Sensitive configuration values may be validated, but must not be disclosed in diagnostics or persisted execution data. This restriction applies to probe and invoker outputs, operation results, verification results, events, and exception information, including `evidence`, `reason`, `error`, and `errors`. Diagnostics may identify the affected field and problem category, but must not include the sensitive value.
+
+Code receiving sensitive configuration is responsible for not disclosing it directly or indirectly through returned values, diagnostic strings, exception messages, or side effects. Before diagnostic or execution data is persisted, the coordinator must apply a centralized sanitization step that recursively inspects supported data structures and removes direct textual occurrences of known sensitive values from strings. Raw exception messages from probes, invokers, or agents must never be persisted; the coordinator records a sanitized diagnostic category and exception type instead. If an external payload cannot be safely sanitized, it must not be persisted as-is.
+
+This is a defense-in-depth measure, not a security sandbox. Text sanitization cannot reliably detect arbitrary transformations, encodings, fragments, or deliberate exfiltration. Probes and invokers are trusted extension code in the initial architecture; isolation against malicious or compromised code is outside this contract.
 
 #### Implementation registry and availability probe contracts
 
