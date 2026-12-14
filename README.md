@@ -25,6 +25,18 @@ The agents run as independent processes and communicate through local HTTP using
 - **Coordinator:** checks the health of all three agents, delegates extraction and slide creation, requests artifact verification, and reports success only when verification passes. Events and durations are recorded in `logs/coordinator.jsonl`.
 - **Inter-process communication:** implemented with the Python standard library HTTP server and JSON requests. Services bind to `127.0.0.1` by default.
 
+## First experiment: validation result
+
+The initial four-process workflow has been executed successfully in the user's Windows environment with PowerPoint 2013.
+
+- Unit tests: **25 passed**.
+- Integrated execution: **success**.
+- Independent artifact verification: **6 of 6 checks passed**.
+- Execution duration: **1.341 seconds**.
+- Saved PowerPoint artifact: **40,547 bytes**.
+
+The verifier confirmed file existence, ZIP integrity, presentation structure, one-slide count, title, and body text. This result does not include visual rendering or live-window verification. See [the complete experiment validation record](docs/experiment-validation.md) for scope and details.
+
 ## Requirements
 
 - Python 3.10 or newer.
