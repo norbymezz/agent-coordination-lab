@@ -6,6 +6,8 @@ from datetime import datetime, timedelta, timezone
 
 from coordinator.execution_record import (
     ExecutionRecord,
+    ExecutionRecordState,
+    ValidatedPlanOperation,
     OperationResult,
     VerificationResult,
 )
@@ -296,6 +298,49 @@ class ExecutionRecordTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             record.set_follow_up_window(started_at=deadline, deadline=start)
 
+
+
+    def test_validated_plan_operation_is_deeply_immutable(self) -> None:
+        parameters = {"nested": {"items": ["a", "b"]}}
+        operation = ValidatedPlanOperation(
+            id="step-1",
+            operation="create_slide_from_text",
+            parameters=parameters,
+        )
+        parameters["nested"]["items"].append("changed")
+
+        self.assertEqual(operation.parameters["nested"]["items"], ("a", "b"))
+        with self.assertRaises(TypeError):
+            operation.parameters["nested"]["new"] = "value"
+        with self.assertRaises(FrozenInstanceError):
+            operation.id = "changed"
+
+    def test_execution_record_state_is_frozen_and_copies_collections(self) -> None:
+        operation_ids = {"step-1": "create_slide_from_text"}
+        state = ExecutionRecordState(
+            status="pending",
+            created_at=BASE_TIME,
+            operation_ids=operation_ids,
+        )
+        operation_ids["step-2"] = "other_operation"
+
+        self.assertEqual(dict(state.operation_ids), {"step-1": "create_slide_from_text"})
+        with self.assertRaises(TypeError):
+            state.operation_ids["step-2"] = "other_operation"
+        with self.assertRaises(FrozenInstanceError):
+            state.status = "running"
+        with self.assertRaises((AttributeError, TypeError)):
+            state.extra = "not allowed"
+
+    def test_execution_record_state_normalizes_sequences_to_tuples(self) -> None:
+        stage_result = StageResult("step-1", "create_slide_from_text")
+        state = ExecutionRecordState(
+            status="running",
+            created_at=BASE_TIME,
+            authorization_results=[stage_result],
+        )
+
+        self.assertEqual(state.authorization_results, (stage_result,))
 
 if __name__ == "__main__":
     unittest.main()
