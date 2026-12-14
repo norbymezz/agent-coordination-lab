@@ -216,6 +216,8 @@ class EventStream:
         with self._lock:
             if self._closed:
                 return EventAppendResult(accepted=False, reason="stream_closed")
+            if not isinstance(event_type, str) or not event_type.strip():
+                return EventAppendResult(accepted=False, reason="invalid_event_type")
             if (
                 not isinstance(emitter, EventEmitter)
                 or emitter._stream is not self
