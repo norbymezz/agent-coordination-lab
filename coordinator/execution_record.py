@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field, is_dataclass
+from dataclasses import dataclass, field, fields, is_dataclass
 from datetime import datetime, timezone
 from math import isfinite
 from types import MappingProxyType
@@ -82,6 +82,22 @@ def _freeze(value: Any) -> Any:
     if isinstance(value, (set, frozenset)):
         return frozenset(_freeze(item) for item in value)
     raise TypeError(f"Unsupported execution-data value: {type(value).__name__}.")
+
+
+def _is_deeply_immutable(value: Any) -> bool:
+    """Check that a collaborator result cannot expose mutable nested state."""
+    if value is None or isinstance(value, (str, bool, int, float, datetime)):
+        return not isinstance(value, float) or isfinite(value)
+    if isinstance(value, MappingProxyType):
+        return all(
+            isinstance(key, str) and _is_deeply_immutable(item)
+            for key, item in value.items()
+        )
+    if isinstance(value, tuple | frozenset):
+        return all(_is_deeply_immutable(item) for item in value)
+    if is_dataclass(value) and getattr(type(value), "__dataclass_params__").frozen:
+        return all(_is_deeply_immutable(getattr(value, item.name)) for item in fields(value))
+    return False
 
 
 @dataclass(frozen=True)
@@ -403,8 +419,8 @@ class ExecutionRecord:
         operation_id = getattr(result, "operation_id", None)
         if not isinstance(plan_operation_id, str) or not plan_operation_id:
             raise ValueError("Stage results must identify plan_operation_id.")
-        if not is_dataclass(result) or not getattr(type(result), "__dataclass_params__").frozen:
-            raise TypeError("Stage results must be immutable dataclass instances.")
+        if not is_dataclass(result) or not _is_deeply_immutable(result):
+            raise TypeError("Stage results must be deeply immutable dataclass instances.")
         self._require_operation(plan_operation_id)
         expected_operation_id = self._operation_ids[plan_operation_id]
         if operation_id != expected_operation_id:
