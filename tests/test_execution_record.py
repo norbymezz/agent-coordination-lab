@@ -101,6 +101,17 @@ class ExecutionRecordTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             record.start(same_id_different_instance)
 
+        mutated_plan = valid_plan()
+        mutated_record = ExecutionRecord(
+            run_id="run-2", plan_id=mutated_plan.plan_id, created_at=BASE_TIME
+        )
+        mutated_record.record_validation_result(validate_plan(mutated_plan))
+        mutated_plan.operations.append(
+            PlanOperation(id="third", operation="create_slide_from_text")
+        )
+        with self.assertRaises(ValueError):
+            mutated_record.start(mutated_plan)
+
     def test_unknown_operation_result_is_rejected(self) -> None:
         record, _ = started_record()
         with self.assertRaises(ValueError):
@@ -145,12 +156,14 @@ class ExecutionRecordTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             record.close("success")
 
-        for operation_id in ("first", "second"):
+        for index, operation_id in enumerate(("first", "second"), start=3):
             record.update_operation_result(
-                OperationResult(plan_operation_id=operation_id, execution_status="running")
+                OperationResult(plan_operation_id=operation_id, execution_status="running"),
+                timestamp=BASE_TIME + timedelta(seconds=index),
             )
             record.record_verification_result(
-                VerificationResult(plan_operation_id=operation_id, status="verified")
+                VerificationResult(plan_operation_id=operation_id, status="verified"),
+                timestamp=BASE_TIME + timedelta(seconds=index + 1),
             )
 
         record.close("success", timestamp=BASE_TIME + timedelta(seconds=10))
