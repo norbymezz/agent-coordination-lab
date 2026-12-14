@@ -261,7 +261,7 @@ The validator does not consult the implementation registry and does not determin
 
 Plan validation checks the structural and semantic coherence of declared preconditions. It does not establish that the current environment already satisfies every precondition.
 
-### 7.2 Availability and precondition assessment
+### 7.2 Per-operation authorization, precondition, and availability assessment
 
 Each operation follows a per-operation readiness sequence immediately before dispatch: authorization, precondition evaluation, and then availability assessment. Each stage is evaluated against the current execution context; earlier operations may change the environment, resources, permissions, or application state and thereby affect later evaluations. A stage that blocks the operation prevents all subsequent stages and dispatch for that operation. Results from earlier operations are retained; later operations remain `not_started`.
 
@@ -423,7 +423,7 @@ Each precondition evaluation has one of three outcomes:
 
 Both `not_satisfied` and `unknown` block the operation, but their distinct causes must be recorded. A blocked operation is not executed, the plan stops, prior results are retained, and later operations remain `not_started`. The global status is `precondition_failed`.
 
-No separate precondition-invalidation mechanism is required. Preconditions are evaluated against the current state before each operation. The current `ConditionDefinition` is descriptive; it does not itself provide an executable predicate. A separate, read-only `ConditionEvaluator` evaluates declared conditions against a restricted view of the current runtime context and returns a structured `ConditionEvaluation` with status (`satisfied`, `not_satisfied`, or `unknown`) and supporting evidence. It is separate from the implementation Registry: evaluating a condition does not select, inspect, or invoke an implementation. A condition must not be treated as satisfied merely because it is declared. The mapping from condition definitions to concrete checks and evidence sources remains provider- or domain-specific. The evaluator has a bounded time allowance; timeout, execution error, malformed output, or insufficient evidence yields `unknown`, unless independent evidence positively establishes `not_satisfied`. Diagnostic output is sanitized under the sensitive-data rules.
+No separate precondition-invalidation mechanism is required. Preconditions are evaluated against the current state before each operation. The current `ConditionDefinition` is descriptive; it does not itself provide an executable predicate. A separate, read-only `ConditionEvaluator` evaluates declared conditions against a restricted view of the current runtime context and returns a structured `ConditionEvaluation` with status (`satisfied`, `not_satisfied`, or `unknown`) and supporting evidence. It is separate from the implementation Registry: evaluating a condition does not select, inspect, or invoke an implementation. Each condition result identifies the `plan_operation_id`, `operation_id`, and condition identifier, and retains sanitized evidence and an optional reason. The `precondition_results` collection groups these evaluations by operation instance. The evaluator receives the declared condition and a read-only view of the relevant execution context; it cannot mutate context or invoke implementations. A condition must not be treated as satisfied merely because it is declared. The mapping from condition definitions to concrete checks and evidence sources remains provider- or domain-specific. The evaluator has a bounded time allowance; timeout, execution error, malformed output, or insufficient evidence yields `unknown`, unless independent evidence positively establishes `not_satisfied`. Diagnostic output is sanitized under the sensitive-data rules.
 
 ### 7.3 Execution and verification are separate stages
 
@@ -507,7 +507,7 @@ The global status values are:
 **Non-terminal lifecycle states:**
 
 - `pending`: the record exists, but plan processing has not entered execution;
-- `running`: plan validation has succeeded, and the executor is processing operations; availability is assessed separately before each dispatch.
+- `running`: plan validation has succeeded, and the executor is processing operations; authorization, preconditions, and availability are assessed separately for each operation before dispatch.
 
 **Global outcomes:**
 
@@ -522,7 +522,7 @@ The global status values are:
 - `cancelled`: cancellation was acknowledged before the plan was completed;
 - `timed_out`: an applicable time limit expired before the plan was completed.
 
-The global status summarizes the plan outcome; it is not an inventory of every incident. Individual operation results, verification results, and events preserve all contributing causes.
+The global status summarizes the plan outcome; it is not an inventory of every incident. Individual authorization, precondition, and availability results, operation results, verification results, and events preserve all contributing causes.
 
 A plan that fails validation receives `validation_failed` before entering `running`; no per-operation execution results are created. For executions that pass validation, the definitive global outcome is determined using the following precedence rules:
 
@@ -533,7 +533,7 @@ A plan that fails validation receives `validation_failed` before entering `runni
 
 These rules separate the event that stopped plan progression from the definitive conclusion supported by subsequent evidence. The event history retains all causes, including causes that do not determine the final status.
 
-`validation_failed` occurs before operation execution. `availability_failed` may occur after earlier operations have executed; it records that the next operation reached for dispatch had no usable implementation in its current context.
+`validation_failed` occurs before operation execution. `authorization_failed`, `precondition_failed`, and `availability_failed` may occur after earlier operations have executed; each records the specific readiness stage that first blocked the next operation.
 
 ### 7.6 Cancellation and timeout
 
@@ -602,11 +602,12 @@ The operation contract must make relevant effects, scope, persistence, reversibi
 
 Authorization combines established policies with explicit user consent when required by the operation's declared requirements. Policies may permit or prohibit actions for relevant operations, resources, actors, and contexts. Required consent must be an explicit approval of the particular operation and its disclosed scope. Consent is not inferred from silence, from a broader task request, or from approval of another operation. User consent cannot override a policy prohibition.
 
-The evaluator returns `authorized`, `denied`, or `unknown`. Only `authorized` permits the lifecycle to continue. `denied` and `unknown` block the operation and produce the global outcome `authorization_failed`, while retaining their distinct reasons in the per-operation authorization result. A blocked operation is not passed to precondition evaluation, Availability, or Dispatcher.
+The evaluator returns `authorized`, `denied`, or `unknown`. Only `authorized` permits the lifecycle to continue. Each `AuthorizationResult` identifies `plan_operation_id` and `operation_id`, and records the combined status, policy outcome (`permitted`, `prohibited`, or `unknown`), consent outcome (`not_required`, `approved`, `denied`, or `unknown`), sanitized evidence, and an optional reason. The `authorization_results` collection retains one result for each operation whose authorization evaluation was reached. A missing consent response is `unknown`, not approval. `denied` and `unknown` block the operation and produce the global outcome `authorization_failed`, while retaining their distinct reasons in the per-operation authorization result. A blocked operation is not passed to precondition evaluation, Availability, or Dispatcher.
 
 Authorization is evaluated immediately before preconditions, then availability, dispatch, execution, and verification. A new operation always receives a new authorization evaluation, including when its requirements appear identical to those of an earlier operation. If relevant parameters, target, effects, or context change before dispatch, the authorization decision must be evaluated against the changed operation scope rather than reused.
 
 The policy source, consent interaction mechanism, actor identity model, and concrete authorization evaluator interface remain open technical decisions. Authorization evaluation is bounded; timeout, evaluator error, malformed output, or insufficient evidence yields `unknown`. Its diagnostics and persisted evidence follow the sensitive-data handling rules.
+
 ## 9. Context, evidence, and execution records
 
 Observations are evidence about a particular context and time. They must not be treated as permanently valid. Preconditions are evaluated immediately before each operation against the current state, including changes caused by earlier operations. Result-reference validation and resolution are part of the broader plan model but are not implemented in the current literal-only validator increment.
