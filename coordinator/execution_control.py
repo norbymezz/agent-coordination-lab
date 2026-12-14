@@ -142,9 +142,9 @@ class ExecutionControl:
         if self._state == "cancellation_pending":
             return self._result(accepted=False, reason="cancellation_already_pending")
 
+        event = self._append_event("cancellation_requested", request_id=request_id)
         self._pending_request_id = request_id
         self._request_status[request_id] = "pending"
-        event = self._append_event("cancellation_requested", request_id=request_id)
         self._state = "cancellation_pending"
         return self._result(accepted=True, event_sequence=event.sequence)
 
@@ -204,23 +204,32 @@ class ExecutionControl:
             return self._result(accepted=False, reason="already_closed")
 
         was_interrupted = self._state == "interrupted"
-        event = self._append_event(
-            "timeout_occurred",
-            cause="timeout",
-            timeout_scope=scope,
-            deadline=deadline,
-            data={"effective": str(not was_interrupted)},
+        superseded_request_id = (
+            self._pending_request_id if not was_interrupted else None
         )
+        specifications: list[Mapping[str, object]] = [
+            {
+                "event_type": "timeout_occurred",
+                "cause": "timeout",
+                "timeout_scope": scope,
+                "deadline": deadline,
+                "data": {"effective": str(not was_interrupted)},
+            }
+        ]
+        if superseded_request_id is not None:
+            specifications.append(
+                {
+                    "event_type": "cancellation_no_longer_applicable",
+                    "request_id": superseded_request_id,
+                    "data": {"reason": "timeout_superseded"},
+                }
+            )
+        events = self._append_events(tuple(specifications))
+        event = events[0]
         if not was_interrupted:
-            if self._pending_request_id is not None:
-                superseded_request_id = self._pending_request_id
+            if superseded_request_id is not None:
                 self._request_status[superseded_request_id] = "superseded"
                 self._pending_request_id = None
-                self._append_event(
-                    "cancellation_no_longer_applicable",
-                    request_id=superseded_request_id,
-                    data={"reason": "timeout_superseded"},
-                )
             self._set_interrupted("timeout", event.sequence)
         return self._result(
             accepted=True,
@@ -236,30 +245,28 @@ class ExecutionControl:
         if self._scope_closed or self._state == "closed":
             return self._result(accepted=False, idempotent=True, reason="already_closed")
 
-        if self._pending_request_id is not None:
-            request_id = self._pending_request_id
-            event = self._append_event(
-                "cancellation_no_longer_applicable",
-                request_id=request_id,
-                data={"reason": "execution_completed"},
+        request_id = self._pending_request_id
+        specifications: list[Mapping[str, object]] = []
+        if request_id is not None:
+            specifications.append(
+                {
+                    "event_type": "cancellation_no_longer_applicable",
+                    "request_id": request_id,
+                    "data": {"reason": "execution_completed"},
+                }
             )
+        specifications.append({"event_type": "control_closed"})
+        events = self._append_events(tuple(specifications))
+
+        if request_id is not None:
             self._request_status[request_id] = "not_applicable"
             self._pending_request_id = None
-        else:
-            event = None
-
         if self._state == "active" or self._state == "cancellation_pending":
             self._state = "closed"
         # An acknowledged interruption remains the terminal control state;
         # closure changes the permitted work scope, not its interruption cause.
         self._scope_closed = True
-        closed_event = self._append_event("control_closed")
-        return self._result(
-            accepted=True,
-            event_sequence=(
-                closed_event.sequence if closed_event else (event.sequence if event else None)
-            ),
-        )
+        return self._result(accepted=True, event_sequence=events[-1].sequence)
 
     def view(self) -> ExecutionControlView:
         if self._scope_closed or self._state == "closed":
@@ -293,21 +300,38 @@ class ExecutionControl:
         deadline: datetime | None = None,
         data: Mapping[str, str] | None = None,
     ) -> ControlEvent:
-        timestamp = self._clock()
-        _validate_timestamp(timestamp, "clock timestamp")
-        event = ControlEvent(
-            run_id=self._run_id,
-            sequence=len(self._events) + 1,
-            timestamp=timestamp,
-            event_type=event_type,
-            request_id=request_id,
-            cause=cause,
-            timeout_scope=timeout_scope,
-            deadline=deadline,
-            data=data or {},
-        )
-        self._events.append(event)
-        return event
+        return self._append_events(
+            (
+                {
+                    "event_type": event_type,
+                    "request_id": request_id,
+                    "cause": cause,
+                    "timeout_scope": timeout_scope,
+                    "deadline": deadline,
+                    "data": data or {},
+                },
+            )
+        )[0]
+
+    def _append_events(
+        self,
+        specifications: tuple[Mapping[str, object], ...],
+    ) -> tuple[ControlEvent, ...]:
+        """Build every event before appending any, so failed transitions leave no partial log."""
+        pending: list[ControlEvent] = []
+        first_sequence = len(self._events) + 1
+        for offset, specification in enumerate(specifications):
+            timestamp = self._clock()
+            _validate_timestamp(timestamp, "clock timestamp")
+            event = ControlEvent(
+                run_id=self._run_id,
+                sequence=first_sequence + offset,
+                timestamp=timestamp,
+                **dict(specification),
+            )
+            pending.append(event)
+        self._events.extend(pending)
+        return tuple(pending)
 
     def _result(
         self,
