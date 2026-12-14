@@ -126,9 +126,11 @@ class EventEmitter:
 
     def record(self, event_type: str, data: Mapping[str, Any]) -> EventAppendResult:
         """Compatibility façade; canonical history is written only by commit()."""
-        result = self._stream.commit(
-            PreparedEventBatch(self, (EventSpecification(event_type, data),))
-        )
+        try:
+            batch = PreparedEventBatch(self, (EventSpecification(event_type, data),))
+        except (TypeError, ValueError):
+            return EventAppendResult(accepted=False, reason="invalid_event_data")
+        result = self._stream.commit(batch)
         event = result.events[0] if result.committed else None
         return EventAppendResult(
             accepted=result.committed,
