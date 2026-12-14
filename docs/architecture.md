@@ -824,7 +824,8 @@ The logical synchronous contract is:
 
 ```python
 evaluate(
-    request: ConditionEvaluationRequest,    timeout_seconds: float,
+    request: ConditionEvaluationRequest,
+    timeout_seconds: float,
 ) -> ConditionEvaluation
 ```
 
@@ -980,7 +981,8 @@ The initial workflow has been executed successfully in the owner's Windows envir
 
 **Not yet implemented:**
 
-- natural-language interpretation;- multi-operation execution;
+- natural-language interpretation;
+- multi-operation execution;
 - internal/external composition as general mechanisms;
 - result references between operations;
 - generic capability and implementation registration;
