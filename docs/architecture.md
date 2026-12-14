@@ -659,7 +659,7 @@ The `events` collection preserves the chronological sequence of significant occu
 - availability-probe start and completion for each implementation candidate;
 - operation start and completion;
 - verification start and completion;
-- accepted cancellation request, successful withdrawal, cancellation acknowledgement, and a pending request becoming no longer applicable because execution completed;
+- accepted cancellation request, successful withdrawal, cancellation acknowledgement, and a pending request becoming no longer applicable because execution completed or a timeout took precedence;
 - rejected cancellation/withdrawal responses where retained for operational diagnostics;
 - timeout occurrence (which atomically acknowledges timeout interruption);
 - follow-up start and deadline expiration;
