@@ -388,6 +388,8 @@ class EventStream:
                 if isinstance(item, PreparedTransition):
                     try:
                         cell = item.state_cell
+                        expected_state = item.expected_state
+                        new_state = item.new_state
                         emitter = item.emitter
                         events = tuple(item.events)
                     except (AttributeError, TypeError):
