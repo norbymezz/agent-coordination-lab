@@ -157,7 +157,7 @@ Each `PlanOperation` represents one occurrence of a catalog operation within a p
 |---|---|---|
 | `id` | string | Unique identifier for this operation occurrence within the plan. |
 | `operation` | string | Identifier of the operation definition in the authoritative catalog. |
-| `parameters` | object | Parameter values, which may be literals or explicit references to earlier operation results. |
+| `parameters` | object | Parameter values. The conceptual model allows literals or explicit references to earlier operation results; the current validator increment accepts literals only. |
 
 The `id` and `operation` fields are distinct: the former identifies an occurrence in the plan; the latter identifies a reusable catalog definition.
 
@@ -437,7 +437,7 @@ The operation contract should make relevant effects, scope, persistence, reversi
 
 ## 9. Context, evidence, and execution records
 
-Observations are evidence about a particular context and time. They must not be treated as permanently valid. Preconditions are evaluated immediately before each operation against the current state, including changes caused by earlier operations. Result references are validated before execution and resolved by the coordinator when the receiving operation is prepared.
+Observations are evidence about a particular context and time. They must not be treated as permanently valid. Preconditions are evaluated immediately before each operation against the current state, including changes caused by earlier operations. Result-reference validation and resolution are part of the broader plan model but are not implemented in the current literal-only validator increment.
 
 Execution records should preserve enough information to reconstruct what was requested and what happened, including as applicable:
 
@@ -504,7 +504,7 @@ The `implementations/registry.py` module maintains the common implementation reg
 
 The existing `agents/` and `shared/` boundaries remain unchanged. Agent communication contracts stay in `shared/`; coordinator-domain models remain within the coordinator. This is the approved physical organization for the initial declarative-plan increment. It does not introduce additional runtime behavior or change the agreed logical contracts.
 
-**Current Python representation:** `Plan`, `PlanOperation`, and the operation-catalog contracts are represented by frozen dataclasses. The catalog's nested contracts use dedicated dataclasses for parameters, result fields, preconditions, effects, authorization requirements, implementation references, and verification. Parameter and result-field primitive types are annotated with the `DataType` literal alias. Collection fields use lists; frozen dataclasses prevent field reassignment but do not make nested collections deeply immutable. This is an implementation choice, not a change to the conceptual contract.
+**Current Python representation:** `Plan`, `PlanOperation`, the operation-catalog contracts, `ValidationIssue`, and `ValidationResult` are represented by frozen dataclasses. `validate_plan` returns a `ValidationResult` and validates literal parameter values against catalog definitions. The catalog's nested contracts use dedicated dataclasses for parameters, result fields, preconditions, effects, authorization requirements, implementation references, and verification. Parameter and result-field primitive types are annotated with the `DataType` literal alias. Collection fields use lists; frozen dataclasses prevent field reassignment but do not make nested collections deeply immutable. This is an implementation choice, not a change to the conceptual contract.
 
 ### 11.1 Module contracts and dependency boundaries
 
