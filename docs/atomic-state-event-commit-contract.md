@@ -118,14 +118,19 @@ It accepts one or more commit items in caller-specified order. Each item is eith
 The operation follows these phases:
 
 1. Acquire the per-run shared synchronization lock.
-2. Reject a closed stream.
-3. Check that every StateCell still contains its transition's `expected_state`.
-4. Check that no StateCell appears more than once in the batch.
-5. Validate ownership and emitter correspondence for every PreparedTransition, and validate every emitter, event type, contract, authorization rule, and event data value for all event specifications.
-6. Construct and freeze every canonical event, assigning the contiguous sequence range and timestamps in commit-item order and, within each item, specification order.
-7. Prepare the complete replacement canonical history without mutating the currently visible history.
-8. Enter the commit phase: replace the prepared StateCell references and publish the prepared history reference while still holding the shared lock.
-9. Release the lock and return the successful CommitResult.
+2. Apply the normative validation priority below. The first failing category determines the returned `rejection_reason`; lower-priority checks need not run:
+   1. **Stream state:** reject if the stream is closed.
+   2. **Commit structure:** reject an empty commit, an invalid item, or a malformed commit item.
+   3. **Cell uniqueness:** reject if a StateCell appears more than once in the batch.
+   4. **Registration and authorization:** verify that each cell is registered in this EventStream, its `run_id` matches, and its owner/emitter association is valid; verify that every event-only emitter is registered and authorized.
+   5. **State consistency:** compare each `expected_state` with the current cell state by identity and verify that each `new_state` has the exact registered state type.
+   6. **Events:** validate every event specification, event type, contract, authorization rule, and event data value.
+3. Construct and freeze every canonical event, assigning the contiguous sequence range and timestamps in commit-item order and, within each item, specification order.
+4. Prepare the complete replacement canonical history without mutating the currently visible history.
+5. Enter the commit phase: replace the prepared StateCell references and publish the prepared history reference while still holding the shared lock.
+6. Release the lock and return the successful CommitResult.
+
+This validation priority is normative, including when a batch contains multiple independent defects. It makes rejection classification deterministic. All checks within a category must also use a deterministic traversal order (commit-item order, then event-specification order) so that the reported reason does not depend on incidental container iteration.
 
 All validation, data freezing, timestamp acquisition, event construction, and allocation of the replacement history occur before the commit phase. The commit phase is restricted to no-fail reference publication through the transaction's internal StateCell and history storage primitives. Those primitives must not invoke user-defined attribute hooks, callbacks, descriptors, validators, or other external code. No business logic or allocation is permitted in this phase. The implementation must preserve this invariant in its concrete storage design; if it cannot, it does not satisfy this contract.
 
