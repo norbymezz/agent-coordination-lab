@@ -105,7 +105,7 @@ result = event_stream.commit(
 )
 ```
 
-It accepts one or more commit items in caller-specified order. A commit item is either a `PreparedTransition` or a `PreparedEventBatch`; the batch may contain state transitions, event-only batches, or both. The conceptual API remains a single `EventStream.commit()` operation and does not provide a separate event-append path.
+It accepts one or more commit items in caller-specified order. Each item is either a `PreparedTransition`, which contains one StateCell replacement and its associated event specifications, or a `PreparedEventBatch`, which contains event specifications only and no StateCell replacement. A single commit may combine transitions for multiple StateCells with one or more event-only batches. The conceptual API remains a single `EventStream.commit()` operation and does not provide a separate event-append path.
 
 The operation follows these phases:
 
