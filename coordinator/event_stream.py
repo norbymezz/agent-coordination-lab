@@ -125,24 +125,6 @@ class EventAppendResult:
     reason: str | None = None
 
 
-class EventEmitter:
-    """Capability handle that binds event registration to one source identity."""
-
-    __slots__ = ("_stream", "_source", "_capability")
-
-    def __init__(self, stream: EventStream, source: str, capability: object) -> None:
-        self._stream = stream
-        self._source = source
-        self._capability = capability
-
-    @property
-    def source(self) -> str:
-        return self._source
-
-    def record(self, event_type: str, data: Mapping[str, Any]) -> EventAppendResult:
-        return self._stream._append(self, event_type, data)
-
-
 class EventStream:
     """Thread-safe in-memory event stream for one execution.
 
