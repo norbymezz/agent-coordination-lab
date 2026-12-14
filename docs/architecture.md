@@ -210,9 +210,11 @@ The system must preserve the distinction between execution failure, verification
 
 ### 7.4 Cancellation
 
-Cancellation may be requested externally while a plan is running. The executor checks for a cancellation request before starting each operation. Once it recognizes the request, it does not start further operations and retains all results and evidence collected so far.
+Cancellation may be requested externally for a specific execution, identified by its `run_id`. The request and its recognition by the executor are distinct events: requesting cancellation does not mean that the plan has already been cancelled.
 
-An operation already in progress is not assumed to be immediately interruptible. Its outcome must be recorded as either completed or indeterminate when cancellation is recognized; the exact representation of an indeterminate operation outcome remains an open model-design detail. The technical interruption mechanism is also open.
+When a cancellation request is received, the system records a `cancellation_requested` event with its timestamp. The executor checks for pending cancellation before starting each operation. When it detects the request, it records `cancellation_acknowledged`, does not start further operations, and retains all results and evidence collected so far.
+
+An operation already in progress is not assumed to be immediately interruptible. The system does not forcibly interrupt it as part of this initial behavior. If its completion can be observed, its result is recorded; otherwise, its outcome is recorded as indeterminate. The exact representation of an indeterminate operation outcome and any technical interruption mechanism remain open.
 
 ### 7.5 Timeouts
 
