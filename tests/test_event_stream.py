@@ -4,7 +4,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import FrozenInstanceError, replace
 from datetime import datetime, timedelta, timezone
-from threading import Lock
+from threading import Event, Lock
 
 from coordinator.event_stream import (
     CommitResult,
@@ -16,6 +16,7 @@ from coordinator.event_stream import (
     PreparedEventBatch,
     PreparedTransition,
     StateCell,
+    EventStreamSnapshot,
 )
 
 BASE_TIME = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -765,6 +766,159 @@ class EventStreamTests(unittest.TestCase):
         )
         self.assertNotEqual(cell.read(), initial)
         self.assertEqual(self.stream.events, ())
+
+
+    def test_snapshot_of_empty_stream(self):
+        snapshot = self.stream.snapshot()
+
+        self.assertIsInstance(snapshot, EventStreamSnapshot)
+        self.assertEqual(snapshot.run_id, "run-1")
+        self.assertFalse(snapshot.closed)
+        self.assertEqual(dict(snapshot.states), {})
+        self.assertEqual(snapshot.events, ())
+
+    def test_snapshot_preserves_registered_state_references(self):
+        record_state = {"status": "pending"}
+        control_state = {"status": "active"}
+
+        self._register_record_cell(record_state)
+        self._register_control_cell(control_state)
+
+        snapshot = self.stream.snapshot()
+
+        self.assertIs(snapshot.states["execution_record"], record_state)
+        self.assertIs(snapshot.states["execution_control"], control_state)
+
+    def test_snapshot_is_immutable_and_defensively_copies_containers(self):
+        state = {"status": "pending"}
+        states = {"execution_record": state}
+        events = []
+
+        snapshot = EventStreamSnapshot(
+            run_id="run-1",
+            closed=False,
+            states=states,
+            events=events,
+        )
+
+        states.clear()
+        events.append(object())
+
+        self.assertIs(snapshot.states["execution_record"], state)
+        self.assertEqual(snapshot.events, ())
+
+        with self.assertRaises(TypeError):
+            snapshot.states["execution_control"] = object()
+
+        with self.assertRaises(FrozenInstanceError):
+            snapshot.closed = True
+
+    def test_snapshot_reflects_combined_commit_and_close(self):
+        record_initial = {"status": "pending"}
+        control_initial = {"status": "active"}
+
+        record_cell = self._register_record_cell(record_initial)
+        control_cell = self._register_control_cell(control_initial)
+
+        record_new = {"status": "running"}
+        control_new = {"status": "interrupted"}
+
+        result = self.stream.commit(
+            PreparedTransition(
+                record_cell,
+                record_initial,
+                record_new,
+                self.record_emitter,
+                (EventSpecification("record_created", {"message": "started"}),),
+            ),
+            PreparedTransition(
+                control_cell,
+                control_initial,
+                control_new,
+                self.control_emitter,
+                (EventSpecification("cancel_requested", {"request_id": "r-1"}),),
+            ),
+        )
+
+        self.assertTrue(result.committed)
+
+        committed_snapshot = self.stream.snapshot()
+
+        self.assertIs(committed_snapshot.states["execution_record"], record_new)
+        self.assertIs(committed_snapshot.states["execution_control"], control_new)
+        self.assertEqual(committed_snapshot.events, result.events)
+
+        self.stream.close()
+        closed_snapshot = self.stream.snapshot()
+
+        self.assertTrue(closed_snapshot.closed)
+        self.assertEqual(closed_snapshot.events, result.events)
+        self.assertIs(closed_snapshot.states["execution_record"], record_new)
+
+    def test_concurrent_snapshots_never_observe_partial_commits(self):
+        record_initial = {"generation": 0}
+        control_initial = {"generation": 0}
+
+        record_cell = self._register_record_cell(record_initial)
+        control_cell = self._register_control_cell(control_initial)
+
+        start = Event()
+
+        def writer():
+            start.wait()
+            previous_record_state = record_initial
+            previous_control_state = control_initial
+
+            for generation in range(1, 101):
+                record_state = {"generation": generation}
+                control_state = {"generation": generation}
+
+                result = self.stream.commit(
+                    PreparedTransition(
+                        record_cell,
+                        previous_record_state,
+                        record_state,
+                        self.record_emitter,
+                        (EventSpecification(
+                            "record_created",
+                            {"message": str(generation)},
+                        ),),
+                    ),
+                    PreparedTransition(
+                        control_cell,
+                        previous_control_state,
+                        control_state,
+                        self.control_emitter,
+                        (),
+                    ),
+                )
+
+                if not result.committed:
+                    raise AssertionError(result.rejection_reason)
+
+                previous_record_state = record_state
+                previous_control_state = control_state
+
+        def reader():
+            start.wait()
+
+            for _ in range(5000):
+                snapshot = self.stream.snapshot()
+
+                record_generation = snapshot.states["execution_record"]["generation"]
+                control_generation = snapshot.states["execution_control"]["generation"]
+
+                self.assertEqual(record_generation, control_generation)
+                self.assertEqual(len(snapshot.events), record_generation)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            writer_future = executor.submit(writer)
+            reader_future = executor.submit(reader)
+
+            start.set()
+            writer_future.result()
+            reader_future.result()
+
 
 
 if __name__ == "__main__":
