@@ -92,7 +92,8 @@ def create_powerpoint_slide(content: SlideContent, output_path: str | Path) -> d
         slide.Shapes.Placeholders(1).TextFrame.TextRange.Text = content["title"]
         body_text = build_body_text(content)
         slide.Shapes.Placeholders(2).TextFrame.TextRange.Text = body_text
-        presentation.SaveAs(str(target))
+        # 24 = ppSaveAsOpenXMLPresentation (.pptx).
+        presentation.SaveAs(str(target), 24)
 
         # Keep the saved presentation open for inspection by the user.
         return {
