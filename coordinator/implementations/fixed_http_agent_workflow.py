@@ -1,0 +1,110 @@
+"""Invoker for the first create_slide_from_text implementation."""
+
+from __future__ import annotations
+
+import math
+import time
+from pathlib import Path
+from typing import Any, Mapping
+
+from coordinator.adapters.http import HttpAgentAdapter
+from coordinator.invocation import InvocationRequest, InvocationResponse
+
+
+class FixedHttpAgentWorkflowInvoker:
+    """Extract slide content and create a slide; verification remains separate."""
+
+    def __init__(self, adapter: HttpAgentAdapter | None = None) -> None:
+        self._adapter = adapter or HttpAgentAdapter()
+
+    def __call__(
+        self, request: InvocationRequest, timeout_seconds: float
+    ) -> InvocationResponse:
+        if not isinstance(request, InvocationRequest):
+            raise TypeError("request must be an InvocationRequest.")
+        if (
+            isinstance(timeout_seconds, bool)
+            or not isinstance(timeout_seconds, (int, float))
+            or not math.isfinite(timeout_seconds)
+            or timeout_seconds <= 0
+        ):
+            raise ValueError("timeout_seconds must be a positive finite number.")
+        if request.operation_id != "create_slide_from_text":
+            raise ValueError("Unsupported operation for fixed_http_agent_workflow.")
+
+        input_path = request.parameters.get("input_path")
+        output_path = request.parameters.get("output_path")
+        if not isinstance(input_path, str) or not input_path.strip():
+            raise ValueError("input_path must be a non-empty string.")
+        if not isinstance(output_path, str) or not output_path.strip():
+            raise ValueError("output_path must be a non-empty string.")
+
+        content_url = self._required_url(
+            request.implementation_config, "content_agent_url"
+        )
+        powerpoint_url = self._required_url(
+            request.implementation_config, "powerpoint_agent_url"
+        )
+        source = str(Path(input_path).expanduser().resolve())
+        target = str(Path(output_path).expanduser().resolve())
+
+        deadline = time.monotonic() + float(timeout_seconds)
+        content = self._adapter.extract_content(
+            content_url, source, self._remaining(deadline)
+        )
+        self._validate_content(content)
+        slide = self._adapter.create_slide(
+            powerpoint_url, content, target, self._remaining(deadline)
+        )
+        if slide.get("status") == "error":
+            return InvocationResponse(
+                status="failed",
+                data={"content": content, "powerpoint": slide, "output_path": target},
+                evidence=("content_agent_returned_structured_content",),
+                error={"code": "powerpoint_agent_reported_failure"},
+            )
+        if slide.get("status") != "success":
+            raise ValueError("PowerPoint Agent returned an invalid slide result.")
+
+        return InvocationResponse(
+            status="succeeded",
+            data={
+                "content": content,
+                "powerpoint": slide,
+                "output_path": target,
+            },
+            evidence=(
+                "content_agent_returned_structured_content",
+                "powerpoint_agent_reported_slide_creation",
+            ),
+        )
+
+    @staticmethod
+    def _required_url(configuration: Mapping[str, Any], name: str) -> str:
+        value = configuration.get(name)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{name} must be configured as a non-empty string.")
+        return value.rstrip("/")
+
+    @staticmethod
+    def _remaining(deadline: float) -> float:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Invocation time budget expired.")
+        return remaining
+
+    @staticmethod
+    def _validate_content(content: dict[str, Any]) -> None:
+        title = content.get("title")
+        summary = content.get("summary")
+        points = content.get("key_points")
+        if (
+            not isinstance(title, str)
+            or not title.strip()
+            or not isinstance(summary, str)
+            or not isinstance(points, list)
+            or not all(isinstance(point, str) for point in points)
+        ):
+            raise ValueError("Content Agent returned malformed slide content.")
+        if not summary.strip() and not any(point.strip() for point in points):
+            raise ValueError("Content Agent returned no slide body content.")

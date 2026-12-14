@@ -957,6 +957,7 @@ The coordinator's logical responsibilities are organized into the following modu
 coordinator/
 ├── main.py
 ├── plan.py
+├── invocation.py
 ├── catalog.py
 ├── validator.py
 ├── availability.py
@@ -966,8 +967,10 @@ coordinator/
 ├── execution_control.py
 ├── event_stream.py
 ├── implementations/
-│   └── registry.py
+│   ├── registry.py
+│   └── fixed_http_agent_workflow.py
 └── adapters/
+    ├── __init__.py
     └── http.py
 ```
 
@@ -996,7 +999,7 @@ The existing `agents/` and `shared/` boundaries remain unchanged. Agent communic
 
 ### 11.1 Module contracts and dependency boundaries
 
-The coordinator modules interact through explicit inputs and outputs. The contracts below include the initial Python-level interfaces for RuntimeContext, implementation definitions, and availability assessment, together with the agreed ownership boundaries for execution. Authorization and condition evaluation have logical request/result contracts, but their Python protocols, context-view representations, and concrete policy or observation providers remain to be implemented.
+The coordinator modules interact through explicit inputs and outputs. The contracts below include the Python-level interfaces for RuntimeContext, invocation messages, implementation definitions, and the HTTP adapter, together with the agreed ownership boundaries for execution. Authorization and condition evaluation have logical request/result contracts, but their Python protocols, context-view representations, and concrete policy or observation providers remain to be implemented.
 
 | Module | Input | Output or responsibility |
 |---|---|---|
@@ -1011,8 +1014,10 @@ The coordinator modules interact through explicit inputs and outputs. The contra
 | `execution_record` | Executor-authorized state transitions and results | Implements the per-run record and immutable read-only snapshots; exposes relevant events as a typed projection of EventStream history; it does not own event sequencing or coordinate execution. |
 | `execution_control` | Per-run control requests and deadline events | Maintains independent interruption/deadline state per `run_id`; prepares state transitions and associated event batches for atomic commit through EventStream; it does not own event sequencing or decide plan progression. |
 | `Coordinator` (logical) | Execution request and shared collaborators | Creates and tracks isolated per-run components, owns each EventStream, and closes the stream after Executor has closed the record and follow-up is complete. Physical module placement remains open. |
+| `invocation` | Resolved operation parameters and one implementation's normalized configuration | Defines immutable `InvocationRequest` and `InvocationResponse` contracts. |
 | `implementations.registry` | Implementation identifier | Returns the corresponding `ImplementationDefinition`, if registered; provides the common candidate definitions used by Availability and Dispatcher, including priority and the optional availability probe. |
-| `adapters.http` | Agent-specific request data | Performs HTTP communication and returns the agent response in the adapter contract. |
+| `implementations.fixed_http_agent_workflow` | `InvocationRequest` and timeout budget | Calls Content Agent and PowerPoint Agent to execute slide creation; returns structured invocation data without performing artifact verification. |
+| `adapters.http` | Agent endpoint, JSON payload, and timeout | Performs HTTP/JSON transport and translates the existing agent endpoint envelopes. It exposes verification transport for the separate verification stage. |
 
 The following dependency boundaries apply:
 
@@ -1036,7 +1041,7 @@ Authorization and precondition evaluation are separate logical collaborators in 
 
 The module tree above describes the intended physical organization for the initial declarative-plan increment and does not yet include a dedicated Coordinator implementation. The Coordinator is an agreed logical responsibility. Its public lifecycle and operation semantics are specified in section 7.9; exact Python signatures, physical module placement, and the concurrency mechanism remain implementation decisions. It must not be conflated with the current procedural `coordinator/main.py` workflow. The composition root constructs shared collaborators and a Registry; the Coordinator will create per-run execution contexts, including one immutable RuntimeContext per execution, and inject them into the full Executor. The current `coordinator/executor.py` remains the minimal atomic transition bridge, not the full plan orchestrator.
 
-**Current Python implementation:** `coordinator/runtime_context.py` provides `RuntimeContext`, `RuntimeContextView`, and their factories. `coordinator/implementations/registry.py` provides immutable implementation definitions, configuration specifications, and the read-only `Registry`. These components do not yet perform availability assessment, configuration normalization against live runtime input, dispatch, or plan orchestration.
+**Current Python implementation:** `coordinator/runtime_context.py` provides `RuntimeContext`, `RuntimeContextView`, and their factories. `coordinator/invocation.py` provides deeply immutable `InvocationRequest` and `InvocationResponse` messages. `coordinator/implementations/registry.py` provides immutable implementation definitions, configuration specifications, and the read-only `Registry`. `coordinator/adapters/http.py` provides HTTP/JSON communication with the existing agent endpoints, and `coordinator/implementations/fixed_http_agent_workflow.py` implements the initial invoker for `create_slide_from_text`, delegating extraction and slide creation while leaving artifact verification to a separate stage. Availability assessment, runtime configuration normalization, dispatch, and full plan orchestration remain unimplemented.
 
 ## 12. Relationship to the current implementation
 
@@ -1059,6 +1064,9 @@ The initial workflow has been executed successfully in the owner's Windows envir
 - stable `condition_id` and `requirement_id` identifiers in catalog definitions;
 - immutable per-execution `RuntimeContext` and restricted `RuntimeContextView`, including recursive freezing and defensive copying of supported data;
 - immutable `ImplementationDefinition`, declarative configuration specifications, field constraints, default validation, and a duplicate-safe read-only `Registry`;
+- deeply immutable `InvocationRequest` and `InvocationResponse` contracts;
+- an HTTP/JSON adapter for the existing Content, PowerPoint, and Verification Agent endpoints;
+- the initial `fixed_http_agent_workflow` invoker, which performs extraction and slide creation but does not perform artifact verification;
 - transactional `ExecutionRecord` and `ExecutionControl` state integrated with the canonical `EventStream`;
 - coherent EventStream snapshots and atomic multi-owner state/event commits;
 - the minimal Executor bridge that commits prepared ExecutionRecord and ExecutionControl transitions atomically; it does not yet orchestrate plan execution.
