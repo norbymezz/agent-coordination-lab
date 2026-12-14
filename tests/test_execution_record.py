@@ -22,6 +22,13 @@ class StageResult:
     operation_id: str
 
 
+@dataclass(frozen=True)
+class MutableNestedStageResult:
+    plan_operation_id: str
+    operation_id: str
+    evidence: dict[str, str]
+
+
 def valid_plan() -> Plan:
     return Plan(
         plan_id="plan-1",
@@ -238,6 +245,15 @@ class ExecutionRecordTests(unittest.TestCase):
             record.record_stage_result(
                 "precondition",
                 {"plan_operation_id": "first", "operation_id": "create_slide_from_text"},
+            )
+        with self.assertRaises(TypeError):
+            record.record_stage_result(
+                "precondition",
+                MutableNestedStageResult(
+                    plan_operation_id="first",
+                    operation_id="create_slide_from_text",
+                    evidence={"mutable": "value"},
+                ),
             )
 
     def test_follow_up_window_requires_positive_duration_and_is_single_assignment(self) -> None:
