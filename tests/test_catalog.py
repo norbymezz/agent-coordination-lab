@@ -129,5 +129,37 @@ class CatalogModelTests(unittest.TestCase):
         self.assertEqual(len(admitted), 6)
 
 
+class OperationCatalogTests(unittest.TestCase):
+    def test_returns_the_registered_slide_creation_operation(self) -> None:
+        from coordinator.catalog import get_operation_definition
+
+        definition = get_operation_definition("create_slide_from_text")
+
+        self.assertIsNotNone(definition)
+        assert definition is not None
+        self.assertEqual(definition.operation_id, "create_slide_from_text")
+        self.assertEqual(
+            [parameter.name for parameter in definition.parameters],
+            ["input_path", "output_path"],
+        )
+        self.assertEqual(
+            definition.implementations[0].implementation_id,
+            "fixed_http_agent_workflow",
+        )
+
+    def test_returns_none_for_an_unknown_operation(self) -> None:
+        from coordinator.catalog import get_operation_definition
+
+        self.assertIsNone(get_operation_definition("unknown_operation"))
+
+    def test_catalog_mapping_is_read_only(self) -> None:
+        from coordinator.catalog import OPERATION_CATALOG
+
+        with self.assertRaises(TypeError):
+            OPERATION_CATALOG["another_operation"] = OPERATION_CATALOG[
+                "create_slide_from_text"
+            ]  # type: ignore[index]
+
+
 if __name__ == "__main__":
     unittest.main()
