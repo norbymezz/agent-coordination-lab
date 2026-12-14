@@ -548,6 +548,9 @@ For the ExecutionRecord migration, additionally verify:
 - Pending exceptional closure is permitted only for `cancelled` and `initialization_failed`; neither path sets `started_at` or creates operation-result slots. Ordinary explicit closure from pending remains rejected.
 - Each compatibility façade preserves its established public signature and `None` return value, while mapping preparation/commit failures to the documented exception categories.
 - Projected events retain the exact canonical event reference, expose the canonical `run_id`, sequence, and timestamp, and preserve the existing typed event attributes and payload view.
+- Every built-in event type in section 4 has a registered contract test for its exact `_record` envelope and payload schema, including rejection of missing, extra, mistyped, or inconsistent fields.
+- A failed plan validation publishes `plan_validation_completed` and `execution_closed` together, with contiguous canonical sequences and no intermediate visible state.
+- `record_event` rejects unregistered event types at the commit boundary and applies the specific registered payload validator; it never falls back to an unrestricted event schema.
 
 The integrated test suite must also include a real Executor-level test in which multiple prepared component transitions are committed together and the resulting snapshot proves that state and canonical history agree.
 
