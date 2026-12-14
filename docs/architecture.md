@@ -930,6 +930,7 @@ coordinator/
 ├── executor.py
 ├── execution_record.py
 ├── execution_control.py
+├── event_stream.py
 ├── implementations/
 │   └── registry.py
 └── adapters/
@@ -946,6 +947,7 @@ The coordinator modules retain the responsibilities and dependency boundaries de
 - `executor.py`: sole owner of sequential plan lifecycle, stage orchestration, and progression decisions.
 - `execution_record.py`: authoritative per-run state, results, evidence, and a read-only projection of relevant canonical EventStream events; it records outcomes but does not coordinate execution or sequence events.
 - `execution_control.py`: per-run cancellation, interruption acknowledgement, and deadline state; it requests atomic state/event transitions through EventStream and exposes read-only projections, but does not own event sequencing or decide plan progression.
+- `event_stream.py`: per-run event contracts, source-bound emitters, global sequence, canonical event history, and the shared state/event commit boundary.
 - `Coordinator` (logical responsibility; physical module placement open): creates and tracks isolated per-run execution contexts, owns each EventStream, and controls definitive stream closure.
 
 The `implementations/registry.py` module maintains the common implementation registry used by availability assessment and dispatch. Each implementation definition has a unique `implementation_id`, an integer `priority`, a declarative configuration specification, an invocation object, and an optional availability probe. Duplicate identifiers and invalid configuration specifications are rejected; registration does not silently overwrite an existing definition. The registry stores implementation definitions, not environment-specific runtime configuration. The `adapters/http.py` module encapsulates HTTP communication with the existing agents. `main.py` remains the application entry point and does not absorb the coordinator's execution responsibilities.
