@@ -38,7 +38,29 @@ ExecutionRecord and ExecutionControl have separate StateCells and share the sync
 
 **Shared synchronization mechanism:** the per-run EventStream creates one `Lock` and passes that exact lock to every StateCell it registers. `StateCell.read()` acquires the shared lock before returning the current state reference. `EventStream.commit()` acquires that lock once and, while holding it, accesses each registered cell's private storage directly for stale-state validation and reference publication; it must not call `read()` or another lock-acquiring StateCell method from inside the critical section. This avoids recursive acquisition and does not require `RLock`. All public state and history reads use the same lock.
 
-The complete ExecutionRecord state groups its execution status, creation/start/finish timestamps, validation snapshot, immutable validated-plan snapshot and signature, operation identifiers, authorization/precondition/availability results, operation results, verification results, and follow-up timing data. The validated-plan snapshot is an ordered tuple of frozen operation snapshots; each contains `id`, `operation`, and recursively immutable `parameters`. The original mutable `Plan` instance is not retained in this state. ExecutionRecord keeps that exact instance as fixed binding metadata solely to enforce the existing identity check at `start()`; it also recomputes the content signature at start and rejects any mutation since validation. The state signature and snapshot are derived together during validation and are never mutated afterward. The complete ExecutionControl state groups its control state, interruption cause and sequence, pending request identifier, request statuses, scope-closed flag, and the active deadline data needed to determine the applicable plan, operation, or follow-up time budget. Remaining time is derived when constructing `ExecutionControlView` from the stored deadline/scope data and the injected clock; it is not stored as a separately mutable countdown. Deadline selection and view construction must respect the shared synchronization boundary. Values and nested collections must be immutable snapshots. Run identity, plan identity, original Plan reference, EventStream, StateCell, emitter handles, and injected clocks are construction/binding metadata, not mutable state. Component event collections are not stored as independent histories: public typed event views are projections of the canonical EventStream history.
+The complete ExecutionRecord state groups its execution status, creation/start/finish timestamps, validation snapshot, immutable validated-plan snapshot and signature, operation identifiers, authorization/precondition/availability results, operation results, verification results, and follow-up timing data.
+
+The Python state model is a frozen, slotted `ExecutionRecordState` with these fields:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `status` | `ExecutionStatus` | Current record lifecycle status. |
+| `created_at` | timezone-aware `datetime` | Record creation time. |
+| `started_at` | `datetime | None` | Execution start time. |
+| `finished_at` | `datetime | None` | Terminal closure time. |
+| `validation_result` | `ValidationResultSnapshot | None` | Immutable validation outcome. |
+| `validated_plan` | tuple of `ValidatedPlanOperation` or `None` | Immutable ordered plan snapshot retained after successful validation. |
+| `validated_plan_signature` | immutable tuple or `None` | Content signature used to detect later mutation of the original Plan. |
+| `operation_ids` | immutable mapping of string to string | Mapping from plan-operation occurrence ID to catalog operation ID, populated at start. |
+| `authorization_results` | tuple | Ordered immutable authorization results. |
+| `precondition_results` | tuple | Ordered immutable precondition results. |
+| `availability_results` | tuple | Ordered immutable availability results. |
+| `operation_results` | tuple of `OperationResult` | One result slot per operation after start. |
+| `verification_results` | tuple of `VerificationResult` | Immutable verification outcomes. |
+| `follow_up_started_at` | `datetime | None` | Follow-up start time. |
+| `follow_up_deadline` | `datetime | None` | Follow-up deadline. |
+
+`ValidatedPlanOperation` is itself frozen and slotted, with `id`, `operation`, and recursively frozen `parameters`. Its ordered tuple preserves the validated plan's operation order. The signature is calculated from the same captured content. Mapping fields use immutable mappings; all result collections are tuples. The state contains no reference to the mutable original Plan object. The validated-plan snapshot is an ordered tuple of frozen operation snapshots; each contains `id`, `operation`, and recursively immutable `parameters`. The original mutable `Plan` instance is not retained in this state. ExecutionRecord keeps that exact instance as fixed binding metadata solely to enforce the existing identity check at `start()`; it also recomputes the content signature at start and rejects any mutation since validation. The state signature and snapshot are derived together during validation and are never mutated afterward. The complete ExecutionControl state groups its control state, interruption cause and sequence, pending request identifier, request statuses, scope-closed flag, and the active deadline data needed to determine the applicable plan, operation, or follow-up time budget. Remaining time is derived when constructing `ExecutionControlView` from the stored deadline/scope data and the injected clock; it is not stored as a separately mutable countdown. Deadline selection and view construction must respect the shared synchronization boundary. Values and nested collections must be immutable snapshots. Run identity, plan identity, original Plan reference, EventStream, StateCell, emitter handles, and injected clocks are construction/binding metadata, not mutable state. Component event collections are not stored as independent histories: public typed event views are projections of the canonical EventStream history.
 
 A PreparedTransition must use an emitter registered for the same `run_id` and bound to the component that owns its StateCell. EventStream validates this relationship during commit. A valid emitter for another component, another run, or an unrelated event source cannot authorize a transition on that StateCell. A mismatch in StateCell ownership or `run_id` is an expected commit rejection and leaves all state, history, and sequence values unchanged.
 
@@ -81,7 +103,35 @@ Each state-owning component exposes a `prepare_*` operation for every existing o
 
 The result must not represent both outcomes, or neither. The concrete Python representation (for example, a frozen dataclass with validated invariants or a discriminated union) remains an implementation decision. Rejection codes identify functional/domain reasons and are distinct from `CommitResult.rejection_reason`, which identifies transaction-boundary rejection.
 
-Existing public mutating methods remain as compatibility façades. Internally they call the corresponding `prepare_*` method and, when preparation succeeds, submit the transition to their associated per-run `EventStream.commit()`. They do not publish state or events directly. Preparation rejections use stable component-defined codes, not exception messages. The compatibility façade translates functional rejections to the established exception categories: invalid input, identity, scope, or timestamp values raise `ValueError`; invalid collaborator/result structure raises `TypeError`; lifecycle violations, duplicate one-time results, forbidden state transitions, and unmet closure preconditions raise `RuntimeError`. Existing signatures and `None` return values are preserved for the current ExecutionRecord mutators. A `stale_state` or `stream_closed` commit rejection raises `RuntimeError`; any other commit rejection from a component façade also raises `RuntimeError`, because it indicates a failed transaction-boundary invariant or configuration. Unexpected exceptions from clocks, validators, and event construction propagate unchanged. No façade silently retries a stale transition. Existing exception categories are preserved; exact message text is preserved where compatible but is not a machine-readable contract. This façade path commits one transition at a time, while the future Executor may call preparation methods directly and submit multiple prepared transitions together in one commit.
+Existing public mutating methods remain as compatibility façades. Internally they call the corresponding `prepare_*` method and, when preparation succeeds, submit the transition to their associated per-run `EventStream.commit()`. They do not publish state or events directly. Preparation rejections use stable component-defined codes, not exception messages.
+
+The initial stable ExecutionRecord preparation-rejection vocabulary is:
+
+| Code | Meaning |
+|---|---|
+| `record_closed` | The record is already terminal. |
+| `invalid_lifecycle_state` | The operation is not admitted in the current lifecycle state. |
+| `validation_already_recorded` | A validation result already exists. |
+| `plan_id_mismatch` | The supplied plan identifier differs from the record's plan identifier. |
+| `plan_identity_mismatch` | The supplied Plan is not the exact instance validated earlier. |
+| `plan_content_modified` | The original Plan's content changed after validation. |
+| `empty_plan` | The validated plan has no operations when start is attempted. |
+| `unknown_plan_operation` | A result refers to an operation occurrence absent from the started plan. |
+| `invalid_stage` | The stage name is not authorization, precondition, or availability. |
+| `invalid_stage_result` | A stage result is not a deeply immutable dataclass value. |
+| `operation_id_mismatch` | A stage/event operation identifier does not match the plan. |
+| `invalid_operation_transition` | An operation result transition is not permitted. |
+| `verification_requires_dispatch` | Dispatch has not begun for the operation being verified. |
+| `verification_already_recorded` | A verification result already exists for that operation. |
+| `invalid_timestamp` | A timestamp is invalid or violates lifecycle ordering. |
+| `invalid_follow_up_window` | The follow-up deadline is not later than its start. |
+| `follow_up_already_set` | The follow-up window was already assigned. |
+| `invalid_terminal_status` | The requested closure status is not terminal or is invalid for the current phase. |
+| `success_requires_verified_operations` | Not every plan operation has a verified result. |
+| `invalid_event_type` | The event type is empty, reserved, or not registered for this source. |
+| `invalid_event_scope` | Event operation metadata is incomplete or inconsistent with the plan. |
+
+Preparation rejections map to the established public exception categories: invalid values and identity/scope mismatches to `ValueError`; invalid collaborator/result structure to `TypeError`; lifecycle, duplicate-result, transition, and closure-gate violations to `RuntimeError`. Where one code covers multiple causes, the existing method's established exception category takes precedence. The compatibility façade translates functional rejections to the established exception categories: invalid input, identity, scope, or timestamp values raise `ValueError`; invalid collaborator/result structure raises `TypeError`; lifecycle violations, duplicate one-time results, forbidden state transitions, and unmet closure preconditions raise `RuntimeError`. Existing signatures and `None` return values are preserved for the current ExecutionRecord mutators. A `stale_state` or `stream_closed` commit rejection raises `RuntimeError`; any other commit rejection from a component façade also raises `RuntimeError`, because it indicates a failed transaction-boundary invariant or configuration. Unexpected exceptions from clocks, validators, and event construction propagate unchanged. No façade silently retries a stale transition. Existing exception categories are preserved; exact message text is preserved where compatible but is not a machine-readable contract. This façade path commits one transition at a time, while the future Executor may call preparation methods directly and submit multiple prepared transitions together in one commit.
 
 ## 4. Event construction and canonical representation
 
@@ -465,6 +515,17 @@ For every stable rejection code in section 7, include at least one focused test.
 ### 15.5 Compatibility and regression tests
 
 Retain and adapt the existing EventStream, ExecutionRecord, and ExecutionControl tests. Verify the public method signatures, established return structures, functional rejection reasons, exception behavior, event names/data, lifecycle semantics, cancellation idempotency, timeout ordering, and record closure behavior. Any intentionally changed behavior must have a specific test and a documented compatibility note.
+
+For the ExecutionRecord migration, additionally verify:
+
+- Every `prepare_*` method is observationally pure: no state reference, canonical history, or sequence changes before commit.
+- Each prepared transition uses the exact state reference read during preparation; a competing commit makes it stale and the compatibility façade raises `RuntimeError` without retry.
+- The frozen state and validated-plan snapshot contain no mutable nested values; mutation of the original Plan after validation is detected at start while the exact-instance rule remains enforced.
+- The constructor's `record_created` event is canonical and committed with the initial state registration; an initialization commit failure aborts construction and the owning Coordinator discards that per-run context.
+- `record_event` retains timestamp validation but exposes the canonical EventStream timestamp in the projected event; its caller-supplied timestamp is not substituted for canonical metadata.
+- Pending exceptional closure is permitted only for `cancelled` and `initialization_failed`; neither path sets `started_at` or creates operation-result slots. Ordinary explicit closure from pending remains rejected.
+- Each compatibility façade preserves its established public signature and `None` return value, while mapping preparation/commit failures to the documented exception categories.
+- Projected events retain the exact canonical event reference, expose the canonical `run_id`, sequence, and timestamp, and preserve the existing typed event attributes and payload view.
 
 The integrated test suite must also include a real Executor-level test in which multiple prepared component transitions are committed together and the resulting snapshot proves that state and canonical history agree.
 
