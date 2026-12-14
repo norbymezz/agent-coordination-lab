@@ -361,7 +361,31 @@ An `ImplementationDefinition` is an immutable registered description of one conc
 
 The Registry maintains one common set of these definitions for Availability and Dispatcher. It rejects duplicate identifiers and never silently overwrites an existing definition. It stores implementation definitions, not environment-specific runtime configuration. Registry validates the declarative configuration specification at registration; it does not assess current availability or execute probes.
 
-The invocation object is separate from the availability probe. It encapsulates the mechanism for executing the implementation and is used only by Dispatcher after candidate selection. Its concrete adapter or callable interface is not prescribed by the Registry contract. The HTTP adapter remains responsible for HTTP transport details; Registry and Availability do not depend on HTTP endpoints or agent-specific protocols.
+The invocation object is separate from the availability probe. It encapsulates the mechanism for executing the implementation and is used only by Dispatcher after candidate selection. The Registry stores the invoker but does not execute it. The initial invoker contract is a synchronous callable receiving an immutable `InvocationRequest` and a positive `timeout_seconds`, and returning an immutable `InvocationResponse`.
+
+`InvocationRequest` contains:
+
+- `operation_id`: the semantic operation definition identifier;
+- `plan_operation_id`: the identifier of this operation occurrence in the plan;
+- `parameters`: concrete operation parameters, with all plan references already resolved by the coordinator;
+- `implementation_config`: the normalized immutable configuration for this implementation only.
+
+The invoker receives neither the complete `RuntimeContext` nor another implementation's configuration. The request contains the information needed for this invocation, not coordinator lifecycle state or verification policy.
+
+`InvocationResponse` contains:
+
+- `status`: `succeeded`, `failed`, or `indeterminate`;
+- `data`: optional data returned by the implementation;
+- `evidence`: optional evidence produced during invocation;
+- `error`: optional structured error information.
+
+A `succeeded` response reports that the invocation mechanism completed successfully; it does not establish that the intended effect has been achieved. A `failed` response reports a known execution failure; partial effects may still have occurred and must be considered by the verification stage. An `indeterminate` response means the invoker cannot determine the outcome; the implementation may still have produced effects. The Executor remains responsible for creating the operation result and deciding whether verification is required. The invoker does not create verification results, update the execution record, or control plan progression.
+
+The invoker must honor the supplied timeout for its blocking operations. Timeout enforcement is cooperative at the callable boundary and must be implemented by the concrete invoker or adapter for its underlying operations. Expiration after an invocation may have been sent or started is reported as `indeterminate`, not as proof that the implementation stopped or had no effects. The Executor's plan-level and optional operation-level deadlines remain authoritative.
+
+An exception escaping the invoker is treated by Dispatcher as `indeterminate` unless the invoker can return a structured `failed` response establishing a known failure. Dispatcher catches invocation exceptions and converts them to a sanitized diagnostic; raw exception messages are not persisted. The resulting operation remains eligible for verification because effects may have occurred.
+
+The concrete adapter or callable implementation is not prescribed beyond this contract. The HTTP adapter remains responsible for HTTP transport details; Registry and Availability do not depend on HTTP endpoints or agent-specific protocols.
 
 An availability probe is a synchronous callable conforming to the `AvailabilityProbe` protocol. It receives only the candidate's `RuntimeContextView` and a positive `timeout_seconds` limit, and returns a `ProbeResult`. The initial `ProbeResult` is immutable and contains:
 
