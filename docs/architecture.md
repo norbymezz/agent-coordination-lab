@@ -287,7 +287,37 @@ Availability assessment does not select or invoke an implementation. The Dispatc
 
 If an operation declares no implementations, its availability is `unavailable`, with reason `no_implementations_declared`. If the catalog references an implementation that is absent from the registry, that candidate is `unavailable`, with reason `implementation_not_registered`. A registered implementation without an availability probe is `unknown`, unless other explicit contextual evidence is sufficient to establish its availability state.
 
-Each registered implementation may provide its own availability probe. A probe is an invocable check that receives the complete runtime context and returns a structured result containing `status` (`available`, `unavailable`, or `unknown`), `evidence`, and `reason`. The runtime context keeps shared environment information separate from implementation-specific configuration, such as service addresses, ports, or paths. The probe may inspect the environment and perform observational checks, but it must not modify shared context or configuration and must not invoke the implementation itself.
+Each registered implementation may provide its own availability probe. A probe is an invocable check that receives a restricted runtime-context view and returns a structured result containing `status` (`available`, `unavailable`, or `unknown`), `evidence`, and `reason`.
+
+#### Runtime context and implementation configuration
+
+The runtime context is independent of the implementation registry. It contains two conceptually distinct parts:
+
+- `environment`: information about the shared execution environment;
+- `implementation_config`: configuration values indexed by `implementation_id`, such as service addresses, ports, or paths.
+
+A single `RuntimeContext` is constructed at the beginning of an Availability assessment and remains immutable throughout that assessment. Every candidate probe is evaluated against that same context instance. External observations may reveal changes in the real environment, but probes cannot modify the context.
+
+A probe does not receive unrestricted access to the complete context. Availability constructs a `RuntimeContextView` for each probe. The view exposes the shared environment and only the configuration belonging to the implementation being assessed. It exposes no configuration belonging to other implementations. The original context remains under Availability's control.
+
+Each `ImplementationDefinition` declares its implementation-specific configuration requirements through a declarative specification. The specification describes the admitted fields, their primitive types, whether each field is required or optional, applicable constraints, and any explicitly declared default values. The Registry validates the structural validity of this specification when the implementation is registered and rejects invalid definitions. Availability validates actual runtime values against the registered specification.
+
+The initial configuration type system consists of:
+
+- `string`;
+- `integer`;
+- `number`;
+- `boolean`.
+
+A boolean value is not accepted as an integer or number. The initial constraints are minimum and maximum length and regular-expression pattern for strings; minimum and maximum value for integers and numbers; and no additional constraints for booleans. An invalid regular-expression pattern makes the implementation definition invalid and must be rejected at registration.
+
+Configuration fields may be optional. Their absence does not invalidate the configuration. Defaults are never inferred: a default applies only when it is explicitly declared in the specification. Availability applies declared defaults and produces a normalized configuration before constructing the `RuntimeContextView`. The probe receives only this normalized configuration; it cannot access the original supplied configuration.
+
+A configuration may contain only fields declared in its specification. Undeclared fields make it invalid. If an implementation has no implementation-specific configuration requirements, its probe receives an empty configuration. If configuration is required but missing, Availability does not invoke the probe and assesses the candidate as `unknown`, with reason `implementation_config_missing`. If supplied configuration is invalid, Availability does not invoke the probe and assesses the candidate as `unknown`, with reason `implementation_config_invalid`.
+
+Sensitive configuration values may be validated, but must never be disclosed in `evidence`, `reason`, error messages, or execution records. Diagnostics may identify the affected field and problem category, but must not include the sensitive value.
+
+The probe may inspect the environment and perform observational checks, but it must not modify shared context or configuration and must not invoke the implementation itself.
 
 A timeout, ambiguous error, or inability to perform a check yields `unknown`, unless the probe has independent positive evidence of unavailability. If a probe raises an exception or returns a malformed result or an invalid status, Availability records `unknown` for that candidate, retains the technical reason, and continues evaluating the remaining candidates. A failure in one probe must not interrupt the overall assessment.
 
