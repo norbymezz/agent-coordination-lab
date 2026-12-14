@@ -109,33 +109,33 @@ The result must not represent both outcomes, or neither. The concrete Python rep
 
 Existing public mutating methods remain as compatibility façades. Internally they call the corresponding `prepare_*` method and, when preparation succeeds, submit the transition to their associated per-run `EventStream.commit()`. They do not publish state or events directly. Preparation rejections use stable component-defined codes, not exception messages.
 
-The initial stable ExecutionRecord preparation-rejection vocabulary is:
+The initial stable ExecutionRecord preparation-rejection vocabulary and compatibility exception mapping are:
 
-| Code | Meaning |
-|---|---|
-| `record_closed` | The record is already terminal. |
-| `invalid_lifecycle_state` | The operation is not admitted in the current lifecycle state. |
-| `validation_already_recorded` | A validation result already exists. |
-| `plan_id_mismatch` | The supplied plan identifier differs from the record's plan identifier. |
-| `plan_identity_mismatch` | The supplied Plan is not the exact instance validated earlier. |
-| `plan_content_modified` | The original Plan's content changed after validation. |
-| `empty_plan` | The validated plan has no operations when start is attempted. |
-| `unknown_plan_operation` | A result refers to an operation occurrence absent from the started plan. |
-| `invalid_stage` | The stage name is not authorization, precondition, or availability. |
-| `invalid_stage_result` | A stage result is not a deeply immutable dataclass value. |
-| `operation_id_mismatch` | A stage/event operation identifier does not match the plan. |
-| `invalid_operation_transition` | An operation result transition is not permitted. |
-| `verification_requires_dispatch` | Dispatch has not begun for the operation being verified. |
-| `verification_already_recorded` | A verification result already exists for that operation. |
-| `invalid_timestamp` | A timestamp is invalid or violates lifecycle ordering. |
-| `invalid_follow_up_window` | The follow-up deadline is not later than its start. |
-| `follow_up_already_set` | The follow-up window was already assigned. |
-| `invalid_terminal_status` | The requested closure status is not terminal or is invalid for the current phase. |
-| `success_requires_verified_operations` | Not every plan operation has a verified result. |
-| `invalid_event_type` | The event type is empty or reserved. An unregistered event type is rejected by EventStream at commit. |
-| `invalid_event_scope` | Event operation metadata is incomplete or inconsistent with the plan. |
+| Code | Meaning | Public exception |
+|---|---|---|
+| `record_closed` | The record is already terminal. | `RuntimeError` |
+| `invalid_lifecycle_state` | The operation is not admitted in the current lifecycle state. | `RuntimeError` |
+| `validation_already_recorded` | A validation result already exists. | `RuntimeError` |
+| `plan_id_mismatch` | The supplied plan identifier differs from the record's plan identifier. | `ValueError` |
+| `plan_identity_mismatch` | The supplied Plan is not the exact instance validated earlier. | `ValueError` |
+| `plan_content_modified` | The original Plan's content changed after validation. | `ValueError` |
+| `empty_plan` | The validated plan has no operations when start is attempted. | `ValueError` |
+| `unknown_plan_operation` | A result refers to an operation occurrence absent from the started plan. | `ValueError` |
+| `invalid_stage` | The stage name is not authorization, precondition, or availability. | `ValueError` |
+| `invalid_stage_result` | A stage result is not a deeply immutable dataclass value. | `TypeError` |
+| `operation_id_mismatch` | A stage/event operation identifier does not match the plan. | `ValueError` |
+| `invalid_operation_transition` | An operation result transition is not permitted. | `RuntimeError` |
+| `verification_requires_dispatch` | Dispatch has not begun for the operation being verified. | `RuntimeError` |
+| `verification_already_recorded` | A verification result already exists for that operation. | `RuntimeError` |
+| `invalid_timestamp` | A timestamp is invalid or violates lifecycle ordering. | `ValueError` |
+| `invalid_follow_up_window` | The follow-up deadline is not later than its start. | `ValueError` |
+| `follow_up_already_set` | The follow-up window was already assigned. | `RuntimeError` |
+| `invalid_terminal_status` | The requested closure status is not terminal or is invalid for the current phase. | `ValueError` |
+| `success_requires_verified_operations` | Not every plan operation has a verified result. | `RuntimeError` |
+| `invalid_event_type` | The event type is empty or reserved. An unregistered event type is rejected by EventStream at commit. | `ValueError` |
+| `invalid_event_scope` | Event operation metadata is incomplete or inconsistent with the plan. | `ValueError` |
 
-Preparation rejections map to the established public exception categories: invalid values and identity/scope mismatches to `ValueError`; invalid collaborator/result structure to `TypeError`; lifecycle, duplicate-result, transition, and closure-gate violations to `RuntimeError`. Where one code covers multiple causes, the existing method's established exception category takes precedence. The compatibility façade translates functional rejections to the established exception categories: invalid input, identity, scope, or timestamp values raise `ValueError`; invalid collaborator/result structure raises `TypeError`; lifecycle violations, duplicate one-time results, forbidden state transitions, and unmet closure preconditions raise `RuntimeError`. Existing signatures and `None` return values are preserved for the current ExecutionRecord mutators. A `stale_state` or `stream_closed` commit rejection raises `RuntimeError`; any other commit rejection from a component façade also raises `RuntimeError`, because it indicates a failed transaction-boundary invariant or configuration. Unexpected exceptions from clocks, validators, and event construction propagate unchanged. No façade silently retries a stale transition. Existing exception categories are preserved; exact message text is preserved where compatible but is not a machine-readable contract. This façade path commits one transition at a time, while the future Executor may call preparation methods directly and submit multiple prepared transitions together in one commit.
+The compatibility façades preserve the existing public method signatures and `None` return values. They translate each preparation rejection to the exception category shown above; exact exception text is preserved where compatible but is not a machine-readable contract. A `stale_state` or `stream_closed` commit rejection raises `RuntimeError`; any other commit rejection from a component façade also raises `RuntimeError`, because it indicates a failed transaction-boundary invariant or configuration. Unexpected exceptions from clocks, validators, and event construction propagate unchanged. No façade silently retries a stale transition.
 
 ## 4. Event construction and canonical representation
 
