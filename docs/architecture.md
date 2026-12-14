@@ -445,7 +445,7 @@ If verification demonstrates that the required result was not achieved, or canno
 
 ### 7.4 Operation and verification result contracts
 
-Each attempted plan operation has an `OperationResult` containing:
+After plan validation succeeds and the execution enters `running`, the `ExecutionRecord` contains exactly one `OperationResult` for every `PlanOperation`, in plan order. This gives every operation occurrence an explicit outcome, including operations never reached because execution stopped earlier. A validation failure occurs before this per-operation result set is created. Each `OperationResult` contains:
 
 | Field | Meaning |
 |---|---|
@@ -459,7 +459,7 @@ The allowed `execution_status` values are:
 
 - `succeeded`: execution completed and reported success;
 - `failed`: execution completed and reported failure;
-- `blocked`: execution did not begin because a precondition was `not_satisfied` or `unknown`;
+- `blocked`: the operation was reached but execution did not begin because availability was `unavailable` or `unknown`, or because a precondition was `not_satisfied` or `unknown`. The corresponding `AvailabilityResult` or precondition assessment, together with a stable error code, identifies the blocking cause;
 - `not_started`: the operation was not reached because the plan stopped earlier;
 - `indeterminate`: execution began, but its outcome could not be determined.
 
@@ -493,9 +493,9 @@ Its conceptual fields are:
 | `started_at` | Time at which execution entered `running`; null before then. |
 | `finished_at` | Time at which the record was definitively closed; null while open. |
 | `validation_result` | Result of validating the complete plan. |
-| `availability_results` | Ordered results of assessing availability immediately before each operation dispatch that is reached. Each result is associated with a specific `plan_operation_id` and its semantic `operation_id`. |
-| `operation_results` | Individual operation execution results. |
-| `verification_results` | Individual operation verification results. |
+| `availability_results` | Ordered results of assessing availability for each operation reached for dispatch. Each result is associated with a specific `plan_operation_id` and its semantic `operation_id`. |
+| `operation_results` | Exactly one result per plan operation after successful validation, ordered as in the plan. |
+| `verification_results` | Verification results for operations whose execution may have produced effects, ordered by plan occurrence. |
 | `events` | Chronological history of significant lifecycle events. |
 | `follow_up_started_at` | Start of post-interruption follow-up, when required. |
 | `follow_up_deadline` | Deadline for receiving late outcomes and evidence, when follow-up is required. |
