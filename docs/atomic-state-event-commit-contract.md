@@ -26,7 +26,13 @@ Each state-owning component stores its complete observable state in a `StateCell
 
 A StateCell contains one reference to a complete immutable state value. A transition replaces that reference; it does not mutate individual fields in place.
 
-ExecutionRecord and ExecutionControl have separate StateCells. Each StateCell is bound to exactly one owning component and one `run_id`; that ownership is established when the per-run context is created and cannot be reassigned. They share the synchronization boundary administered by their per-run EventStream.
+**StateCell access contract:** EventStream creates and registers each StateCell as part of per-run context construction. Its public interface exposes only `read()`, which returns the current immutable state reference under the shared synchronization boundary. StateCell exposes no public write, update, or mutation method. No state-owning component may modify the stored state directly; every replacement must be submitted through `EventStream.commit()`.
+
+The logical owner is identified by a typed role, initially `execution_record` or `execution_control`. Registration binds the cell to that owner, one emitter authorized for that owner, and one immutable `run_id`. EventStream retains the registered object identities and validates the exact cell/emitter association during commit; matching a role name alone is insufficient. This binding cannot be reassigned.
+
+ExecutionRecord and ExecutionControl have separate StateCells and share the synchronization boundary administered by their per-run EventStream.
+
+The complete ExecutionRecord state groups its execution status, creation/start/finish timestamps, validation snapshot, validated plan and its signature, operation identifiers, authorization/precondition/availability results, operation results, verification results, and follow-up timing data. The complete ExecutionControl state groups its control state, interruption cause and sequence, pending request identifier, request statuses, and scope-closed flag. Values and nested collections must be immutable snapshots. The run identity and injected collaborators (such as the control clock) are construction/binding metadata, not mutable state. Component event collections are not stored as independent histories: public typed event views are projections of the canonical EventStream history.
 
 A PreparedTransition must use an emitter registered for the same `run_id` and bound to the component that owns its StateCell. EventStream validates this relationship during commit. A valid emitter for another component, another run, or an unrelated event source cannot authorize a transition on that StateCell. A mismatch in StateCell ownership or `run_id` is an expected commit rejection and leaves all state, history, and sequence values unchanged.
 
@@ -52,7 +58,7 @@ An event specification contains the emitter-supplied `event_type` and `data`. It
 
 Preparation performs the component's domain validation and computes the complete new state and event specifications. It must not mutate observable state, append to canonical history, or consume a sequence number.
 
-The expected-state reference provides optimistic conflict detection. If another transition has replaced the StateCell after preparation, the prepared transition is stale and must be rejected rather than silently applied over the newer state.
+The expected-state reference provides optimistic conflict detection and is compared by object identity (`is`), not structural equality. If another transition has replaced the StateCell after preparation, the prepared transition is stale and must be rejected rather than silently applied over the newer state.
 
 A commit batch must not contain more than one transition for the same StateCell. Components that need to combine several internal changes must prepare one complete transition for that cell.
 
