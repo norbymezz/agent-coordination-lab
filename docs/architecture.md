@@ -569,6 +569,7 @@ The global status values are:
 
 - `success`: all required results have been verified;
 - `validation_failed`: the plan did not pass validation;
+- `initialization_failed`: the per-run execution context or Executor could not be prepared or launched, and plan processing never began;
 - `authorization_failed`: an operation was blocked because authorization was denied or could not be established;
 - `precondition_failed`: an operation was blocked by a precondition that was not satisfied or could not be determined;
 - `availability_failed`: the operation reached availability assessment but had no usable implementation in the current context;
@@ -655,7 +656,7 @@ A closed record does not imply that an external application or agent has ceased 
 
 The `events` collection preserves the chronological sequence of significant occurrences. Every event associated with a plan operation identifies that occurrence by `plan_operation_id`; where relevant, it also identifies the semantic `operation_id` and selected `implementation_id`. Events are ordered by a coordinator-assigned sequence number, which provides an unambiguous order even when timestamps are equal. The collection includes:
 
-- record creation and entry into `running`;
+- record creation; Coordinator lifecycle transitions (`created`, `starting`, `running`, `finalizing`, `finished`); and Executor entry into plan processing;
 - plan validation;
 - authorization evaluation start and completion for each operation;
 - each per-operation authorization outcome, including policy and consent components;
@@ -672,7 +673,7 @@ The `events` collection preserves the chronological sequence of significant occu
 - global status changes;
 - definitive record closure.
 
-The event model must preserve enough ordering information to resolve races, especially cancellation withdrawal versus acknowledgement, competing interruption causes, operation completion versus interruption, and follow-up verification start versus deadline expiration. A single coordinator-assigned, monotonically increasing sequence establishes the authoritative order of accepted lifecycle and control events within a run; timestamps alone do not resolve ties. Timeout occurrence is itself the timeout acknowledgement event. Rejected control requests do not mutate execution state or history; they may be emitted to a separate operational diagnostic channel. The common event envelope is `run_id`, `sequence`, `event_type`, `source`, `timestamp`, `contract_version`, and `data`. The per-run `EventStream` is the sole canonical owner of this history and assigns `run_id`, `sequence`, and `timestamp`; the registered emitter identity determines `source`; the event contract determines `contract_version`; and the emitter supplies `event_type` and `data`. `ExecutionRecord` and `ExecutionControl` do not maintain independently sequenced histories. They expose typed, read-only projections of relevant events from the canonical stream, preserving the global sequence. Event data is copied into recursively immutable containers before it is retained.
+The event model must preserve enough ordering information to resolve races, especially cancellation withdrawal versus acknowledgement, competing interruption causes, operation completion versus interruption, and follow-up verification start versus deadline expiration. A single coordinator-assigned, monotonically increasing sequence establishes the authoritative order of accepted lifecycle and control events within a run; timestamps alone do not resolve ties. Timeout occurrence is itself the timeout acknowledgement event. Rejected control requests do not mutate execution state or history; they may be emitted to a separate operational diagnostic channel. The common event envelope is `run_id`, `sequence`, `event_type`, `source`, `timestamp`, `contract_version`, and `data`. The per-run `EventStream` is the sole canonical owner of this history and assigns `run_id`, `sequence`, and `timestamp`; the registered emitter identity determines `source`; the event contract determines `contract_version`; and the emitter supplies `event_type` and `data`. The initial authorized sources are `coordinator`, `execution_record`, and `execution_control`. The Coordinator emits run creation, lifecycle transitions, initialization failures, and administrative finalization outcomes; ExecutionRecord and ExecutionControl emit only events belonging to their respective responsibilities. `ExecutionRecord` and `ExecutionControl` do not maintain independently sequenced histories. They expose typed, read-only projections of relevant events from the canonical stream, preserving the global sequence. Event data is copied into recursively immutable containers before it is retained.
 
 Each run receives a fixed, immutable set of event contracts prepared by the Coordinator before execution. A contract identifies its event type and version, the authorized sources, and a validator for its data. The Coordinator creates source-bound emitter handles and distributes only the relevant handle to each component. An emitter does not provide a freely chosen `source` when recording an event. This is an in-process architectural integrity boundary, not cryptographic authentication against malicious code executing in the same Python process.
 
@@ -764,27 +765,60 @@ The Executor interface shown above remains a proposed logical contract, not an i
 
 The Executor is the sole owner of plan lifecycle and progression. It validates the complete plan, processes operations sequentially, invokes the readiness evaluators, Availability, Dispatcher, and verifier in the agreed order, incorporates immutable results into ExecutionRecord through the shared commit boundary, observes ExecutionControl at stage boundaries, and determines the global outcome. No evaluator, Registry, Availability, Dispatcher, invoker, verifier, adapter, ExecutionRecord, or ExecutionControl independently advances the plan.
 
+#### Public Coordinator contract
+
+The Coordinator receives the shared collaborators from the application composition root. A caller requesting an execution supplies the plan; it does not construct or select the Coordinator's internal collaborators.
+
+The agreed logical public operations are:
+
+- `create_execution(plan) -> run_id`: allocates a unique identifier, creates the isolated per-run context, creates its EventStream and fixed event contracts, creates ExecutionRecord and ExecutionControl, and prepares one Executor. It does not start plan processing.
+- `execute(run_id)`: requests the one permitted start of that execution and returns without waiting for plan completion. It is asynchronous in behavior; the concrete concurrency mechanism is not prescribed.
+- `cancel_execution(run_id)`: requests cancellation for that run through its ExecutionControl, subject to the lifecycle rules below.
+- `get_execution(run_id)`: returns an immutable administrative view, including the run identifier, lifecycle state, administrative result when determined, creation/start/finalization timestamps, and sanitized failure information when applicable. It does not expose Executor, ExecutionRecord, ExecutionControl, EventStream, or other mutable internals.
+- `get_active_executions()`: returns immutable views for runs in `created`, `starting`, `running`, or `finalizing`.
+- `retry_finalization(run_id)`: retries only the administrative closure of a run left in `finalizing`; it never restarts the Executor or plan.
+
+An unknown `run_id` supplied to an operation requiring an existing run is rejected explicitly and does not mutate Coordinator state. Each run may be started at most once; repeated `execute` calls are rejected without changing the run. Repeated cancellation requests while one is pending do not create duplicate accepted-request events; the original request remains authoritative and the caller is told that cancellation is already pending. Rejected requests do not mutate execution state or canonical history.
+
+The administrative view distinguishes Coordinator lifecycle from the detailed `ExecutionRecord`. Its lifecycle states are:
+
+- `created`: the run entry and per-run context have been created and the Executor is prepared, but start has not been requested.
+- `starting`: start has been requested; the Coordinator is completing the start handshake and launching or entering the Executor.
+- `running`: the Executor has confirmed that it has begun processing. This confirmation is distinct from `ExecutionRecord.started_at`, which remains the time at which the validated plan enters its own `running` state.
+- `finalizing`: the Executor has stopped and closed ExecutionRecord, and the Coordinator is completing administrative finalization.
+- `finished`: the EventStream has been definitively closed and the Coordinator lifecycle is complete.
+
+The administrative result is a separate field and is one of `succeeded`, `failed`, `cancelled`, or `initialization_failed`. `finished` does not imply success. The result is determined as follows: ExecutionRecord `success` maps to `succeeded`; `cancelled` maps to `cancelled`; every other terminal plan result maps to `failed`; and a failure before Executor processing begins maps to `initialization_failed`. The detailed ExecutionRecord result is retained and is never replaced by this administrative classification.
+
+The Coordinator view has `created_at`, `start_requested_at`, `started_at`, and `finished_at`. The Coordinator's `started_at` is set when Executor confirms that it has begun processing; ExecutionRecord's separate `started_at` retains its existing meaning of entry into plan execution after successful validation. `finished_at` is set only when administrative finalization succeeds.
+
 #### Coordinator lifecycle and per-run isolation
 
 The Coordinator is the logical owner of execution administration, not of plan progression. It may administer multiple executions concurrently. Every execution has a unique `run_id` and an isolated per-run context containing its own Executor, ExecutionRecord, ExecutionControl, and EventStream. A component belonging to one run must not mutate another run's state or history.
 
-The Coordinator's conceptual lifecycle for each run is:
+The lifecycle is:
 
-1. **Create:** accept an execution request and assign a unique `run_id`.
-2. **Initialize:** create the per-run stream, register the fixed event contracts and source-bound emitters, create the record and control component, and prepare the Executor with the run-specific dependencies.
-3. **Execute:** hand plan progression to Executor. The Coordinator tracks the run but does not orchestrate its operations.
-4. **Finalize:** Executor determines and closes the ExecutionRecord. Once permitted follow-up is complete, the Coordinator closes the EventStream. Record closure and stream closure are separate responsibilities.
-5. **Retain:** keep the completed run's result and event history queryable, subject to a retention and deletion policy that remains open.
+1. **Create:** allocate the `run_id`, create and register the per-run context, and prepare the Executor. The Executor is not started.
+2. **Start request:** `execute(run_id)` atomically changes `created` to `starting`. The start request is one-shot.
+3. **Start confirmation:** the Executor confirms that it has begun processing; the Coordinator changes `starting` to `running`. Plan validation may still be in progress. The ExecutionRecord enters its own `running` state only after successful validation.
+4. **Execute:** Executor owns all plan progression. Coordinator observes lifecycle and control outcomes but does not orchestrate operations.
+5. **Finalize:** after Executor has completed permitted follow-up and closed ExecutionRecord, Coordinator determines the administrative result and changes the run to `finalizing`. It then closes EventStream. Successful closure changes the lifecycle to `finished`.
+6. **Retain:** finished runs remain queryable by `run_id` for the lifetime of the Coordinator process. No automatic in-memory eviction or `run_id` reuse occurs in the initial contract.
 
-The Coordinator must expose the ability to inspect a run by `run_id` and identify active runs. Completion of one run must not close, corrupt, or otherwise affect another run. The exact public query surface and the physical representation of the Coordinator remain open.
+The Coordinator's state transition and the corresponding start/cancel decision must be serialized so a start/cancel race has exactly one outcome. If cancellation takes effect before start is confirmed, the Executor must not begin plan processing. If start is confirmed first, cancellation is submitted to ExecutionControl and follows the established pending/acknowledgement semantics.
+
+Cancellation while `created` is resolved without starting Executor: the Coordinator submits and acknowledges a cancellation request through that run's ExecutionControl, closes the pending ExecutionRecord with `cancelled`, then performs administrative finalization. This requires ExecutionRecord to support terminal closure from `pending` without setting `started_at` or creating operation-result slots. Cancellation during `starting` is serialized against start confirmation: if cancellation wins, it is acknowledged before plan processing and the Executor start gate rejects entry; if start wins, the request remains governed by ExecutionControl. During `running`, cancellation uses the existing `ExecutionControl` contract. During `finalizing` or `finished`, cancellation is rejected and cannot alter the determined result.
+
+The existing ExecutionControl semantics remain authoritative: `cancellation_pending` is distinct from acknowledged `interrupted`; a pending request blocks new stages while allowing an already active stage to finish; withdrawal is permitted only before acknowledgement; timeout and cancellation races use the canonical event sequence; and the first acknowledged interruption cause cannot be replaced. Pre-start cancellation uses the same request and acknowledgement model but has no in-flight plan work to interrupt.
 
 #### Failure handling
 
-- **Initialization failure:** execution is not handed to Executor. The Coordinator releases transient resources that are no longer needed, but retains a queryable run entry containing the `run_id` and an identifiable initialization-failure result. If the EventStream was successfully created, its available history is retained and the failure may be represented there; if it was not, diagnostic information remains available outside the stream. Retaining the run entry and any available history takes precedence over releasing the state needed to inspect the failure. A partially initialized run must not be reported as active.
-- **Execution failure:** an unrecoverable failure stops further plan progression. Executor records the failure and closes ExecutionRecord with the applicable terminal outcome. The Coordinator then closes the EventStream after any permitted follow-up. A failed individual operation does not automatically imply a failed overall execution; the existing global-outcome rules remain authoritative.
-- **Finalization failure:** failure to close the EventStream does not rewrite the already determined plan outcome or reopen the ExecutionRecord. The Coordinator records that administrative finalization is incomplete, preserves the available history, and supports diagnosis and a possible close retry.
+- **Context or Executor initialization failure:** once a `run_id` has been allocated, the run remains queryable. If an ExecutionRecord exists, it is closed from `pending` with `initialization_failed`; if no record could be created, the Coordinator view retains the administrative result and sanitized diagnostic outside the unavailable record/stream. If EventStream exists, its available history is retained and the Coordinator attempts to close it. The run is not reported as active after initialization failure.
+- **Executor launch failure:** if start was requested but Executor never confirms that it began processing, the lifecycle does not enter `running`. The Coordinator records `initialization_failed`, retains the context and history needed for diagnosis, closes any open pending ExecutionRecord with that status, and attempts administrative finalization.
+- **Plan execution failure:** after Executor has begun processing, an unrecoverable plan outcome is recorded and closed by Executor using the applicable detailed ExecutionRecord status. Coordinator maps that terminal result to its administrative result and closes EventStream after permitted follow-up.
+- **Finalization failure:** failure to close EventStream does not rewrite the plan outcome, administrative result, or closed ExecutionRecord. The lifecycle remains `finalizing`, the run remains in `get_active_executions()`, and the available history and result remain queryable. `retry_finalization(run_id)` retries only stream closure; it is idempotent and does not rerun plan work. The run becomes `finished` only after successful closure.
 
-A failure in one run must not compromise the Coordinator or other runs. These guarantees describe logical isolation and lifecycle behavior; they do not prescribe threads, processes, asynchronous tasks, persistence, or a particular synchronization primitive. The implementation must provide equivalent isolation and concurrency safety. The shared commit boundary guarantees in-process atomic visibility only; it does not guarantee durability across process or system failure.
+A failure in one run must not compromise the Coordinator or other runs. The Coordinator isolates per-run state while reusing shared collaborators only when they are safe for concurrent use and do not retain run-specific mutable state. This contract does not prescribe threads, processes, asynchronous tasks, or a synchronization primitive. The shared EventStream commit boundary guarantees in-process atomic visibility only, not crash durability. The initial retention guarantee is process-local; persistence across process failure and a durable retention/deletion policy remain outside this increment.
 
 ## 8. Authorization and effects
 
@@ -998,7 +1032,7 @@ Authorization and precondition evaluation are separate logical collaborators in 
 
 ### 11.2 Coordinator runtime ownership
 
-The module tree above describes the intended physical organization for the initial declarative-plan increment and does not yet include a dedicated Coordinator implementation. The Coordinator is an agreed logical responsibility; its eventual Python module and public interface have not been selected. It must not be conflated with the current procedural `coordinator/main.py` workflow. A future composition root may construct the Coordinator and shared collaborators, while the Coordinator creates per-run execution contexts and Executor conducts each plan. Although `executor.py` appears in the intended module layout, that file is not yet present in the inspected branch.
+The module tree above describes the intended physical organization for the initial declarative-plan increment and does not yet include a dedicated Coordinator implementation. The Coordinator is an agreed logical responsibility. Its public lifecycle and operation semantics are now specified in section 7.9; exact Python signatures, physical module placement, and the concurrency mechanism remain implementation decisions. It must not be conflated with the current procedural `coordinator/main.py` workflow. A future composition root may construct the Coordinator and shared collaborators, while the Coordinator creates per-run execution contexts and Executor conducts each plan. Although `executor.py` appears in the intended module layout, that file is not yet present in the inspected branch.
 
 ## 12. Relationship to the current implementation
 
