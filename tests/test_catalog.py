@@ -41,7 +41,10 @@ class CatalogModelTests(unittest.TestCase):
         self.assertEqual(ResultSchema().fields, [])
 
     def test_preconditions_and_effects_have_independent_categories(self) -> None:
-        condition = ConditionDefinition("PowerPoint is installed.")
+        condition = ConditionDefinition(
+            condition_id="powerpoint_installed",
+            description="PowerPoint is installed.",
+        )
         effect = EffectDefinition(
             description="Create a presentation file.",
             scope="The specified output path.",
@@ -52,6 +55,7 @@ class CatalogModelTests(unittest.TestCase):
         effects = Effects(resource_changes=[effect])
 
         self.assertEqual(preconditions.environment, [condition])
+        self.assertEqual(condition.condition_id, "powerpoint_installed")
         self.assertEqual(preconditions.resources, [])
         self.assertEqual(preconditions.application, [])
         self.assertEqual(effects.resource_changes, [effect])
@@ -88,7 +92,12 @@ class CatalogModelTests(unittest.TestCase):
                 ]
             ),
             preconditions=Preconditions(
-                application=[ConditionDefinition("PowerPoint is available.")]
+                application=[
+                    ConditionDefinition(
+                        condition_id="powerpoint_available",
+                        description="PowerPoint is available.",
+                    )
+                ]
             ),
             effects=Effects(
                 resource_changes=[
@@ -101,7 +110,10 @@ class CatalogModelTests(unittest.TestCase):
                 ]
             ),
             authorization_requirements=[
-                AuthorizationRequirement("Permission to write to the output path.")
+                AuthorizationRequirement(
+                    requirement_id="write_output_path",
+                    description="Permission to write to the output path.",
+                )
             ],
             implementations=[
                 ImplementationReference("powerpoint_agent_http")
@@ -114,6 +126,14 @@ class CatalogModelTests(unittest.TestCase):
         )
 
         self.assertEqual(definition.operation_id, "create_slide_from_text")
+        self.assertEqual(
+            definition.preconditions.application[0].condition_id,
+            "powerpoint_available",
+        )
+        self.assertEqual(
+            definition.authorization_requirements[0].requirement_id,
+            "write_output_path",
+        )
         self.assertEqual(len(definition.parameters), 2)
         self.assertEqual(definition.required_capabilities[0], "content_extraction")
         self.assertEqual(definition.implementations[0].implementation_id,
