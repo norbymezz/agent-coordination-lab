@@ -263,7 +263,7 @@ Plan validation checks the structural and semantic coherence of declared precond
 
 ### 7.2 Availability and precondition assessment
 
-Availability is assessed after successful plan validation and before execution. It determines whether each required operation has at least one implementation that is usable in the current context. If any required operation has no usable implementation, the plan does not enter execution and its global status is `availability_failed`.
+Availability is assessed after successful plan validation, immediately before dispatching each operation. It determines whether that operation has at least one implementation that is usable in the current context at that point in the plan. Availability is therefore dynamic: earlier operations may change the environment and affect the candidates available to later operations. If the current operation has no usable implementation, it is not dispatched, the plan stops, and its global status is `availability_failed`. Results from earlier operations are retained; later operations remain `not_started`.
 
 For each required operation, Availability evaluates **all** implementation candidates declared by its `OperationDefinition`. It does not stop when it finds the first usable candidate. Each candidate retains its own assessment, including status, evidence, and reason:
 
@@ -281,7 +281,7 @@ Only a candidate assessed as `available` is eligible for dispatch. The operation
 
 Each candidate assessment retains `implementation_id`, `status`, `evidence`, and `reason`. The operation-level `AvailabilityResult` retains `operation_id`, aggregated `status`, the complete list of candidate assessments, and a global `reason`. All declared candidates are evaluated, including candidates evaluated after another candidate has already been found `available`.
 
-The distinction between `unavailable` and `unknown` must be preserved; lack of evidence is not proof of unavailability. At plan level, every required operation must be `available` for execution to begin. If any required operation is `unavailable` or `unknown`, the plan does not enter execution and its global status is `availability_failed`; the detailed availability result retains the specific operation and candidate states.
+The distinction between `unavailable` and `unknown` must be preserved; lack of evidence is not proof of unavailability. Only the operation about to be dispatched is assessed at each step. An `unavailable` or `unknown` result blocks that operation and stops the plan at that point; it does not retroactively invalidate verified earlier operations.
 
 Availability assessment does not select or invoke an implementation. The Dispatcher considers only candidates assessed as `available`. In the initial policy, each implementation has an explicitly declared integer priority, and the Dispatcher selects the available candidate with the highest numeric priority. Priority affects ordering among eligible candidates; it does not establish availability. If priorities tie, the candidate whose `implementation_id` is lexicographically smallest is selected, making the result deterministic.
 
@@ -296,7 +296,7 @@ The runtime context is independent of the implementation registry. It contains t
 - `environment`: information about the shared execution environment;
 - `implementation_config`: configuration values indexed by `implementation_id`, such as service addresses, ports, or paths.
 
-One `RuntimeContext` is constructed for each plan execution and reused by every Availability assessment belonging to that execution. It is immutable for its entire lifetime. All candidate probes in an assessment receive views derived from that same context instance. External observations may reveal changes in the real environment, but probes cannot modify the context.
+One `RuntimeContext` is constructed for each plan execution and reused by every Availability assessment belonging to that execution. It is immutable for its entire lifetime. Each per-operation assessment observes the current external environment through its probes, while all candidate probes receive views derived from the same context instance. External observations may reveal changes in the real environment, but probes cannot modify the context.
 
 The coordinator obtains or receives the environment data and implementation configuration. It constructs the context before handing the plan execution to the Executor. The context does not discover or read environment data, files, or external configuration sources by itself. The factory `build_runtime_context(environment, implementation_config)` validates and freezes the supplied data. It either returns a valid context or reports a construction error; an invalid context is never passed to Availability.
 
@@ -466,7 +466,7 @@ Its conceptual fields are:
 | `started_at` | Time at which execution entered `running`; null before then. |
 | `finished_at` | Time at which the record was definitively closed; null while open. |
 | `validation_result` | Result of validating the complete plan. |
-| `availability_result` | Result of assessing implementation availability. |
+| `availability_results` | Ordered results of assessing availability immediately before each operation dispatch that is reached. |
 | `operation_results` | Individual operation execution results. |
 | `verification_results` | Individual operation verification results. |
 | `events` | Chronological history of significant lifecycle events. |
@@ -478,13 +478,13 @@ The global status values are:
 **Non-terminal lifecycle states:**
 
 - `pending`: the record exists, but plan processing has not entered execution;
-- `running`: validation and availability have succeeded, and the executor is processing the plan.
+- `running`: plan validation has succeeded, and the executor is processing operations; availability is assessed separately before each dispatch.
 
 **Global outcomes:**
 
 - `success`: all required results have been verified;
 - `validation_failed`: the plan did not pass validation;
-- `availability_failed`: at least one required operation has no usable implementation;
+- `availability_failed`: the operation reached for dispatch has no usable implementation in the current context;
 - `precondition_failed`: an operation was blocked by a precondition that was not satisfied or could not be determined;
 - `execution_failed`: an execution failure prevented completion and the intended result was not established as achieved;
 - `verification_failed`: evidence establishes that at least one required result was not achieved;
@@ -496,7 +496,7 @@ The global status summarizes the plan outcome; it is not an inventory of every i
 
 When multiple causes coexist, evidence that conclusively demonstrates that a required result was not achieved takes precedence and yields `verification_failed`. If all required results are verified, the global outcome is `success`, even if an agent reported an execution failure for an operation whose intended result was independently verified. Otherwise, a blocking precondition yields `precondition_failed`; an execution failure that prevents completion yields `execution_failed`; and an undetermined result yields `not_verifiable`, unless an acknowledged cancellation or timeout remains the specific reason that the plan could not be completed.
 
-`validation_failed` and `availability_failed` occur before execution. They are not competing outcomes with execution-stage failures.
+`validation_failed` occurs before operation execution. `availability_failed` may occur after earlier operations have executed; it records that the next operation reached for dispatch had no usable implementation in its current context.
 
 ### 7.6 Cancellation and timeout
 
@@ -504,7 +504,7 @@ Cancellation and timeout are distinct interruption causes. Cancellation is an ex
 
 A cancellation request is associated with the execution's `run_id`. The request and its recognition are separate events. A pending request may be withdrawn before acknowledgement. The system must establish a single ordering when withdrawal and acknowledgement race. Once cancellation is acknowledged, no further plan operations are started.
 
-A plan-level timeout starts when the record enters `running`; it excludes record creation, validation, and availability assessment. An optional operation-level timeout may also apply. If both are active, the first to expire stops the plan. The actual timeout values and their configuration remain open and are not part of the declarative plan.
+A plan-level timeout starts when the record enters `running`; it excludes record creation and plan validation, but includes per-operation availability assessments, dispatch, execution, and verification. An optional operation-level timeout may also apply. If both are active, the first to expire stops the plan. The actual timeout values and their configuration remain open and are not part of the declarative plan.
 
 Neither cancellation nor timeout implies that an in-progress agent or application has been interrupted. An operation already in progress may complete, fail, or remain indeterminate. Any available outcome is recorded. If the operation may have produced effects, those effects are verified when evidence can be obtained.
 
@@ -538,7 +538,7 @@ A closed record does not imply that an external application or agent has ceased 
 The `events` collection preserves the chronological sequence of significant occurrences, including:
 
 - record creation and entry into `running`;
-- validation and availability outcomes;
+- plan validation and each per-operation availability outcome;
 - precondition evaluations and their three-valued outcomes;
 - operation start and completion;
 - verification start and completion;
@@ -639,7 +639,7 @@ The coordinator modules interact through explicit inputs and outputs. The contra
 | `plan` | Operation descriptions and parameters | Represents a `Plan` and its `PlanOperation` entries. |
 | `catalog` | Operation identifier | Returns the corresponding `OperationDefinition`, if defined. |
 | `validator` | Complete plan | Returns a `ValidationResult` containing validity, errors, warnings, and the validated plan when valid. The current increment validates literal parameters only. |
-| `availability` | Validated plan, implementation registry, and the plan execution's immutable runtime context | Validates and normalizes each candidate's configuration, builds restricted context views, evaluates every declared candidate, and returns operation-level `AvailabilityResult` values. It does not select or invoke implementations. |
+| `availability` | Current plan operation, implementation registry, and the plan execution's immutable runtime context | Validates and normalizes each candidate's configuration, builds restricted context views, evaluates every declared candidate for the operation about to be dispatched, and returns an operation-level `AvailabilityResult`. It does not select or invoke implementations. |
 | `dispatcher` | Plan operation, availability result, resolved parameters | Selects only an `available` candidate according to the explicit-priority policy, invokes it through its adapter, and returns an `OperationResult`. If no candidate is available, invokes nothing. |
 | `executor` | Plan | Coordinates validation, availability assessment, sequential dispatch, reference resolution, stopping conditions, and final execution state; returns an `ExecutionRecord`. |
 | `execution_record` | Execution events, results, evidence, and state changes | Maintains the execution record; it does not decide what to execute. |
@@ -652,7 +652,7 @@ The following dependency boundaries apply:
 - `validator` consults `catalog`, but does not consult the implementation registry.
 - `availability` consults the implementation registry and runtime context to assess registration and contextual readiness; it evaluates every candidate and does not select or invoke implementations.
 - `dispatcher` consults the same registry to resolve the selected implementation and its adapter.
-- `executor` coordinates the validator, availability assessment, dispatcher, and execution record.
+- `executor` coordinates validation, per-operation availability assessment, dispatcher, and the execution record.
 - `execution_record` stores information and exposes record updates; it does not depend on or control the executor.
 - The HTTP adapter encapsulates transport details and agent-specific request/response translation. Other coordinator modules do not depend on HTTP endpoints or transport details.
 
