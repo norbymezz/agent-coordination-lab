@@ -639,5 +639,70 @@ class EventStreamTests(unittest.TestCase):
         self.assertIs(cell.read(), initial)
 
 
+    def test_malformed_prepared_transition_is_rejected(self):
+        malformed = object.__new__(PreparedTransition)
+
+        rejected = self.stream.commit(malformed)
+
+        self.assertEqual(rejected.rejection_reason, "invalid_prepared_transition")
+        self.assertEqual(self.stream.events, ())
+
+    def test_malformed_prepared_event_batch_is_rejected(self):
+        malformed = object.__new__(PreparedEventBatch)
+
+        rejected = self.stream.commit(malformed)
+
+        self.assertEqual(rejected.rejection_reason, "invalid_prepared_event_batch")
+        self.assertEqual(self.stream.events, ())
+
+    def test_invalid_event_rejects_transition_without_publishing_state(self):
+        initial = {"status": "pending"}
+        cell = self._register_record_cell(initial)
+        replacement = {"status": "running"}
+        transition = PreparedTransition(
+            cell,
+            initial,
+            replacement,
+            self.record_emitter,
+            (
+                EventSpecification("record_created", {"message": "valid"}),
+                EventSpecification("record_created", {"message": ""}),
+            ),
+        )
+
+        rejected = self.stream.commit(transition)
+
+        self.assertEqual(rejected.rejection_reason, "invalid_event_data")
+        self.assertIs(cell.read(), initial)
+        self.assertEqual(self.stream.events, ())
+        accepted = self.record_emitter.record("record_created", {"message": "after"})
+        self.assertEqual(accepted.event.sequence, 1)
+
+    def test_concurrent_transitions_from_same_expected_state_have_one_winner(self):
+        initial = {"status": "pending"}
+        cell = self._register_record_cell(initial)
+        transitions = [
+            PreparedTransition(
+                cell,
+                initial,
+                {"status": f"candidate-{index}"},
+                self.record_emitter,
+                (),
+            )
+            for index in range(24)
+        ]
+
+        with ThreadPoolExecutor(max_workers=8) as executor:
+            results = list(executor.map(self.stream.commit, transitions))
+
+        self.assertEqual(sum(result.committed for result in results), 1)
+        self.assertEqual(
+            sum(result.rejection_reason == "stale_state" for result in results),
+            len(transitions) - 1,
+        )
+        self.assertNotEqual(cell.read(), initial)
+        self.assertEqual(self.stream.events, ())
+
+
 if __name__ == "__main__":
     unittest.main()
