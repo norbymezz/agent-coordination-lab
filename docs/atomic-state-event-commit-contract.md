@@ -2,7 +2,7 @@
 
 ## Status
 
-**Agreed architectural contract; not yet implemented.**
+**Agreed architectural contract; partially implemented.**
 
 This document specifies the internal transaction boundary shared by the per-run `EventStream`, `ExecutionRecord`, and `ExecutionControl`. It refines the ownership and atomic-visibility requirements in `architecture.md`. It does not select a general execution model, persistence mechanism, or concurrency framework.
 

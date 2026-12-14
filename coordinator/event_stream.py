@@ -101,6 +101,18 @@ class ExecutionEvent:
 
 
 @dataclass(frozen=True)
+class EventSpecification:
+    """Caller-supplied immutable event content without stream-assigned metadata."""
+
+    event_type: str
+    data: Mapping[str, Any]
+
+    def __post_init__(self) -> None:
+        if isinstance(self.data, Mapping):
+            object.__setattr__(self, "data", _freeze(self.data))
+
+
+@dataclass(frozen=True)
 class EventEmitter:
     """Immutable capability handle bound to one registered source identity."""
 
@@ -113,12 +125,43 @@ class EventEmitter:
         return self._source
 
     def record(self, event_type: str, data: Mapping[str, Any]) -> EventAppendResult:
-        return self._stream._append(self, event_type, data)
+        """Compatibility façade; canonical history is written only by commit()."""
+        try:
+            batch = PreparedEventBatch(self, (EventSpecification(event_type, data),))
+        except (TypeError, ValueError):
+            return EventAppendResult(accepted=False, reason="invalid_event_data")
+        result = self._stream.commit(batch)
+        event = result.events[0] if result.committed else None
+        return EventAppendResult(
+            accepted=result.committed,
+            event=event,
+            reason=result.rejection_reason,
+        )
+
+
+@dataclass(frozen=True)
+class PreparedEventBatch:
+    """Non-empty ordered event specifications authorized by one emitter."""
+
+    emitter: EventEmitter
+    events: tuple[EventSpecification, ...]
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "events", tuple(self.events))
+
+
+@dataclass(frozen=True)
+class CommitResult:
+    """Immutable result of an all-or-nothing event commit."""
+
+    committed: bool
+    events: tuple[ExecutionEvent, ...] = ()
+    rejection_reason: str | None = None
 
 
 @dataclass(frozen=True)
 class EventAppendResult:
-    """Result of an event registration attempt."""
+    """Backward-compatible result returned by EventEmitter.record()."""
 
     accepted: bool
     event: ExecutionEvent | None = None
@@ -126,11 +169,11 @@ class EventAppendResult:
 
 
 class EventStream:
-    """Thread-safe in-memory event stream for one execution.
+    """Thread-safe in-memory event stream and per-run commit boundary.
 
     The Coordinator owns the stream and distributes EventEmitter handles to
-    authorized components. The stream serializes registration and assigns the
-    only authoritative sequence for the run. It does not persist events.
+    authorized components. The stream assigns the only authoritative sequence
+    for the run. It does not persist events.
     """
 
     def __init__(
@@ -156,7 +199,7 @@ class EventStream:
         self._run_id = run_id
         self._contracts = MappingProxyType(contract_map)
         self._clock = clock or _utc_now
-        self._events: list[ExecutionEvent] = []
+        self._events: tuple[ExecutionEvent, ...] = ()
         self._closed = False
         self._lock = Lock()
         self._capability = object()
@@ -174,7 +217,7 @@ class EventStream:
     @property
     def events(self) -> tuple[ExecutionEvent, ...]:
         with self._lock:
-            return tuple(self._events)
+            return self._events
 
     def register_emitter(self, source: str) -> EventEmitter:
         """Create a source-bound handle; intended to be called by Coordinator."""
@@ -203,56 +246,81 @@ class EventStream:
             return tuple(event for event in self._events if event.sequence >= sequence)
 
     def close(self) -> None:
-        """Stop accepting registrations while retaining the read-only history."""
+        """Stop accepting commits while retaining the read-only history."""
         with self._lock:
             self._closed = True
 
-    def _append(
-        self,
-        emitter: EventEmitter,
-        event_type: str,
-        data: Mapping[str, Any],
-    ) -> EventAppendResult:
+    def commit(self, *items: PreparedEventBatch) -> CommitResult:
+        """Validate and publish all supplied event batches atomically.
+
+        This first increment supports event-only batches. State transitions will
+        be added in the subsequent integration increment.
+        """
         with self._lock:
             if self._closed:
-                return EventAppendResult(accepted=False, reason="stream_closed")
-            if not isinstance(event_type, str) or not event_type.strip():
-                return EventAppendResult(accepted=False, reason="invalid_event_type")
-            if (
-                not isinstance(emitter, EventEmitter)
-                or emitter._stream is not self
-                or emitter._capability is not self._capability
-                or emitter not in self._emitters
-            ):
-                return EventAppendResult(accepted=False, reason="invalid_emitter")
-            contract = self._contracts.get(event_type)
-            if contract is None:
-                return EventAppendResult(accepted=False, reason="unknown_event_type")
-            if emitter._source not in contract.allowed_sources:
-                return EventAppendResult(accepted=False, reason="emitter_not_authorized")
-            if not isinstance(data, Mapping):
-                return EventAppendResult(accepted=False, reason="invalid_event_data")
+                return CommitResult(False, rejection_reason="stream_closed")
+            if not items:
+                return CommitResult(False, rejection_reason="empty_batch")
 
-            try:
-                frozen_data = _freeze(data)
-                if contract.validator is not None:
-                    validation = contract.validator(frozen_data)
-                    if validation is False:
-                        raise ValueError("Contract validation returned false.")
-            except (TypeError, ValueError):
-                return EventAppendResult(accepted=False, reason="invalid_event_data")
+            prepared: list[tuple[EventEmitter, EventContract, str, Mapping[str, Any]]] = []
+            for item in items:
+                if not isinstance(item, PreparedEventBatch):
+                    return CommitResult(False, rejection_reason="invalid_commit_item")
+                if not item.events:
+                    return CommitResult(False, rejection_reason="empty_batch")
+                emitter = item.emitter
+                if (
+                    not isinstance(emitter, EventEmitter)
+                    or emitter._stream is not self
+                    or emitter._capability is not self._capability
+                    or emitter not in self._emitters
+                ):
+                    return CommitResult(False, rejection_reason="invalid_emitter")
 
-            # Prepare every fallible value before mutating the stream.
-            timestamp = self._clock()
-            _validate_timestamp(timestamp)
-            event = ExecutionEvent(
-                run_id=self._run_id,
-                sequence=len(self._events) + 1,
-                event_type=event_type,
-                source=emitter._source,
-                timestamp=timestamp,
-                contract_version=contract.version,
-                data=frozen_data,
-            )
-            self._events.append(event)
-            return EventAppendResult(accepted=True, event=event)
+                for specification in item.events:
+                    if not isinstance(specification, EventSpecification):
+                        return CommitResult(False, rejection_reason="invalid_event_specification")
+                    event_type = specification.event_type
+                    if not isinstance(event_type, str) or not event_type.strip():
+                        return CommitResult(False, rejection_reason="invalid_event_type")
+                    contract = self._contracts.get(event_type)
+                    if contract is None:
+                        return CommitResult(False, rejection_reason="unknown_event_type")
+                    if emitter._source not in contract.allowed_sources:
+                        return CommitResult(False, rejection_reason="emitter_not_authorized")
+                    if not isinstance(specification.data, Mapping):
+                        return CommitResult(False, rejection_reason="invalid_event_data")
+                    try:
+                        frozen_data = _freeze(specification.data)
+                        if contract.validator is not None:
+                            validation = contract.validator(frozen_data)
+                            if validation is False:
+                                raise ValueError("Contract validation returned false.")
+                    except (TypeError, ValueError):
+                        return CommitResult(False, rejection_reason="invalid_event_data")
+                    prepared.append((emitter, contract, event_type, frozen_data))
+
+            # Build every event and the replacement history before publication.
+            created: list[ExecutionEvent] = []
+            first_sequence = len(self._events) + 1
+            for offset, (emitter, contract, event_type, frozen_data) in enumerate(prepared):
+                timestamp = self._clock()
+                _validate_timestamp(timestamp)
+                created.append(
+                    ExecutionEvent(
+                        run_id=self._run_id,
+                        sequence=first_sequence + offset,
+                        event_type=event_type,
+                        source=emitter._source,
+                        timestamp=timestamp,
+                        contract_version=contract.version,
+                        data=frozen_data,
+                    )
+                )
+
+            committed_events = tuple(created)
+            replacement_history = self._events + committed_events
+
+            # Publication phase: reference replacement only.
+            self._events = replacement_history
+            return CommitResult(True, events=committed_events)

@@ -5,7 +5,14 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import FrozenInstanceError
 from datetime import datetime, timedelta, timezone
 
-from coordinator.event_stream import EventContract, EventEmitter, EventStream
+from coordinator.event_stream import (
+    CommitResult,
+    EventContract,
+    EventEmitter,
+    EventSpecification,
+    EventStream,
+    PreparedEventBatch,
+)
 
 BASE_TIME = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
@@ -167,9 +174,11 @@ class EventStreamTests(unittest.TestCase):
         with self.assertRaises(FrozenInstanceError):
             self.record_emitter._source = "execution_control"
         forged = EventEmitter(self.stream, "execution_record", object())
-        rejected = self.stream._append(forged, "record_created", {"message": "forged"})
-        self.assertFalse(rejected.accepted)
-        self.assertEqual(rejected.reason, "invalid_emitter")
+        rejected = self.stream.commit(
+            PreparedEventBatch(forged, (EventSpecification("record_created", {"message": "forged"}),))
+        )
+        self.assertFalse(rejected.committed)
+        self.assertEqual(rejected.rejection_reason, "invalid_emitter")
         self.assertEqual(self.stream.events, ())
 
     def test_invalid_emitter_source_cannot_be_registered(self):
@@ -190,6 +199,85 @@ class EventStreamTests(unittest.TestCase):
                     EventContract("same", 2, frozenset({"worker"})),
                 ),
             )
+
+
+    def test_commit_accepts_multiple_event_batches_with_global_sequences(self):
+        record_batch = PreparedEventBatch(
+            self.record_emitter,
+            (
+                EventSpecification("record_created", {"message": "one"}),
+                EventSpecification("record_created", {"message": "two"}),
+            ),
+        )
+        control_batch = PreparedEventBatch(
+            self.control_emitter,
+            (EventSpecification("cancel_requested", {"request_id": "r-1"}),),
+        )
+        result = self.stream.commit(record_batch, control_batch)
+        self.assertIsInstance(result, CommitResult)
+        self.assertTrue(result.committed)
+        self.assertEqual([event.sequence for event in result.events], [1, 2, 3])
+        self.assertEqual([event.sequence for event in self.stream.events], [1, 2, 3])
+        self.assertEqual([event.source for event in result.events],
+                         ["execution_record", "execution_record", "execution_control"])
+
+    def test_invalid_event_in_batch_rejects_every_event_without_sequence_consumption(self):
+        batch = PreparedEventBatch(
+            self.record_emitter,
+            (
+                EventSpecification("record_created", {"message": "valid"}),
+                EventSpecification("record_created", {"message": ""}),
+            ),
+        )
+        rejected = self.stream.commit(batch)
+        accepted = self.record_emitter.record("record_created", {"message": "after"})
+        self.assertFalse(rejected.committed)
+        self.assertEqual(rejected.rejection_reason, "invalid_event_data")
+        self.assertEqual(rejected.events, ())
+        self.assertEqual(accepted.event.sequence, 1)
+        self.assertEqual(len(self.stream.events), 1)
+
+    def test_empty_commit_and_empty_event_batch_are_rejected(self):
+        no_items = self.stream.commit()
+        empty_batch = PreparedEventBatch(self.record_emitter, ())
+        rejected = self.stream.commit(empty_batch)
+        accepted = self.record_emitter.record("record_created", {"message": "after"})
+        self.assertFalse(no_items.committed)
+        self.assertEqual(no_items.rejection_reason, "empty_batch")
+        self.assertFalse(rejected.committed)
+        self.assertEqual(rejected.rejection_reason, "empty_batch")
+        self.assertEqual(accepted.event.sequence, 1)
+
+    def test_invalid_commit_item_is_rejected(self):
+        rejected = self.stream.commit(object())
+        self.assertFalse(rejected.committed)
+        self.assertEqual(rejected.rejection_reason, "invalid_commit_item")
+        self.assertEqual(self.stream.events, ())
+
+    def test_commit_after_close_is_rejected(self):
+        self.stream.close()
+        rejected = self.stream.commit(
+            PreparedEventBatch(
+                self.record_emitter,
+                (EventSpecification("record_created", {"message": "late"}),),
+            )
+        )
+        self.assertFalse(rejected.committed)
+        self.assertEqual(rejected.rejection_reason, "stream_closed")
+        self.assertEqual(self.stream.events, ())
+
+
+    def test_event_specification_freezes_payload_when_prepared(self):
+        original = {"nested": {"value": "before"}}
+        specification = EventSpecification("cancel_requested", original)
+        original["nested"]["value"] = "after"
+        with self.assertRaises(TypeError):
+            specification.data["nested"]["value"] = "changed"
+        result = self.stream.commit(
+            PreparedEventBatch(self.control_emitter, (specification,))
+        )
+        self.assertTrue(result.committed)
+        self.assertEqual(result.events[0].data["nested"]["value"], "before")
 
 
 if __name__ == "__main__":
