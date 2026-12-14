@@ -1,4 +1,4 @@
-"""Coordinate the content and PowerPoint agents over local HTTP."""
+"""Coordinate the content, PowerPoint, and verification agents over local HTTP."""
 
 from __future__ import annotations
 
@@ -55,10 +55,11 @@ def run_workflow(
     output_path: str | Path,
     content_agent_url: str = "http://127.0.0.1:8765",
     powerpoint_agent_url: str = "http://127.0.0.1:8766",
+    verification_agent_url: str = "http://127.0.0.1:8767",
     timeout: int = 120,
     log_path: str | Path = "logs/coordinator.jsonl",
 ) -> dict[str, Any]:
-    """Delegate extraction, delegate slide creation, and verify the output file."""
+    """Delegate extraction and slide creation, then independently verify the saved artifact."""
     source = Path(input_path).expanduser().resolve()
     target = Path(output_path).expanduser().resolve()
     if not source.is_file():
@@ -74,11 +75,15 @@ def run_workflow(
     try:
         content_base = content_agent_url.rstrip("/")
         powerpoint_base = powerpoint_agent_url.rstrip("/")
+        verification_base = verification_agent_url.rstrip("/")
 
-        health = request_json(f"{content_base}/health", timeout=timeout)
-        append_event(log_file, run_id, "content_agent_health", "ok", response=health)
-        health = request_json(f"{powerpoint_base}/health", timeout=timeout)
-        append_event(log_file, run_id, "powerpoint_agent_health", "ok", response=health)
+        for name, base in (
+            ("content_agent", content_base),
+            ("powerpoint_agent", powerpoint_base),
+            ("verification_agent", verification_base),
+        ):
+            health = request_json(f"{base}/health", timeout=timeout)
+            append_event(log_file, run_id, f"{name}_health", "ok", response=health)
 
         stage_started = time.perf_counter()
         content_response = request_json(
@@ -109,31 +114,58 @@ def run_workflow(
         if not target.is_file() or target.stat().st_size == 0:
             raise RuntimeError(f"PowerPoint Agent reported success, but output file is missing or empty: {target}")
 
+        stage_started = time.perf_counter()
+        verification_response = request_json(
+            f"{verification_base}/verify",
+            {"output_path": str(target), "expected_content": content},
+            timeout=timeout,
+        )
+        verification = verification_response.get("result")
+        if not isinstance(verification, dict) or verification.get("status") != "success":
+            raise RuntimeError("Verification Agent returned an invalid verification response.")
+        append_event(
+            log_file, run_id, "artifact_verification",
+            "passed" if verification.get("valid") is True else "failed",
+            duration_seconds=round(time.perf_counter() - stage_started, 3),
+            result=verification,
+        )
+        if verification.get("valid") is not True:
+            details = "; ".join(verification.get("errors", []))
+            raise RuntimeError(f"Artifact verification failed: {details or 'one or more checks did not pass.'}")
+
         total_duration = round(time.perf_counter() - started, 3)
         result = {
             "status": "success",
             "run_id": run_id,
-            "message": "Workflow completed. The PowerPoint file exists and is not empty.",
+            "message": "Workflow completed. The saved PowerPoint artifact passed independent verification.",
             "input_path": str(source),
             "output_path": str(target),
             "output_size_bytes": target.stat().st_size,
             "content": content,
             "powerpoint": slide_result,
+            "verification": verification,
             "duration_seconds": total_duration,
         }
-        append_event(log_file, run_id, "workflow", "verified", duration_seconds=total_duration, output_size_bytes=result["output_size_bytes"])
+        append_event(
+            log_file, run_id, "workflow", "verified",
+            duration_seconds=total_duration, output_size_bytes=result["output_size_bytes"],
+        )
         return result
     except Exception as exc:
-        append_event(log_file, run_id, "workflow", "failed", error=str(exc), duration_seconds=round(time.perf_counter() - started, 3))
+        append_event(
+            log_file, run_id, "workflow", "failed",
+            error=str(exc), duration_seconds=round(time.perf_counter() - started, 3),
+        )
         raise
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Create a PowerPoint slide through coordinated agents.")
+    parser = argparse.ArgumentParser(description="Create and verify a PowerPoint slide through coordinated agents.")
     parser.add_argument("input_file", type=Path, help="Source text file")
     parser.add_argument("--output", type=Path, default=Path("output/resultado.pptx"), help="Destination .pptx file")
     parser.add_argument("--content-agent-url", default="http://127.0.0.1:8765")
     parser.add_argument("--powerpoint-agent-url", default="http://127.0.0.1:8766")
+    parser.add_argument("--verification-agent-url", default="http://127.0.0.1:8767")
     parser.add_argument("--timeout", type=int, default=120, help="HTTP timeout in seconds")
     parser.add_argument("--log", type=Path, default=Path("logs/coordinator.jsonl"))
     args = parser.parse_args()
@@ -141,7 +173,8 @@ def main() -> int:
     try:
         result = run_workflow(
             args.input_file, args.output, args.content_agent_url,
-            args.powerpoint_agent_url, args.timeout, args.log,
+            args.powerpoint_agent_url, args.verification_agent_url,
+            args.timeout, args.log,
         )
     except (OSError, ValueError, RuntimeError) as exc:
         print(json.dumps({"status": "error", "message": str(exc)}, ensure_ascii=False), file=sys.stderr)
