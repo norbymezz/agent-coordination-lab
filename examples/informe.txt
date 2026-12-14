@@ -1,0 +1,13 @@
+La automatización de procesos de oficina
+
+La automatización de tareas repetitivas permite reducir errores y liberar
+tiempo para actividades que requieren análisis y criterio humano.
+
+Entre sus beneficios principales se encuentran:
+- Mayor consistencia en la ejecución de tareas.
+- Reducción del tiempo dedicado a operaciones manuales.
+- Mejor trazabilidad de los procesos.
+- Posibilidad de verificar automáticamente los resultados.
+
+La implementación debe contemplar controles, permisos y mecanismos de
+recuperación ante errores.
