@@ -19,7 +19,7 @@ The three components run as independent processes and communicate through local 
 ## Current implementation status
 
 - **Content Agent:** implemented in CLI and HTTP server modes. Its extraction behavior is deterministic and does not summarize or rewrite text semantically.
-- **PowerPoint Agent:** implemented in CLI and HTTP server modes. PowerPoint COM execution has been verified locally with Microsoft PowerPoint 2013: it created and saved a slide, and opened the resulting presentation.
+- **PowerPoint Agent:** implemented in CLI and HTTP server modes. PowerPoint COM execution has been verified locally with Microsoft PowerPoint 2013: it created and saved a slide, and opened the resulting presentation. Existing output files are never overwritten; choose a new output path for each run.
 - **Coordinator:** implemented. It checks agent health, delegates extraction, passes the structured result to PowerPoint, verifies that the output file exists and is non-empty, and records events and durations in `logs/coordinator.jsonl`.
 - **Inter-process communication:** implemented with the Python standard library HTTP server and JSON requests. Services bind to `127.0.0.1` by default.
 
@@ -59,7 +59,7 @@ It listens on `http://127.0.0.1:8766`.
 **Terminal 3 — Coordinator:**
 
 ```powershell
-python -m coordinator.main examples/informe.txt --output output/resultado.pptx
+python -m coordinator.main examples/informe.txt --output output/resultado-coordinado.pptx
 ```
 
 The coordinator executes the complete flow. On success, it prints a JSON report and PowerPoint opens the generated presentation. The coordinator also appends structured events to `logs/coordinator.jsonl`.
@@ -79,7 +79,7 @@ The original command-line modes remain available.
 
 ```powershell
 python -m agents.content_agent.main examples/informe.txt
-python -m agents.powerpoint_agent.main logs/slide-content.json --output output/resultado.pptx
+python -m agents.powerpoint_agent.main logs/slide-content.json --output output/resultado-individual.pptx
 ```
 
 The PowerPoint Agent starts an isolated PowerPoint instance. It does not attach to or close presentations already open in the user's session.
