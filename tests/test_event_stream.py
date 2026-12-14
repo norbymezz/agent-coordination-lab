@@ -2,7 +2,7 @@
 
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import FrozenInstanceError
+from dataclasses import FrozenInstanceError, replace
 from datetime import datetime, timedelta, timezone
 from threading import Lock
 
@@ -241,10 +241,15 @@ class EventStreamTests(unittest.TestCase):
         self.assertEqual(accepted.event.sequence, 1)
         self.assertEqual(len(self.stream.events), 1)
 
-    def test_empty_commit_and_empty_event_batch_are_rejected(self):
+    def test_empty_commit_and_malformed_empty_event_batch_are_rejected(self):
         no_items = self.stream.commit()
-        empty_batch = PreparedEventBatch(self.record_emitter, ())
-        rejected = self.stream.commit(empty_batch)
+        with self.assertRaises(ValueError):
+            PreparedEventBatch(self.record_emitter, ())
+
+        malformed = object.__new__(PreparedEventBatch)
+        object.__setattr__(malformed, "emitter", self.record_emitter)
+        object.__setattr__(malformed, "events", ())
+        rejected = self.stream.commit(malformed)
         accepted = self.record_emitter.record("record_created", {"message": "after"})
         self.assertFalse(no_items.committed)
         self.assertEqual(no_items.rejection_reason, "empty_batch")
@@ -638,6 +643,64 @@ class EventStreamTests(unittest.TestCase):
         self.assertEqual(rejected.rejection_reason, "invalid_commit_item")
         self.assertIs(cell.read(), initial)
 
+
+    def test_prepared_event_batch_validates_its_structure(self):
+        with self.assertRaises(TypeError):
+            PreparedEventBatch(object(), (EventSpecification("record_created", {"message": "x"}),))
+        with self.assertRaises(TypeError):
+            PreparedEventBatch(self.record_emitter, (object(),))
+
+    def test_commit_result_enforces_exclusive_outcomes(self):
+        with self.assertRaises(ValueError):
+            CommitResult(True, (), "rejected")
+        with self.assertRaises(ValueError):
+            CommitResult(False)
+        with self.assertRaises(ValueError):
+            CommitResult(False, (), "")
+
+    def test_invalid_state_cell_is_rejected(self):
+        malformed = object.__new__(PreparedTransition)
+        object.__setattr__(malformed, "state_cell", object())
+        object.__setattr__(malformed, "expected_state", None)
+        object.__setattr__(malformed, "new_state", None)
+        object.__setattr__(malformed, "emitter", self.record_emitter)
+        object.__setattr__(malformed, "events", ())
+
+        rejected = self.stream.commit(malformed)
+
+        self.assertEqual(rejected.rejection_reason, "invalid_state_cell")
+        self.assertEqual(self.stream.events, ())
+
+    def test_state_cell_run_mismatch_is_rejected(self):
+        initial = {"status": "pending"}
+        cell = self._register_record_cell(initial)
+        registration = self.stream._state_cells[id(cell)]
+        self.stream._state_cells[id(cell)] = replace(registration, run_id="other-run")
+        transition = PreparedTransition(
+            cell, initial, {"status": "running"}, self.record_emitter, ()
+        )
+
+        rejected = self.stream.commit(transition)
+
+        self.assertEqual(rejected.rejection_reason, "state_cell_run_mismatch")
+        self.assertIs(cell.read(), initial)
+        self.assertEqual(self.stream.events, ())
+
+    def test_invalid_event_specification_is_rejected(self):
+        initial = {"status": "pending"}
+        cell = self._register_record_cell(initial)
+        malformed = object.__new__(PreparedTransition)
+        object.__setattr__(malformed, "state_cell", cell)
+        object.__setattr__(malformed, "expected_state", initial)
+        object.__setattr__(malformed, "new_state", {"status": "running"})
+        object.__setattr__(malformed, "emitter", self.record_emitter)
+        object.__setattr__(malformed, "events", (object(),))
+
+        rejected = self.stream.commit(malformed)
+
+        self.assertEqual(rejected.rejection_reason, "invalid_event_specification")
+        self.assertIs(cell.read(), initial)
+        self.assertEqual(self.stream.events, ())
 
     def test_malformed_prepared_transition_is_rejected(self):
         malformed = object.__new__(PreparedTransition)
