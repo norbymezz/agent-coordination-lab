@@ -243,16 +243,19 @@ Catalog membership alone does not prove that an implementation is currently avai
 
 ### 7.1 Validation before execution
 
-The complete plan is validated before its first operation is executed.
+The complete plan is validated before its first operation is executed. The current validator increment checks structural consistency and literal parameter values against the authoritative catalog. Result references are part of the broader plan model but are not accepted or resolved by this increment; their validation is deferred until reference handling is designed and implemented.
 
-Validation covers:
+Current validation covers:
 
-- whether every operation is in the authoritative catalog;
-- whether required parameters are present and valid;
-- whether parameter values satisfy constraints;
-- whether result references point to valid earlier results;
-- whether dependencies and ordering are coherent;
-- whether the catalog definition declares implementation references in the expected form.
+- the plan contains at least one operation;
+- operation-instance identifiers are unique within the plan;
+- every operation identifier exists in the authoritative catalog;
+- no undeclared parameters are supplied;
+- all required parameters are present;
+- literal values match the declared primitive types (`string`, `integer`, `number`, `boolean`, `object`, or `array`);
+- the reserved `$ref` marker is rejected rather than interpreted as a literal value.
+
+A `ValidationResult` contains `valid`, `errors`, `warnings`, and `plan`. Each error or warning is a `ValidationIssue` with a stable `code`, a plan-relative `path`, and a human-readable `message`. The validated `plan` is returned only when there are no errors; otherwise it is `null`. The current implementation emits no warnings because no warning conditions have been defined.
 
 The validator does not consult the implementation registry and does not determine whether an implementation is registered, configured, or currently available. Those checks belong to the availability assessment. Authorization remains a separate requirement before dispatch; a general authorization mechanism is not part of the initial declarative-plan increment.
 
