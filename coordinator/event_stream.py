@@ -112,7 +112,7 @@ class EventSpecification:
             object.__setattr__(self, "data", _freeze(self.data))
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class EventEmitter:
     """Immutable capability handle bound to one registered source identity."""
 
@@ -137,6 +137,83 @@ class EventEmitter:
             event=event,
             reason=result.rejection_reason,
         )
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedTransition:
+    """Complete proposed replacement for one registered StateCell."""
+
+    state_cell: StateCell
+    expected_state: Any
+    new_state: Any
+    emitter: EventEmitter
+    events: tuple[EventSpecification, ...]
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.state_cell, StateCell):
+            raise TypeError("state_cell must be a StateCell.")
+        if not isinstance(self.emitter, EventEmitter):
+            raise TypeError("emitter must be an EventEmitter.")
+        try:
+            events = tuple(self.events)
+        except TypeError as exc:
+            raise TypeError("events must be an iterable of EventSpecification values.") from exc
+        if any(not isinstance(event, EventSpecification) for event in events):
+            raise TypeError("events must contain only EventSpecification values.")
+        object.__setattr__(self, "events", events)
+
+
+@dataclass(frozen=True, slots=True)
+class PreparationResult:
+    """Immutable result of a component-level transition preparation."""
+
+    transition: PreparedTransition | None = None
+    rejection_reason: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.transition is not None:
+            if not isinstance(self.transition, PreparedTransition) or self.rejection_reason is not None:
+                raise ValueError("A prepared result requires one transition and no rejection reason.")
+            return
+        if not isinstance(self.rejection_reason, str) or not self.rejection_reason.strip():
+            raise ValueError("A rejected preparation requires a non-empty rejection reason.")
+
+
+_STATE_CELL_TOKEN = object()
+
+
+class StateCell:
+    """Identity-based holder for one immutable state reference and its shared lock."""
+
+    __slots__ = ("_state", "_lock")
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        raise TypeError("StateCell cannot be subclassed.")
+
+    def __new__(cls, *args: Any, **kwargs: Any) -> StateCell:
+        if cls is not StateCell:
+            raise TypeError("StateCell cannot be subclassed.")
+        return super().__new__(cls)
+
+    def __init__(self, state: Any, lock: Lock, *, _token: object | None = None) -> None:
+        if _token is not _STATE_CELL_TOKEN:
+            raise TypeError("StateCell instances must be created by EventStream registration.")
+        self._state = state
+        self._lock = lock
+
+    def read(self) -> Any:
+        """Return the current immutable state reference under the shared run lock."""
+        with self._lock:
+            return self._state
+
+
+@dataclass(frozen=True, slots=True)
+class _StateCellRegistration:
+    cell: StateCell
+    owner: str
+    emitter: EventEmitter
+    run_id: str
+    state_type: type
 
 
 @dataclass(frozen=True)
@@ -203,7 +280,9 @@ class EventStream:
         self._closed = False
         self._lock = Lock()
         self._capability = object()
-        self._emitters: set[EventEmitter] = set()
+        self._emitters: dict[int, EventEmitter] = {}
+        self._state_cells: dict[int, _StateCellRegistration] = {}
+        self._state_cell_owners: dict[str, StateCell] = {}
 
     @property
     def run_id(self) -> str:
@@ -228,8 +307,48 @@ class EventStream:
             if not any(source in contract.allowed_sources for contract in self._contracts.values()):
                 raise ValueError(f"Source is not authorized by any event contract: {source}.")
             emitter = EventEmitter(self, source, self._capability)
-            self._emitters.add(emitter)
+            self._emitters[id(emitter)] = emitter
             return emitter
+
+    def _is_registered_emitter(self, emitter: Any) -> bool:
+        return (
+            isinstance(emitter, EventEmitter)
+            and self._emitters.get(id(emitter)) is emitter
+            and emitter._stream is self
+            and emitter._capability is self._capability
+        )
+
+    def register_state_cell(
+        self,
+        *,
+        owner: str,
+        emitter: EventEmitter,
+        initial_state: Any,
+    ) -> StateCell:
+        """Register the single state cell owned by an execution component."""
+        if owner not in ("execution_record", "execution_control"):
+            raise ValueError("owner must be 'execution_record' or 'execution_control'.")
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("Cannot register a state cell on a closed event stream.")
+            if owner in self._state_cell_owners:
+                raise ValueError(f"A StateCell is already registered for owner: {owner}.")
+            if not self._is_registered_emitter(emitter):
+                raise ValueError("emitter must be registered with this EventStream.")
+            if emitter._source != owner:
+                raise ValueError("emitter source must match the StateCell owner.")
+
+            cell = StateCell(initial_state, self._lock, _token=_STATE_CELL_TOKEN)
+            registration = _StateCellRegistration(
+                cell=cell,
+                owner=owner,
+                emitter=emitter,
+                run_id=self._run_id,
+                state_type=type(initial_state),
+            )
+            self._state_cells[id(cell)] = registration
+            self._state_cell_owners[owner] = cell
+            return cell
 
     def events_by_type(self, event_type: str) -> tuple[ExecutionEvent, ...]:
         with self._lock:
@@ -269,12 +388,7 @@ class EventStream:
                 if not item.events:
                     return CommitResult(False, rejection_reason="empty_batch")
                 emitter = item.emitter
-                if (
-                    not isinstance(emitter, EventEmitter)
-                    or emitter._stream is not self
-                    or emitter._capability is not self._capability
-                    or emitter not in self._emitters
-                ):
+                if not self._is_registered_emitter(emitter):
                     return CommitResult(False, rejection_reason="invalid_emitter")
 
                 for specification in item.events:
