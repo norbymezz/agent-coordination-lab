@@ -588,7 +588,7 @@ These rules separate the event that stopped plan progression from the definitive
 
 Cancellation and timeout are distinct interruption causes. Cancellation is an external request; timeout occurs when an established time limit expires.
 
-A cancellation request is associated with one `run_id` and has a unique `request_id`. Request acceptance and acknowledgement are distinct events. Acceptance places the run in `cancellation_pending`; while pending, the Executor must not start another readiness stage, condition/policy subcheck, candidate probe, dispatch, or plan operation. Work already in progress may finish normally while the request is pending. This provisional gate prevents new work from starting while preserving the ability to withdraw the request. If the request is withdrawn before acknowledgement, the run returns to its prior active state and the Executor may continue from the next valid stage boundary. If it is acknowledged, the run enters the irreversible `interrupted` state and no new plan work may begin.
+A cancellation request is associated with one `run_id` and has a unique `request_id`. Request acceptance and acknowledgement are distinct events. Acceptance places the run in `cancellation_pending`; while pending, the Executor must not start another readiness stage, dispatch, or plan operation. A readiness stage already in progress, including its internal condition evaluations or candidate probes, may finish normally while the request is pending. When that stage completes, the Executor waits at the next stage boundary until the request is either withdrawn or acknowledged. This provisional gate prevents progression to additional work while preserving the ability to withdraw the request. If the request is withdrawn before acknowledgement, the run returns to its prior active state and the Executor may continue from the next valid stage boundary. If it is acknowledged, the run enters the irreversible `interrupted` state and no new plan work may begin.
 
 The logical control state transitions are:
 
@@ -597,7 +597,8 @@ The logical control state transitions are:
 - `cancellation_pending -> interrupted`: cancellation is acknowledged and an `interruption_acknowledged` event with cause `cancellation` is sequenced.
 - `active -> interrupted`: a timeout expires; its `timeout_occurred` event is the atomic acknowledgement and linearization point for cause `timeout`.
 - `interrupted`: terminal with respect to control; later cancellation or timeout occurrences may be recorded, but cannot replace the first acknowledged cause or reopen execution.
-- `active -> closed`: execution completes and closes without an acknowledged interruption. A pending cancellation request cannot overturn a plan whose required results have already been verified; it is closed as no longer applicable.
+- `active -> closed`: execution completes and closes without an acknowledged interruption.
+- `cancellation_pending -> closed`: all required plan results become verified before cancellation acknowledgement; the run closes successfully and the pending request is recorded as no longer applicable. A pending cancellation request cannot overturn a completed result.
 
 Only one cancellation request may be pending for a run at a time. Repeating the same `request_id` is idempotent and does not create duplicate accepted requests. A different request while one is pending is rejected as `cancellation_already_pending`. A request for an already interrupted or closed run is rejected without changing the record. Withdrawal must identify the matching `request_id`; it succeeds only while that request is pending. A withdrawal arriving after acknowledgement is rejected as `already_acknowledged`. These outcomes are returned to the caller; rejected requests do not alter the execution record.
 
@@ -607,7 +608,7 @@ Timeout detection and acknowledgement are atomic from the control contract's per
 
 The control facility must accept and serialize cancellation requests while authorization evaluators, condition evaluators, availability probes, invokers, or verifiers are running. It cannot depend on the Executor's synchronous call stack being available to receive the request. The concurrency or external request-handling mechanism remains an implementation decision; a synchronous callable is not assumed to be forcibly interruptible. Once acknowledgement occurs, an already-running callable may finish later; its outcome is handled within the permitted follow-up period and cannot resume plan progression.
 
-The Executor observes `cancellation_pending` at stage boundaries and waits without starting new work. If the request is withdrawn, it may continue; if acknowledged, it enters follow-up or closes according to section 7.7. Collaborators already running receive a read-only control view. They must check for acknowledged interruption between internal subchecks and stop starting additional checks after acknowledgement. They do not need to stop merely because cancellation is pending; the provisional gate applies to starting new work, while in-flight work may complete until acknowledgement. The control view exposes only the acknowledged interruption state and relevant remaining time budget, not request/withdrawal authority, event mutation, or ExecutionRecord mutation.
+The Executor observes `cancellation_pending` at stage boundaries and waits without starting the next stage. If the request is withdrawn, it may continue; if acknowledged, it enters follow-up or closes according to section 7.7. Collaborators already running receive a read-only control view. They must check for acknowledged interruption between internal subchecks and stop starting additional checks after acknowledgement. They do not need to stop merely because cancellation is pending; the active stage may finish, but the Executor cannot begin another stage until the request is resolved. The control view exposes only the acknowledged interruption state and relevant remaining time budget, not request/withdrawal authority, event mutation, or ExecutionRecord mutation.
 
 The control facility assigns one monotonically increasing sequence number to every accepted control event and coordinates that order with execution lifecycle events. Timestamps are informational and cannot resolve races. The exact Python API, transport, synchronization primitive, and concurrency mechanism remain implementation decisions.
 
@@ -658,7 +659,7 @@ The `events` collection preserves the chronological sequence of significant occu
 - availability-probe start and completion for each implementation candidate;
 - operation start and completion;
 - verification start and completion;
-- accepted cancellation request, successful withdrawal, and cancellation acknowledgement;
+- accepted cancellation request, successful withdrawal, cancellation acknowledgement, and a pending request becoming no longer applicable because execution completed;
 - rejected cancellation/withdrawal responses where retained for operational diagnostics;
 - timeout occurrence (which atomically acknowledges timeout interruption);
 - follow-up start and deadline expiration;
