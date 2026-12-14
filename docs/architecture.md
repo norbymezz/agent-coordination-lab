@@ -281,7 +281,13 @@ Only a candidate assessed as `available` is eligible for dispatch. The operation
 
 The distinction between `unavailable` and `unknown` must be preserved; lack of evidence is not proof of unavailability. At plan level, every required operation must be `available` for execution to begin. If any required operation is `unavailable` or `unknown`, the plan does not enter execution and its global status is `availability_failed`; the detailed availability result retains the specific operation and candidate states.
 
-Availability assessment does not select or invoke an implementation. The Dispatcher considers only candidates assessed as `available`. In the initial policy, each implementation has an explicitly declared priority, and the Dispatcher selects the available candidate with the highest priority. Priority affects ordering among eligible candidates; it does not establish availability. If priorities tie, selection must still be deterministic; the exact tie-breaking rule remains open.
+Availability assessment does not select or invoke an implementation. The Dispatcher considers only candidates assessed as `available`. In the initial policy, each implementation has an explicitly declared integer priority, and the Dispatcher selects the available candidate with the highest numeric priority. Priority affects ordering among eligible candidates; it does not establish availability. If priorities tie, the candidate whose `implementation_id` is lexicographically smallest is selected, making the result deterministic.
+
+If an operation declares no implementations, its availability is `unavailable`, with reason `no_implementations_declared`. If the catalog references an implementation that is absent from the registry, that candidate is `unavailable`, with reason `implementation_not_registered`. A registered implementation without an availability probe is `unknown`, unless other explicit contextual evidence is sufficient to establish its availability state.
+
+Each registered implementation may provide its own availability probe. A probe is an invocable check that receives the complete runtime context and returns a structured result containing `status` (`available`, `unavailable`, or `unknown`), `evidence`, and `reason`. The runtime context keeps shared environment information separate from implementation-specific configuration, such as service addresses, ports, or paths. The probe may inspect the environment and perform observational checks, but it must not modify shared context or configuration and must not invoke the implementation itself.
+
+A timeout, ambiguous error, or inability to perform a check yields `unknown`, unless the probe has independent positive evidence of unavailability. If a probe raises an exception or returns a malformed result or an invalid status, Availability records `unknown` for that candidate, retains the technical reason, and continues evaluating the remaining candidates. A failure in one probe must not interrupt the overall assessment.
 
 If no candidate is `available`, the Dispatcher invokes nothing. The Executor stops the plan with `availability_failed`. A contextual selection policy may be introduced later without changing the separation between candidate eligibility and implementation selection.
 
@@ -523,7 +529,7 @@ The seven logical modules retain the responsibilities and dependency boundaries 
 - `executor.py`: sequential plan lifecycle and execution control.
 - `execution_record.py`: execution state, results, evidence, and events.
 
-The `implementations/registry.py` module maintains the common implementation registry used by availability assessment and dispatch. The `adapters/http.py` module encapsulates HTTP communication with the existing agents. `main.py` remains the application entry point and does not absorb the coordinator's execution responsibilities.
+The `implementations/registry.py` module maintains the common implementation registry used by availability assessment and dispatch. Each implementation definition has a unique `implementation_id`, an integer `priority`, and an optional availability probe. Duplicate identifiers are rejected; registration does not silently overwrite an existing definition. The registry stores implementation definitions, not environment-specific runtime configuration. The `adapters/http.py` module encapsulates HTTP communication with the existing agents. `main.py` remains the application entry point and does not absorb the coordinator's execution responsibilities.
 
 The existing `agents/` and `shared/` boundaries remain unchanged. Agent communication contracts stay in `shared/`; coordinator-domain models remain within the coordinator. This is the approved physical organization for the initial declarative-plan increment. It does not introduce additional runtime behavior or change the agreed logical contracts.
 
@@ -538,18 +544,18 @@ The coordinator modules interact through explicit inputs and outputs. These cont
 | `plan` | Operation descriptions and parameters | Represents a `Plan` and its `PlanOperation` entries. |
 | `catalog` | Operation identifier | Returns the corresponding `OperationDefinition`, if defined. |
 | `validator` | Complete plan | Returns a `ValidationResult` containing validity, errors, warnings, and the validated plan when valid. The current increment validates literal parameters only. |
-| `availability` | Validated plan and implementation registry | Evaluates every candidate for each required operation, preserves candidate status/evidence/reason, and returns an `AvailabilityResult` with operation-level availability. It does not select or invoke implementations. |
+| `availability` | Validated plan, implementation registry, and runtime context | Evaluates every declared candidate, preserves candidate status/evidence/reason, and returns an `AvailabilityResult` with operation-level availability. It does not select or invoke implementations. |
 | `dispatcher` | Plan operation, availability result, resolved parameters | Selects only an `available` candidate according to the explicit-priority policy, invokes it through its adapter, and returns an `OperationResult`. If no candidate is available, invokes nothing. |
 | `executor` | Plan | Coordinates validation, availability assessment, sequential dispatch, reference resolution, stopping conditions, and final execution state; returns an `ExecutionRecord`. |
 | `execution_record` | Execution events, results, evidence, and state changes | Maintains the execution record; it does not decide what to execute. |
-| `implementations.registry` | Implementation identifier | Returns the corresponding `ImplementationDefinition`, if registered; provides the common candidate definitions used by Availability and Dispatcher, including the explicitly declared initial selection priority. |
+| `implementations.registry` | Implementation identifier | Returns the corresponding `ImplementationDefinition`, if registered; provides the common candidate definitions used by Availability and Dispatcher, including priority and the optional availability probe. |
 | `adapters.http` | Agent-specific request data | Performs HTTP communication and returns the agent response in the adapter contract. |
 
 The following dependency boundaries apply:
 
 - `plan` and `catalog` do not depend on execution modules.
 - `validator` consults `catalog`, but does not consult the implementation registry.
-- `availability` consults the implementation registry to assess registration, configuration, requirements, and contextual readiness.
+- `availability` consults the implementation registry and runtime context to assess registration and contextual readiness; it evaluates every candidate and does not select or invoke implementations.
 - `dispatcher` consults the same registry to resolve the selected implementation and its adapter.
 - `executor` coordinates the validator, availability assessment, dispatcher, and execution record.
 - `execution_record` stores information and exposes record updates; it does not depend on or control the executor.
