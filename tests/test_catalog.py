@@ -167,6 +167,30 @@ class OperationCatalogTests(unittest.TestCase):
             "fixed_http_agent_workflow",
         )
 
+
+    def test_catalog_identifiers_are_non_empty_and_unique(self) -> None:
+        from coordinator.catalog import OPERATION_CATALOG
+
+        for definition in OPERATION_CATALOG.values():
+            condition_ids = [
+                condition.condition_id
+                for group in (
+                    definition.preconditions.environment,
+                    definition.preconditions.resources,
+                    definition.preconditions.application,
+                )
+                for condition in group
+            ]
+            requirement_ids = [
+                requirement.requirement_id
+                for requirement in definition.authorization_requirements
+            ]
+
+            self.assertTrue(all(condition_ids))
+            self.assertEqual(len(condition_ids), len(set(condition_ids)))
+            self.assertTrue(all(requirement_ids))
+            self.assertEqual(len(requirement_ids), len(set(requirement_ids)))
+
     def test_returns_none_for_an_unknown_operation(self) -> None:
         from coordinator.catalog import get_operation_definition
 
