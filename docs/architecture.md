@@ -595,7 +595,7 @@ The logical control state transitions are:
 - `active -> cancellation_pending`: an eligible cancellation request is accepted and its `cancellation_requested` event is sequenced.
 - `cancellation_pending -> active`: the matching request is successfully withdrawn before acknowledgement and a `cancellation_withdrawn` event is sequenced.
 - `cancellation_pending -> interrupted`: cancellation is acknowledged and an `interruption_acknowledged` event with cause `cancellation` is sequenced.
-- `active -> interrupted`: a timeout expires; its `timeout_occurred` event is the atomic acknowledgement and linearization point for cause `timeout`.
+- `active -> interrupted` or `cancellation_pending -> interrupted`: a timeout expires; its `timeout_occurred` event is the atomic acknowledgement and linearization point for cause `timeout`. If a cancellation request was pending, it becomes no longer actionable and is retained as a superseded request, not as the effective interruption cause.
 - `interrupted`: terminal with respect to control; later cancellation or timeout occurrences may be recorded, but cannot replace the first acknowledged cause or reopen execution.
 - `active -> closed`: execution completes and closes without an acknowledged interruption.
 - `cancellation_pending -> closed`: all required plan results become verified before cancellation acknowledgement; the run closes successfully and the pending request is recorded as no longer applicable. A pending cancellation request cannot overturn a completed result.
