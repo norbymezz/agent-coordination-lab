@@ -296,32 +296,95 @@ The runtime context is independent of the implementation registry. It contains t
 - `environment`: information about the shared execution environment;
 - `implementation_config`: configuration values indexed by `implementation_id`, such as service addresses, ports, or paths.
 
-A single `RuntimeContext` is constructed at the beginning of an Availability assessment and remains immutable throughout that assessment. Every candidate probe is evaluated against that same context instance. External observations may reveal changes in the real environment, but probes cannot modify the context.
+One `RuntimeContext` is constructed for each plan execution and reused by every Availability assessment belonging to that execution. It is immutable for its entire lifetime. All candidate probes in an assessment receive views derived from that same context instance. External observations may reveal changes in the real environment, but probes cannot modify the context.
 
-A probe does not receive unrestricted access to the complete context. Availability constructs a `RuntimeContextView` for each probe. The view exposes the shared environment and only the configuration belonging to the implementation being assessed. It exposes no configuration belonging to other implementations. The original context remains under Availability's control.
+The coordinator obtains or receives the environment data and implementation configuration. It constructs the context before handing the plan execution to the Executor. The context does not discover or read environment data, files, or external configuration sources by itself. The factory `build_runtime_context(environment, implementation_config)` validates and freezes the supplied data. It either returns a valid context or reports a construction error; an invalid context is never passed to Availability.
 
-Each `ImplementationDefinition` declares its implementation-specific configuration requirements through a declarative specification. The specification describes the admitted fields, their primitive types, whether each field is required or optional, applicable constraints, and any explicitly declared default values. The Registry validates the structural validity of this specification when the implementation is registered and rejects invalid definitions. Availability validates actual runtime values against the registered specification.
+The initial Python representation is:
 
-The initial configuration type system consists of:
+- `RuntimeContext` and `RuntimeContextView` are frozen dataclasses;
+- mappings are copied and recursively converted to read-only `MappingProxyType` instances;
+- lists are converted to tuples;
+- sets are converted to frozensets;
+- scalar values are retained;
+- mapping keys must be strings;
+- unsupported mutable or arbitrary object types are rejected.
 
-- `string`;
-- `integer`;
-- `number`;
-- `boolean`.
+The accepted context data domain is JSON-compatible data, extended with tuples and frozensets. The factory performs a recursive conversion and creates independent immutable structures, so later mutations to the caller's original input objects cannot change the context. The context does not expose a reference to those original objects.
 
-A boolean value is not accepted as an integer or number. The initial constraints are minimum and maximum length and regular-expression pattern for strings; minimum and maximum value for integers and numbers; and no additional constraints for booleans. An invalid regular-expression pattern makes the implementation definition invalid and must be rejected at registration.
+A probe does not receive unrestricted access to the complete context. Availability constructs a `RuntimeContextView` for each probe. The view is a frozen, read-only structure with two attributes:
 
-Configuration fields may be optional. Their absence does not invalidate the configuration. Defaults are never inferred: a default applies only when it is explicitly declared in the specification. Availability applies declared defaults and produces a normalized configuration before constructing the `RuntimeContextView`. The probe receives only this normalized configuration; it cannot access the original supplied configuration.
+- `environment`: a reference to the shared immutable environment;
+- `implementation_config`: a reference only to the normalized immutable configuration belonging to the implementation being assessed.
 
-A configuration may contain only fields declared in its specification. Undeclared fields make it invalid. If an implementation has no implementation-specific configuration requirements, its probe receives an empty configuration. If configuration is required but missing, Availability does not invoke the probe and assesses the candidate as `unknown`, with reason `implementation_config_missing`. If supplied configuration is invalid, Availability does not invoke the probe and assesses the candidate as `unknown`, with reason `implementation_config_invalid`.
+The view does not expose the original `RuntimeContext`, any configuration belonging to another implementation, or methods for modifying context. It reuses immutable structures rather than duplicating them.
 
-Sensitive configuration values may be validated, but must never be disclosed in `evidence`, `reason`, error messages, or execution records. Diagnostics may identify the affected field and problem category, but must not include the sensitive value.
+Each `ImplementationDefinition` declares its implementation-specific configuration requirements through a declarative `ConfigurationSpec`. The specification is a mapping of field names to `ConfigFieldDefinition` entries. Each field declares:
 
-The probe may inspect the environment and perform observational checks, but it must not modify shared context or configuration and must not invoke the implementation itself.
+- `type`: one of `string`, `integer`, `number`, or `boolean`;
+- `required`: whether a value must be present after default application;
+- `default`: an explicitly declared default, or an internal `MISSING` sentinel indicating that no default exists;
+- `sensitive`: whether the value must be protected from diagnostic disclosure; defaults to `false`;
+- `constraints`: declarative constraints applicable to the field.
 
-A timeout, ambiguous error, or inability to perform a check yields `unknown`, unless the probe has independent positive evidence of unavailability. If a probe raises an exception or returns a malformed result or an invalid status, Availability records `unknown` for that candidate, retains the technical reason, and continues evaluating the remaining candidates. A failure in one probe must not interrupt the overall assessment.
+The initial constraints are:
 
-If no candidate is `available`, the Dispatcher invokes nothing. The Executor stops the plan with `availability_failed`. A contextual selection policy may be introduced later without changing the separation between candidate eligibility and implementation selection.
+| Field type | Constraints |
+|---|---|
+| `string` | `min_length`, `max_length`, `pattern` |
+| `integer` | `minimum`, `maximum` |
+| `number` | `minimum`, `maximum` |
+| `boolean` | None |
+
+Numeric bounds are inclusive. Boolean values are not accepted as integers or numbers. Numbers must be finite. String patterns use Python regular-expression syntax. Constraints incompatible with the declared type are invalid. Minimum length must not exceed maximum length; minimum numeric value must not exceed maximum numeric value. An invalid regular expression makes the implementation definition invalid.
+
+The Registry validates each configuration specification when registering its implementation. This includes field names, supported types, required/default consistency, constraint compatibility, regular-expression compilation, and validation of every declared default against its field type and constraints. Invalid definitions are rejected rather than partially registered.
+
+Availability validates actual runtime configuration against the registered specification. It applies explicitly declared defaults, validates the resulting values, rejects undeclared fields, and produces a normalized immutable configuration before constructing the `RuntimeContextView`. A default is never inferred. A declared default is applied whenever its field is absent; after default application, a required field must be present. An optional field without a default may remain absent. A field's default must itself satisfy the field's type and constraints.
+
+If an implementation has no implementation-specific configuration requirements, its probe receives an empty configuration. If required configuration is missing and no default supplies it, Availability does not invoke the probe and assesses the candidate as `unknown`, with reason `implementation_config_missing`. If supplied configuration is invalid, Availability does not invoke the probe and assesses the candidate as `unknown`, with reason `implementation_config_invalid`.
+
+Sensitive configuration values may be validated, but must never be disclosed in `evidence`, `reason`, error messages, or execution records. Diagnostics may identify the affected field and problem category, but must not include the sensitive value. Probe authors are responsible for not copying sensitive values into their results or exception messages; coordinator diagnostics must not persist raw exception text without applying the same redaction requirement.
+
+#### Implementation registry and availability probe contracts
+
+An `ImplementationDefinition` is an immutable registered description of one concrete implementation. Its initial Python contract contains:
+
+- `implementation_id`: stable identifier matching the corresponding catalog reference;
+- `priority`: explicit integer priority; a greater number means higher priority;
+- `configuration`: its `ConfigurationSpec`, empty when no implementation-specific configuration is required;
+- `invoker`: the implementation-specific invocation object used by Dispatcher;
+- `availability_probe`: an optional callable probe.
+
+The Registry maintains one common set of these definitions for Availability and Dispatcher. It rejects duplicate identifiers and never silently overwrites an existing definition. It stores implementation definitions, not environment-specific runtime configuration. Registry validates the declarative configuration specification at registration; it does not assess current availability or execute probes.
+
+The invocation object is separate from the availability probe. It encapsulates the mechanism for executing the implementation and is used only by Dispatcher after candidate selection. Its concrete adapter or callable interface is not prescribed by the Registry contract. The HTTP adapter remains responsible for HTTP transport details; Registry and Availability do not depend on HTTP endpoints or agent-specific protocols.
+
+An availability probe is a synchronous callable conforming to the `AvailabilityProbe` protocol. It receives only the candidate's `RuntimeContextView` and a positive `timeout_seconds` limit, and returns a `ProbeResult`. The initial `ProbeResult` is immutable and contains:
+
+- `status`: `available`, `unavailable`, or `unknown`;
+- `evidence`: a tuple of diagnostic evidence strings, empty by default;
+- `reason`: an optional diagnostic reason.
+
+A probe may inspect the environment and perform observational checks, but it must not modify shared context or configuration and must not invoke the implementation itself. It must honor the supplied timeout for its blocking operations. The timeout is cooperative in this initial design; Availability does not claim to forcibly interrupt an arbitrary synchronous Python callable. A probe that cannot complete its check within the limit returns or raises in a way that Availability records as `unknown`.
+
+Availability validates each probe result. An exception, timeout, malformed result, or invalid status produces `unknown` for that candidate and does not interrupt evaluation of remaining candidates. Diagnostic information must be sanitized so sensitive configuration values are never exposed. A probe's failure does not stop the overall assessment.
+
+Each candidate assessment is represented by an immutable `CandidateAvailability` containing `implementation_id`, `status`, `evidence`, and `reason`. It also represents cases where the probe was not invoked because configuration was missing or invalid, the implementation was not registered, or no probe was declared.
+
+Each operation-level `AvailabilityResult` is immutable and contains `operation_id`, aggregated `status`, the complete ordered collection of candidate assessments, and an optional global `reason`. The aggregate status follows these rules:
+
+| Candidate assessments | Operation availability |
+|---|---|
+| At least one `available` | `available` |
+| All candidates are `unavailable` | `unavailable` |
+| No candidate is `available`, and at least one is `unknown` | `unknown` |
+
+All declared candidates are evaluated, even after an available candidate has been found. If an operation declares no implementations, its availability is `unavailable`, with reason `no_implementations_declared`. If the catalog references an implementation absent from the Registry, that candidate is `unavailable`, with reason `implementation_not_registered`. A registered implementation without an availability probe is `unknown`, with reason `availability_probe_not_declared`, unless explicit contextual evidence supplied through a separately defined mechanism establishes its status.
+
+Availability does not select or invoke implementations. Dispatcher considers only candidates assessed as `available` and selects the candidate with the highest numeric priority. If priorities tie, the candidate whose `implementation_id` is lexicographically smallest is selected. This makes selection deterministic and keeps priority separate from availability.
+
+At plan level, every required operation must be `available` before execution begins. If any required operation is `unavailable` or `unknown`, the plan does not enter execution and its global status is `availability_failed`; detailed operation and candidate states remain available in the assessment results.
 
 Preconditions are declared by each `OperationDefinition`. Their actual satisfaction is evaluated immediately before the corresponding operation is dispatched, not globally at the beginning of the plan. This allows each evaluation to account for the current environment and for changes caused by earlier operations.
 
@@ -561,7 +624,7 @@ The seven logical modules retain the responsibilities and dependency boundaries 
 - `executor.py`: sequential plan lifecycle and execution control.
 - `execution_record.py`: execution state, results, evidence, and events.
 
-The `implementations/registry.py` module maintains the common implementation registry used by availability assessment and dispatch. Each implementation definition has a unique `implementation_id`, an integer `priority`, and an optional availability probe. Duplicate identifiers are rejected; registration does not silently overwrite an existing definition. The registry stores implementation definitions, not environment-specific runtime configuration. The `adapters/http.py` module encapsulates HTTP communication with the existing agents. `main.py` remains the application entry point and does not absorb the coordinator's execution responsibilities.
+The `implementations/registry.py` module maintains the common implementation registry used by availability assessment and dispatch. Each implementation definition has a unique `implementation_id`, an integer `priority`, a declarative configuration specification, an invocation object, and an optional availability probe. Duplicate identifiers and invalid configuration specifications are rejected; registration does not silently overwrite an existing definition. The registry stores implementation definitions, not environment-specific runtime configuration. The `adapters/http.py` module encapsulates HTTP communication with the existing agents. `main.py` remains the application entry point and does not absorb the coordinator's execution responsibilities.
 
 The existing `agents/` and `shared/` boundaries remain unchanged. Agent communication contracts stay in `shared/`; coordinator-domain models remain within the coordinator. This is the approved physical organization for the initial declarative-plan increment. It does not introduce additional runtime behavior or change the agreed logical contracts.
 
@@ -569,14 +632,14 @@ The existing `agents/` and `shared/` boundaries remain unchanged. Agent communic
 
 ### 11.1 Module contracts and dependency boundaries
 
-The coordinator modules interact through explicit inputs and outputs. These contracts describe responsibilities and information flow; they do not prescribe specific Python classes, function signatures, or storage mechanisms.
+The coordinator modules interact through explicit inputs and outputs. The contracts below include the initial Python-level interfaces for RuntimeContext, implementation definitions, and availability assessment; they do not prescribe persistence mechanisms or concrete provider-specific adapter implementations.
 
 | Module | Input | Output or responsibility |
 |---|---|---|
 | `plan` | Operation descriptions and parameters | Represents a `Plan` and its `PlanOperation` entries. |
 | `catalog` | Operation identifier | Returns the corresponding `OperationDefinition`, if defined. |
 | `validator` | Complete plan | Returns a `ValidationResult` containing validity, errors, warnings, and the validated plan when valid. The current increment validates literal parameters only. |
-| `availability` | Validated plan, implementation registry, and runtime context | Evaluates every declared candidate, preserves candidate status/evidence/reason, and returns an `AvailabilityResult` with operation-level availability. It does not select or invoke implementations. |
+| `availability` | Validated plan, implementation registry, and the plan execution's immutable runtime context | Validates and normalizes each candidate's configuration, builds restricted context views, evaluates every declared candidate, and returns operation-level `AvailabilityResult` values. It does not select or invoke implementations. |
 | `dispatcher` | Plan operation, availability result, resolved parameters | Selects only an `available` candidate according to the explicit-priority policy, invokes it through its adapter, and returns an `OperationResult`. If no candidate is available, invokes nothing. |
 | `executor` | Plan | Coordinates validation, availability assessment, sequential dispatch, reference resolution, stopping conditions, and final execution state; returns an `ExecutionRecord`. |
 | `execution_record` | Execution events, results, evidence, and state changes | Maintains the execution record; it does not decide what to execute. |
