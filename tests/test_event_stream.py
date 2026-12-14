@@ -435,5 +435,209 @@ class EventStreamTests(unittest.TestCase):
         self.assertTrue(self.stream._is_registered_emitter(self.record_emitter))
 
 
+    def _register_record_cell(self, initial_state=None):
+        if initial_state is None:
+            initial_state = {"status": "pending"}
+        return self.stream.register_state_cell(
+            owner="execution_record",
+            emitter=self.record_emitter,
+            initial_state=initial_state,
+        )
+
+    def _register_control_cell(self, initial_state=None):
+        if initial_state is None:
+            initial_state = {"status": "active"}
+        return self.stream.register_state_cell(
+            owner="execution_control",
+            emitter=self.control_emitter,
+            initial_state=initial_state,
+        )
+
+    def test_commit_atomically_publishes_multiple_transitions_and_event_batch(self):
+        record_initial = {"status": "pending"}
+        control_initial = {"status": "active"}
+        record_cell = self._register_record_cell(record_initial)
+        control_cell = self._register_control_cell(control_initial)
+        record_new = {"status": "running"}
+        control_new = {"status": "interrupted"}
+        record_transition = PreparedTransition(
+            record_cell,
+            record_initial,
+            record_new,
+            self.record_emitter,
+            (EventSpecification("record_created", {"message": "started"}),),
+        )
+        control_transition = PreparedTransition(
+            control_cell,
+            control_initial,
+            control_new,
+            self.control_emitter,
+            (EventSpecification("cancel_requested", {"request_id": "r-1"}),),
+        )
+        administrative_batch = PreparedEventBatch(
+            self.record_emitter,
+            (EventSpecification("record_created", {"message": "observed"}),),
+        )
+
+        result = self.stream.commit(record_transition, control_transition, administrative_batch)
+
+        self.assertTrue(result.committed)
+        self.assertIs(record_cell.read(), record_new)
+        self.assertIs(control_cell.read(), control_new)
+        self.assertEqual([event.sequence for event in result.events], [1, 2, 3])
+        self.assertEqual(
+            [event.source for event in result.events],
+            ["execution_record", "execution_control", "execution_record"],
+        )
+        self.assertEqual(self.stream.events, result.events)
+
+    def test_state_only_transition_commits_without_consuming_event_sequence(self):
+        initial = {"status": "pending"}
+        cell = self._register_record_cell(initial)
+        replacement = {"status": "running"}
+        transition = PreparedTransition(cell, initial, replacement, self.record_emitter, ())
+
+        result = self.stream.commit(transition)
+
+        self.assertTrue(result.committed)
+        self.assertEqual(result.events, ())
+        self.assertIs(cell.read(), replacement)
+        event = self.record_emitter.record("record_created", {"message": "after"})
+        self.assertEqual(event.event.sequence, 1)
+
+    def test_stale_transition_is_rejected_without_mutation(self):
+        initial = {"status": "pending"}
+        cell = self._register_record_cell(initial)
+        first_state = {"status": "running"}
+        second_state = {"status": "finished"}
+        first = PreparedTransition(cell, initial, first_state, self.record_emitter, ())
+        stale = PreparedTransition(cell, initial, second_state, self.record_emitter, ())
+
+        self.assertTrue(self.stream.commit(first).committed)
+        rejected = self.stream.commit(stale)
+
+        self.assertFalse(rejected.committed)
+        self.assertEqual(rejected.rejection_reason, "stale_state")
+        self.assertIs(cell.read(), first_state)
+        self.assertEqual(self.stream.events, ())
+
+    def test_duplicate_state_cell_is_rejected(self):
+        initial = {"status": "pending"}
+        cell = self._register_record_cell(initial)
+        first = PreparedTransition(cell, initial, {"status": "running"}, self.record_emitter, ())
+        second = PreparedTransition(cell, initial, {"status": "finished"}, self.record_emitter, ())
+
+        rejected = self.stream.commit(first, second)
+
+        self.assertEqual(rejected.rejection_reason, "duplicate_state_cell")
+        self.assertIs(cell.read(), initial)
+        self.assertEqual(self.stream.events, ())
+
+    def test_transition_rejects_unregistered_cell(self):
+        other_stream = EventStream(
+            run_id="foreign-run",
+            contracts=(EventContract("record_created", 1, frozenset({"execution_record"})),),
+        )
+        foreign_emitter = other_stream.register_emitter("execution_record")
+        foreign_cell = other_stream.register_state_cell(
+            owner="execution_record",
+            emitter=foreign_emitter,
+            initial_state={"status": "pending"},
+        )
+        transition = PreparedTransition(
+            foreign_cell,
+            foreign_cell.read(),
+            {"status": "running"},
+            foreign_emitter,
+            (),
+        )
+
+        rejected = self.stream.commit(transition)
+
+        self.assertEqual(rejected.rejection_reason, "state_cell_not_registered")
+        self.assertEqual(self.stream.events, ())
+
+    def test_transition_rejects_emitter_not_bound_to_cell(self):
+        initial = {"status": "pending"}
+        cell = self._register_record_cell(initial)
+        transition = PreparedTransition(
+            cell,
+            initial,
+            {"status": "running"},
+            self.control_emitter,
+            (),
+        )
+
+        rejected = self.stream.commit(transition)
+
+        self.assertEqual(rejected.rejection_reason, "state_cell_emitter_mismatch")
+        self.assertIs(cell.read(), initial)
+
+    def test_transition_requires_exact_registered_state_type(self):
+        from types import MappingProxyType
+
+        initial = {"status": "pending"}
+        cell = self._register_record_cell(initial)
+        transition = PreparedTransition(
+            cell,
+            initial,
+            MappingProxyType({"status": "running"}),
+            self.record_emitter,
+            (),
+        )
+
+        rejected = self.stream.commit(transition)
+
+        self.assertEqual(rejected.rejection_reason, "invalid_state_type")
+        self.assertIs(cell.read(), initial)
+
+    def test_transition_clock_failure_leaves_state_and_history_unchanged(self):
+        stream = EventStream(
+            run_id="run-transition-clock",
+            contracts=(EventContract("record_created", 1, frozenset({"execution_record"})),),
+            clock=FailingClock(),
+        )
+        emitter = stream.register_emitter("execution_record")
+        initial = {"status": "pending"}
+        cell = stream.register_state_cell(
+            owner="execution_record",
+            emitter=emitter,
+            initial_state=initial,
+        )
+        replacement = {"status": "running"}
+        transition = PreparedTransition(
+            cell,
+            initial,
+            replacement,
+            emitter,
+            (EventSpecification("record_created", {"message": "started"}),),
+        )
+
+        with self.assertRaises(RuntimeError):
+            stream.commit(transition)
+
+        self.assertIs(cell.read(), initial)
+        self.assertEqual(stream.events, ())
+        accepted = emitter.record("record_created", {"message": "after"})
+        self.assertEqual(accepted.event.sequence, 1)
+
+    def test_validation_priority_prefers_stream_closed_over_invalid_item(self):
+        self.stream.close()
+
+        rejected = self.stream.commit(object())
+
+        self.assertEqual(rejected.rejection_reason, "stream_closed")
+
+    def test_validation_priority_checks_commit_structure_before_duplicate_cells(self):
+        initial = {"status": "pending"}
+        cell = self._register_record_cell(initial)
+        transition = PreparedTransition(cell, initial, {"status": "running"}, self.record_emitter, ())
+
+        rejected = self.stream.commit(transition, object())
+
+        self.assertEqual(rejected.rejection_reason, "invalid_commit_item")
+        self.assertIs(cell.read(), initial)
+
+
 if __name__ == "__main__":
     unittest.main()
