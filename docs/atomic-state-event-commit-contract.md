@@ -30,6 +30,8 @@ A StateCell contains one reference to a complete immutable state value. A transi
 
 **Registration contract:** EventStream registers a cell through the conceptual API `register_state_cell(owner, initial_state, emitter)`. Initially, the only admitted owners are `execution_record` and `execution_control`, with at most one cell for each owner in a run. The emitter must already be registered in that same EventStream and authorized for the owner. Registration fixes the cell's owner, emitter association, `run_id`, and exact initial-state type; none can be reassigned. Registration is rejected after stream closure. The initial state is supplied exactly once by the owning component during context construction.
 
+StateCell stores only its current state reference and the shared synchronization lock. It does not store owner, emitter, `run_id`, or registered state type. EventStream retains those metadata in its private registration record, keyed by StateCell object identity. StateCell therefore uses identity semantics rather than structural equality; two distinct cells are never interchangeable, even if their states compare equal.
+
 The logical owner is identified by a typed role, initially `execution_record` or `execution_control`. Registration binds the cell to that owner, one emitter authorized for that owner, and one immutable `run_id`. EventStream retains the registered object identities and validates the exact cell/emitter association during commit; matching a role name alone is insufficient. This binding cannot be reassigned.
 
 ExecutionRecord and ExecutionControl have separate StateCells and share the synchronization boundary administered by their per-run EventStream. Each component retains a reference to that same EventStream so its compatibility methods can submit prepared transitions for commit. The EventStream is created first; component registration creates the StateCell and binds its owner, authorized emitter, and immutable `run_id`. A component may request a commit but cannot publish a state replacement itself.
@@ -64,7 +66,7 @@ Preparation performs the component's domain validation and computes the complete
 
 The expected-state reference provides optimistic conflict detection and is compared by object identity (`is`), not structural equality. If another transition has replaced the StateCell after preparation, the prepared transition is stale and must be rejected rather than silently applied over the newer state.
 
-`PreparedTransition` is an immutable value. Its `events` collection is normalized to a tuple and every member is validated as an `EventSpecification`. The transition's `emitter` field is explicit for inspection, but commit validates it by object identity against the emitter fixed at StateCell registration; a caller cannot substitute another emitter. `new_state` must be immutable, including its nested values. That guarantee belongs to the state-owning component; EventStream does not attempt generic recursive freezing of arbitrary state objects. At registration, the cell captures `type(initial_state)` as its state type. Every proposed `new_state` must satisfy exact type equality (`type(new_state) is registered_state_type`); subclasses and replacement with a different type are rejected.
+`PreparedTransition` is an immutable value. Its `events` collection is normalized to a tuple and every member is validated as an `EventSpecification`. Construction validates only the structural types of its fields; it does not consult EventStream's private registration metadata. The transition's `emitter` field is explicit for inspection, but commit validates it by object identity against the emitter fixed at StateCell registration; a caller cannot substitute another emitter. `new_state` must be immutable, including its nested values. That guarantee belongs to the state-owning component; EventStream does not attempt generic recursive freezing of arbitrary state objects. During commit, EventStream obtains the registered state type from its private cell-registration record and requires exact type equality (`type(new_state) is registered_state_type`); subclasses and replacement with a different type are rejected. The same commit-time validation checks cell registration, owner/emitter association, run identity, and expected-state identity.
 
 A commit batch must not contain more than one transition for the same StateCell. Components that need to combine several internal changes must prepare one complete transition for that cell.
 
@@ -214,10 +216,10 @@ It does not guarantee:
 - rollback of external application effects;
 - forced interruption of arbitrary synchronous collaborators;
 - cross-process or distributed transactions;
-- a specific Python synchronization primitive or execution technology;
+- a specific execution technology;
 - a particular public Python signature beyond the conceptual contracts stated here.
 
-The exact Python class definitions, lock-sharing mechanism, result reason-code type, and integration with existing dataclasses remain implementation decisions. They must preserve the guarantees above.
+The exact Python class definitions, result reason-code type, and integration with existing dataclasses remain implementation decisions. The synchronization mechanism is specified: one per-run `Lock` is shared by EventStream and all StateCells registered with it. Implementations must preserve the guarantees above.
 
 ## 12. Relationship to current implementation
 
