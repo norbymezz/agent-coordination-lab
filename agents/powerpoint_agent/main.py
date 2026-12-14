@@ -16,6 +16,16 @@ from typing import Any
 from shared.models import SlideContent
 
 
+def read_json_file(file_path: str | Path) -> Any:
+    """Read JSON encoded as UTF-8 or BOM-marked UTF-16."""
+    raw = Path(file_path).read_bytes()
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        text = raw.decode("utf-16")
+    else:
+        text = raw.decode("utf-8-sig")
+    return json.loads(text)
+
+
 def validate_slide_content(value: Any) -> SlideContent:
     """Validate and normalize the JSON payload before starting PowerPoint."""
     if not isinstance(value, dict):
@@ -119,7 +129,7 @@ def main() -> int:
     args = parser.parse_args()
 
     try:
-        raw_content = json.loads(args.input_json.read_text(encoding="utf-8-sig"))
+        raw_content = read_json_file(args.input_json)
         content = validate_slide_content(raw_content)
         result = create_powerpoint_slide(content, args.output)
     except (OSError, UnicodeError, json.JSONDecodeError, ValueError, RuntimeError) as exc:
