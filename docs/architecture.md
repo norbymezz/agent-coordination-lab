@@ -178,8 +178,9 @@ Validation covers:
 - whether parameter values satisfy constraints;
 - whether result references point to valid earlier results;
 - whether dependencies and ordering are coherent;
-- whether the required implementations are known and applicable;
-- whether permissions and restrictions allow the planned work.
+- whether the catalog definition declares implementation references in the expected form.
+
+The validator does not consult the implementation registry and does not determine whether an implementation is registered, configured, or currently available. Those checks belong to the availability assessment. Authorization remains a separate requirement before dispatch; a general authorization mechanism is not part of the initial declarative-plan increment.
 
 Additional operation-specific checks may still be required during execution because application state and resource availability can change.
 
@@ -304,6 +305,36 @@ The seven logical modules retain the responsibilities and dependency boundaries 
 The `implementations/registry.py` module maintains the common implementation registry used by availability assessment and dispatch. The `adapters/http.py` module encapsulates HTTP communication with the existing agents. `main.py` remains the application entry point and does not absorb the coordinator's execution responsibilities.
 
 The existing `agents/` and `shared/` boundaries remain unchanged. Agent communication contracts stay in `shared/`; coordinator-domain models remain within the coordinator. This is the approved physical organization for the initial declarative-plan increment. It does not introduce additional runtime behavior or change the agreed logical contracts.
+
+### 11.1 Module contracts and dependency boundaries
+
+The coordinator modules interact through explicit inputs and outputs. These contracts describe responsibilities and information flow; they do not prescribe specific Python classes, function signatures, or storage mechanisms.
+
+| Module | Input | Output or responsibility |
+|---|---|---|
+| `plan` | Operation descriptions and parameters | Represents a `Plan` and its `PlanOperation` entries. |
+| `catalog` | Operation identifier | Returns the corresponding `OperationDefinition`, if defined. |
+| `validator` | Complete plan | Returns a `ValidationResult` containing validity, errors, warnings, and the validated plan when valid. |
+| `availability` | Validated plan | Returns an `AvailabilityResult` describing the availability of candidate implementations. |
+| `dispatcher` | Plan operation, selected implementation, resolved parameters | Invokes the implementation through its adapter and returns an `OperationResult`. |
+| `executor` | Plan | Coordinates validation, availability assessment, sequential dispatch, reference resolution, stopping conditions, and final execution state; returns an `ExecutionRecord`. |
+| `execution_record` | Execution events, results, evidence, and state changes | Maintains the execution record; it does not decide what to execute. |
+| `implementations.registry` | Implementation identifier | Returns the corresponding `ImplementationDefinition`, if registered. |
+| `adapters.http` | Agent-specific request data | Performs HTTP communication and returns the agent response in the adapter contract. |
+
+The following dependency boundaries apply:
+
+- `plan` and `catalog` do not depend on execution modules.
+- `validator` consults `catalog`, but does not consult the implementation registry.
+- `availability` consults the implementation registry to assess registration, configuration, requirements, and contextual readiness.
+- `dispatcher` consults the same registry to resolve the selected implementation and its adapter.
+- `executor` coordinates the validator, availability assessment, dispatcher, and execution record.
+- `execution_record` stores information and exposes record updates; it does not depend on or control the executor.
+- The HTTP adapter encapsulates transport details and agent-specific request/response translation. Other coordinator modules do not depend on HTTP endpoints or transport details.
+
+The validator checks that catalog entries exist and that their declared implementation references are structurally valid according to the catalog definition. It does not establish that those implementations are registered or usable. Availability performs those environment-dependent checks. This separation avoids duplicating registry knowledge in the validator.
+
+Authorization remains conceptually distinct from technical capability and availability. The architecture requires applicable authorization before dispatch, but a dedicated authorization module or mechanism has not been designed or implemented in this initial increment.
 
 ## 12. Relationship to the current implementation
 
