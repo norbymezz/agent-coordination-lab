@@ -263,7 +263,7 @@ Plan validation checks the structural and semantic coherence of declared precond
 
 ### 7.2 Availability and precondition assessment
 
-Availability is assessed after successful plan validation, immediately before dispatching each operation. It determines whether that operation has at least one implementation that is usable in the current context at that point in the plan. Availability is therefore dynamic: earlier operations may change the environment and affect the candidates available to later operations. If the current operation has no usable implementation, it is not dispatched, the plan stops, and its global status is `availability_failed`. Results from earlier operations are retained; later operations remain `not_started`.
+Each operation follows a per-operation readiness sequence immediately before dispatch: authorization, precondition evaluation, and then availability assessment. Each stage is evaluated against the current execution context; earlier operations may change the environment, resources, permissions, or application state and thereby affect later evaluations. A stage that blocks the operation prevents all subsequent stages and dispatch for that operation. Results from earlier operations are retained; later operations remain `not_started`.
 
 For each required operation, Availability evaluates **all** implementation candidates declared by its `OperationDefinition`. It does not stop when it finds the first usable candidate. Each candidate retains its own assessment, including status, evidence, and reason:
 
@@ -411,9 +411,9 @@ All declared candidates are evaluated, even after an available candidate has bee
 
 Availability does not select or invoke implementations. Dispatcher uses the same authoritative Registry definitions used by Availability and considers only candidates assessed as `available`. It selects the candidate with the highest numeric priority. If priorities tie, the candidate whose `implementation_id` is lexicographically smallest is selected. This makes selection deterministic and keeps priority separate from availability. The evaluation order of candidate assessments does not affect selection order.
 
-Immediately before each operation is dispatched, its availability must be `available`. If it is `unavailable` or `unknown`, that operation is not dispatched and the plan stops with `availability_failed`; detailed operation and candidate states remain available in the assessment results. Earlier verified operation results are retained.
+Availability is evaluated only after authorization and preconditions have both permitted the operation to proceed. Immediately before dispatch, its availability must be `available`. If it is `unavailable` or `unknown`, that operation is not dispatched and the plan stops with `availability_failed`; detailed operation and candidate states remain available in the assessment results. Earlier verified operation results are retained.
 
-Preconditions are declared by each `OperationDefinition`. Their actual satisfaction is evaluated immediately before the corresponding operation is dispatched, not globally at the beginning of the plan. This allows each evaluation to account for the current environment and for changes caused by earlier operations.
+Preconditions are declared by each `OperationDefinition`. Their actual satisfaction is evaluated after authorization and immediately before availability assessment, not globally at the beginning of the plan. This allows each evaluation to account for the current environment and for changes caused by earlier operations.
 
 Each precondition evaluation has one of three outcomes:
 
@@ -423,7 +423,7 @@ Each precondition evaluation has one of three outcomes:
 
 Both `not_satisfied` and `unknown` block the operation, but their distinct causes must be recorded. A blocked operation is not executed, the plan stops, prior results are retained, and later operations remain `not_started`. The global status is `precondition_failed`.
 
-No separate precondition-invalidation mechanism is required. Preconditions are evaluated against the current state before each operation. The current `ConditionDefinition` is descriptive; it does not itself provide an executable predicate. The evaluator interface, evidence sources, timeout and error semantics, and mapping from declared conditions to concrete checks remain open technical decisions. A condition must not be treated as satisfied merely because it is declared.
+No separate precondition-invalidation mechanism is required. Preconditions are evaluated against the current state before each operation. The current `ConditionDefinition` is descriptive; it does not itself provide an executable predicate. A separate, read-only `ConditionEvaluator` evaluates declared conditions against a restricted view of the current runtime context and returns a structured `ConditionEvaluation` with status (`satisfied`, `not_satisfied`, or `unknown`) and supporting evidence. It is separate from the implementation Registry: evaluating a condition does not select, inspect, or invoke an implementation. A condition must not be treated as satisfied merely because it is declared. The mapping from condition definitions to concrete checks and evidence sources remains provider- or domain-specific. The evaluator has a bounded time allowance; timeout, execution error, malformed output, or insufficient evidence yields `unknown`, unless independent evidence positively establishes `not_satisfied`. Diagnostic output is sanitized under the sensitive-data rules.
 
 ### 7.3 Execution and verification are separate stages
 
@@ -459,7 +459,7 @@ The allowed `execution_status` values are:
 
 - `succeeded`: execution completed and reported success;
 - `failed`: execution completed and reported failure;
-- `blocked`: the operation was reached but execution did not begin because availability was `unavailable` or `unknown`, or because a precondition was `not_satisfied` or `unknown`. The corresponding `AvailabilityResult` or precondition assessment, together with a stable error code, identifies the blocking cause;
+- `blocked`: the operation was reached but execution did not begin because authorization was `denied` or `unknown`, a precondition was `not_satisfied` or `unknown`, or availability was `unavailable` or `unknown`. The corresponding authorization, precondition, or `AvailabilityResult`, together with a stable error code, identifies the blocking cause;
 - `not_started`: the operation was not reached because the plan stopped earlier;
 - `indeterminate`: execution began, but its outcome could not be determined.
 
@@ -493,7 +493,9 @@ Its conceptual fields are:
 | `started_at` | Time at which execution entered `running`; null before then. |
 | `finished_at` | Time at which the record was definitively closed; null while open. |
 | `validation_result` | Result of validating the complete plan. |
-| `availability_results` | Ordered results of assessing availability for each operation reached for dispatch. Each result is associated with a specific `plan_operation_id` and its semantic `operation_id`. |
+| `authorization_results` | Ordered authorization evaluations for each operation reached in the per-operation readiness sequence, each associated with `plan_operation_id` and `operation_id`. |
+| `precondition_results` | Ordered precondition evaluations for each operation reached in the per-operation readiness sequence, each associated with `plan_operation_id` and `operation_id`. |
+| `availability_results` | Ordered results of assessing availability for each operation that passes authorization and precondition evaluation. Each result is associated with a specific `plan_operation_id` and its semantic `operation_id`. |
 | `operation_results` | Exactly one result per plan operation after successful validation, ordered as in the plan. |
 | `verification_results` | Verification results for operations whose execution may have produced effects, ordered by plan occurrence. |
 | `events` | Chronological history of significant lifecycle events. |
@@ -511,7 +513,8 @@ The global status values are:
 
 - `success`: all required results have been verified;
 - `validation_failed`: the plan did not pass validation;
-- `availability_failed`: the operation reached for dispatch has no usable implementation in the current context;
+- `authorization_failed`: an operation was blocked because authorization was denied or could not be established;
+- `availability_failed`: the operation reached availability assessment but had no usable implementation in the current context;
 - `precondition_failed`: an operation was blocked by a precondition that was not satisfied or could not be determined;
 - `execution_failed`: an execution failure prevented completion and the intended result was not established as achieved;
 - `verification_failed`: evidence establishes that at least one required result was not achieved;
@@ -526,7 +529,7 @@ A plan that fails validation receives `validation_failed` before entering `runni
 1. If verification evidence conclusively demonstrates that any required result was not achieved, the outcome is `verification_failed`, regardless of an earlier interruption or other stopping cause.
 2. If every plan operation has its required result verified, the outcome is `success`. An execution report of `failed` does not prevent success when verification independently establishes the intended result.
 3. If cancellation or timeout was acknowledged before the plan completed and unresolved work remains, the outcome is the interruption cause that first took effect, as established by the coordinator-assigned event sequence. A later interruption of the other kind is retained as an event but does not replace the first stopping cause.
-4. Otherwise, the outcome is the cause that first prevented further plan progress: `availability_failed`, `precondition_failed`, or `execution_failed`. If execution began but its outcome or required effect remains unresolved and no more specific cause applies, the outcome is `not_verifiable`.
+4. Otherwise, the outcome is the cause that first prevented further plan progress: `authorization_failed`, `precondition_failed`, `availability_failed`, or `execution_failed`. If execution began but its outcome or required effect remains unresolved and no more specific cause applies, the outcome is `not_verifiable`.
 
 These rules separate the event that stopped plan progression from the definitive conclusion supported by subsequent evidence. The event history retains all causes, including causes that do not determine the final status.
 
@@ -536,9 +539,9 @@ These rules separate the event that stopped plan progression from the definitive
 
 Cancellation and timeout are distinct interruption causes. Cancellation is an external request; timeout occurs when an established time limit expires.
 
-A cancellation request is associated with the execution's `run_id`. The request and its recognition are separate events. A pending request may be withdrawn before acknowledgement. The system must establish a single ordering when withdrawal and acknowledgement race. Once cancellation is acknowledged, no further plan operations are started. Because probes and invokers are synchronous callables in the initial contract, the execution-control mechanism must still be able to receive and order cancellation requests while one of them is running. The concurrency or external request-handling mechanism that provides this behavior remains open; a synchronous call must not be assumed to be forcibly interruptible.
+A cancellation request is associated with the execution's `run_id`. The request and its recognition are separate events. A pending request may be withdrawn before acknowledgement. The system must establish a single ordering when withdrawal and acknowledgement race. Once cancellation is acknowledged, no further plan operations are started. Because probes and invokers are synchronous callables in the initial contract, the execution-control mechanism must still be able to receive and order cancellation requests while one of them is running. The concurrency or external request-handling mechanism that provides this behavior remains open; a synchronous call must not be assumed to be forcibly interruptible. The same control path must accept and order cancellation while authorization evaluators, precondition evaluators, availability probes, invokers, or verifiers are running. Once interruption is acknowledged, no subsequent readiness stage, implementation dispatch, or new plan operation may start. An already-running synchronous callable may finish later; its outcome is recorded and, if effects may have occurred, may be verified within the permitted follow-up period.
 
-A plan-level timeout starts when the record enters `running`; it excludes record creation and plan validation, but includes per-operation availability assessments, dispatch, execution, and verification. An optional operation-level timeout may also apply. If both are active, the first to expire stops the plan. The actual timeout values and their configuration remain open and are not part of the declarative plan.
+A plan-level timeout starts when the record enters `running`; it excludes record creation and plan validation, but includes per-operation authorization and precondition evaluation, availability assessment, dispatch, execution, and verification. An optional operation-level timeout may also apply. If both are active, the first to expire stops the plan. The actual timeout values and their configuration remain open and are not part of the declarative plan.
 
 Neither cancellation nor timeout implies that an in-progress agent or application has been interrupted. An operation already in progress may complete, fail, or remain indeterminate. Any available outcome is recorded. If the operation may have produced effects, those effects are verified when evidence can be obtained.
 
@@ -576,8 +579,10 @@ A closed record does not imply that an external application or agent has ceased 
 The `events` collection preserves the chronological sequence of significant occurrences. Every event associated with a plan operation identifies that occurrence by `plan_operation_id`; where relevant, it also identifies the semantic `operation_id` and selected `implementation_id`. Events are ordered by a coordinator-assigned sequence number, which provides an unambiguous order even when timestamps are equal. The collection includes:
 
 - record creation and entry into `running`;
-- plan validation and each per-operation availability outcome;
+- plan validation;
+- each per-operation authorization outcome, including whether policy or explicit user consent supplied the decision;
 - precondition evaluations and their three-valued outcomes;
+- each per-operation availability outcome;
 - operation start and completion;
 - verification start and completion;
 - cancellation request, withdrawal, and acknowledgement;
@@ -591,12 +596,17 @@ The event model must preserve enough ordering information to resolve races, espe
 
 ## 8. Authorization and effects
 
-Technical capability does not imply permission to act.
+Technical capability does not imply permission to act. Capability discovery, implementation knowledge, current readiness, and authorization are distinct. Authorization applies to the specific operation instance and its action scope; it must not be inferred merely because an operation is technically possible or appears in the catalog.
 
-Capability discovery, implementation knowledge, current readiness, and authorization are distinct. Authorization applies to the specific task and action scope; it must not be inferred merely because an operation is technically possible or appears in the catalog.
+The operation contract must make relevant effects, scope, persistence, reversibility, and risks visible before execution. Applicable permission and policy constraints are evaluated for every `PlanOperation`, not once for an entire Task or Plan. An authorization result is scoped to that operation occurrence and is not transferable to another occurrence.
 
-The operation contract should make relevant effects, scope, persistence, reversibility, and risks visible before execution. The coordinator or other responsible core component must apply applicable permission and policy constraints before dispatch.
+Authorization combines established policies with explicit user consent when required by the operation's declared requirements. Policies may permit or prohibit actions for relevant operations, resources, actors, and contexts. Required consent must be an explicit approval of the particular operation and its disclosed scope. Consent is not inferred from silence, from a broader task request, or from approval of another operation. User consent cannot override a policy prohibition.
 
+The evaluator returns `authorized`, `denied`, or `unknown`. Only `authorized` permits the lifecycle to continue. `denied` and `unknown` block the operation and produce the global outcome `authorization_failed`, while retaining their distinct reasons in the per-operation authorization result. A blocked operation is not passed to precondition evaluation, Availability, or Dispatcher.
+
+Authorization is evaluated immediately before preconditions, then availability, dispatch, execution, and verification. A new operation always receives a new authorization evaluation, including when its requirements appear identical to those of an earlier operation. If relevant parameters, target, effects, or context change before dispatch, the authorization decision must be evaluated against the changed operation scope rather than reused.
+
+The policy source, consent interaction mechanism, actor identity model, and concrete authorization evaluator interface remain open technical decisions. Authorization evaluation is bounded; timeout, evaluator error, malformed output, or insufficient evidence yields `unknown`. Its diagnostics and persisted evidence follow the sensitive-data handling rules.
 ## 9. Context, evidence, and execution records
 
 Observations are evidence about a particular context and time. They must not be treated as permanently valid. Preconditions are evaluated immediately before each operation against the current state, including changes caused by earlier operations. Result-reference validation and resolution are part of the broader plan model but are not implemented in the current literal-only validator increment.
