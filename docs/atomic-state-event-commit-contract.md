@@ -264,3 +264,210 @@ The exact Python class definitions, result reason-code type, and integration wit
 The existing EventStream, ExecutionRecord, and ExecutionControl implementations were developed as standalone components and currently have their own state/event handling arrangements. Their existing tests establish only the behavior covered by those implementations; they do not establish this integrated transaction contract.
 
 Implementation of StateCell, PreparedTransition, PreparedEventBatch, shared read synchronization, canonical event projections, and EventStream.commit() is a subsequent increment. Until that work is implemented and tested, the integrated atomicity guarantee is an agreed architectural requirement, not a verified runtime capability.
+
+
+## 13. Concrete Python implementation design
+
+This section closes the Python-level design choices required by the preceding contracts. It selects internal representations and APIs without changing the conceptual ownership model or introducing a new execution model.
+
+### 13.1 Module boundary
+
+The transaction primitives remain in `coordinator/event_stream.py` for the first integrated increment:
+
+- `StateCell`;
+- `PreparedTransition`;
+- `PreparationResult`;
+- `PreparedEventBatch`;
+- `EventSpecification`;
+- `ExecutionEvent`;
+- `CommitResult`;
+- `EventEmitter`;
+- `EventStream` and its immutable snapshot type.
+
+No separate transaction module is introduced. The state-owning domain models remain in `execution_record.py` and `execution_control.py`; those modules import the transaction primitives and do not own copies of them. This keeps transaction policy centralized without moving domain rules into EventStream.
+
+### 13.2 StateCell representation and registration
+
+`StateCell` is a small identity-based internal class with slots for exactly two values: the current state reference and the shared `threading.Lock`. It has no generated equality, hash, or representation behavior, no public setter, and no public mutation method. Its only supported public operation is `read()`. Subclassing is prohibited. Construction is restricted to EventStream's internal registration path; this is an API boundary, not a security boundary against arbitrary code executing in the same Python process.
+
+`read()` acquires the shared lock and returns the current state object. The returned object is safe to share because the owning component guarantees deep immutability.
+
+EventStream keeps a private identity registry:
+
+- key: `id(state_cell)`;
+- value: an immutable registration record containing a strong reference to the exact cell, owner, exact emitter object, run identifier, and registered state type.
+
+Every lookup checks both the integer key and `registration.cell is supplied_cell`. The strong reference prevents object collection and identifier reuse while registered. The registry is never keyed by StateCell equality or hashing. Only the two initially admitted owners, `execution_record` and `execution_control`, are accepted, with one cell per owner per stream.
+
+Emitter registration uses the same identity-safe pattern: a private mapping keyed by `id(emitter)`, retaining the exact emitter object and checking identity with `is`. EventEmitter equality must not make a separately constructed but structurally equal handle count as registered. Existing capability-token and source checks remain additional validation, not substitutes for identity registration.
+
+Registration is performed under the shared lock. It rejects a closed stream, an unsupported or duplicate owner, a non-registered emitter, an emitter whose source is not the owner, or an invalid initial state. The registered state type is exactly `type(initial_state)`. Registration does not emit an event or consume an event sequence. The initial state is supplied once by its owner during run-context construction.
+
+The StateCell receives the exact Lock object created by EventStream. No RLock or second per-component lock is introduced. EventStream commit accesses the cell's private slot directly while holding that lock; it never calls `read()` from inside the critical section.
+
+### 13.3 Immutable state models
+
+ExecutionRecord and ExecutionControl each use one frozen, slotted state dataclass as the complete observable state stored in their StateCell.
+
+The ExecutionRecord state contains all currently observable record fields: status, lifecycle timestamps, validation snapshot, validated plan and signature, authorization/precondition/availability results, operation results, verification results, and follow-up timing. Collection fields are tuples or immutable mappings. Existing immutable result dataclasses are reused where their contracts already fit.
+
+The ExecutionControl state contains control status, interruption cause and canonical interruption sequence, pending request identifier, immutable request-status mapping, scope-closed state, and active deadline/scope data. Remaining time is derived when building the view; it is never stored as a mutable countdown.
+
+Run identity, plan identity where applicable, injected clocks, EventStream references, StateCell references, and emitter handles are component binding metadata, not part of the replaceable state value. They are fixed during construction.
+
+A state replacement is always a complete new state object. No state field or nested collection is mutated in place. The owning component is responsible for deep immutability; EventStream validates only the exact top-level registered type and does not recursively freeze arbitrary state values.
+
+### 13.4 PreparedTransition and PreparationResult
+
+`PreparedTransition` is a frozen, slotted value with exactly these fields:
+
+- `state_cell`;
+- `expected_state`;
+- `new_state`;
+- `emitter`;
+- `events`.
+
+Its event collection is normalized to a tuple. Its constructor checks the structural field types and that every event member is an `EventSpecification`; it does not inspect EventStream registration metadata. Commit repeats defensive structural checks and returns the specified stable rejection code if a malformed object reaches the boundary despite normal construction.
+
+`expected_state` is the exact object reference read by the owner before it computed the transition. Commit compares it to the currently stored reference with `is`. `new_state` must have exactly the registered state type. A transition may contain zero event specifications when a valid state-only transition is required; an event-only batch may not be empty.
+
+`PreparationResult` is a frozen, slotted discriminated result with exactly one outcome:
+
+- prepared: `transition` contains a PreparedTransition and `rejection_reason` is `None`;
+- rejected: `transition` is `None` and `rejection_reason` is a non-empty component-defined string.
+
+The constructor rejects both-fields-present and neither-field-present states. The component defines the functional rejection codes. They are not EventStream commit rejection codes.
+
+Each existing state-mutating operation gains a corresponding `prepare_*` method. It applies the existing domain validation, reads the current immutable state, computes the complete replacement state and ordered event specifications, and returns PreparationResult. It performs no publication, event sequencing, or observable mutation. Existing public mutators remain compatibility façades: they call `prepare_*`, return the existing functional rejection shape when preparation is rejected, and otherwise call the associated EventStream's `commit(transition)`. They translate CommitResult back to their established public return type and preserve established exceptions wherever compatible. Any unavoidable behavior change must be documented and tested explicitly.
+
+The Executor may call preparation methods directly and combine multiple transitions in one commit. A component may produce only one transition for its StateCell in a given commit; multiple changes to one component must be folded into one complete new state.
+
+### 13.5 PreparedEventBatch and EventSpecification
+
+`PreparedEventBatch` is a frozen, slotted value containing one exact registered emitter and a non-empty tuple of EventSpecification values. Construction normalizes the collection and checks structural types. Commit repeats defensive checks. A malformed batch is classified as `invalid_prepared_event_batch`; a non-EventSpecification member is classified as `invalid_event_specification`, following the validation-priority contract.
+
+`EventSpecification` contains only `event_type` and `data`. It never accepts caller-selected source, run_id, sequence, timestamp, or contract version. Event data is copied and recursively frozen at the preparation boundary when it is a supported mapping. Commit validates it again, so bypassing ordinary constructors cannot bypass the transaction contract.
+
+### 13.6 CommitResult and event compatibility
+
+`CommitResult` remains frozen and contains:
+
+- `committed: bool`;
+- `events: tuple[ExecutionEvent, ...]`;
+- `rejection_reason: str | None`.
+
+Its valid outcomes are mutually exclusive. Success has a non-empty or empty event tuple as appropriate and no rejection reason; rejection has an empty event tuple and one stable rejection reason. State-only commits are therefore valid and may succeed with no canonical events. The existing event-only API still rejects an empty PreparedEventBatch and an empty commit.
+
+The existing `EventAppendResult` remains the return type of `EventEmitter.record()`. That method constructs a one-event PreparedEventBatch, calls EventStream.commit(), and maps the CommitResult to the established `accepted`, `event`, and `reason` fields. It is not an independent append implementation.
+
+EventStream's existing public history queries remain available. Their results are tuples of canonical ExecutionEvent objects. Existing event-only rejection strings remain unchanged. The new rejection codes apply to the integrated transition path and malformed integrated inputs.
+
+### 13.7 Canonical commit algorithm
+
+The implementation follows one explicit pipeline while holding the per-run Lock:
+
+1. Check stream closure.
+2. Check that at least one item was supplied and that every item has an admitted outer type and valid structure.
+3. Detect duplicate StateCell identities.
+4. Validate every StateCell and emitter identity, run binding, owner/source binding, and event-only emitter registration.
+5. Validate expected-state identity and exact replacement-state type.
+6. Validate event specifications in deterministic item/specification order: structure, event type, registered contract, source authorization, mapping shape, supported values, and pure contract validator.
+7. Acquire one timestamp per canonical event from the EventStream clock; reject no timestamp by conversion. An invalid or failing clock propagates an exception.
+8. Construct every canonical ExecutionEvent with contiguous provisional sequence numbers, build the complete replacement history tuple, and construct the successful CommitResult.
+9. Retain references to all previous StateCell values until after the lock is released. This prevents destruction/finalization of replaced state objects during the publication sequence.
+10. Publish each replacement state reference in commit-item order, then replace the canonical history reference. No callback, validator, clock, custom descriptor, collection allocation, or user-defined equality/hash operation is permitted in this phase.
+11. Release the lock and return the already constructed result.
+
+The history tuple remains the source of truth for the next sequence: the next sequence is `len(history) + 1`. No separately mutable sequence counter is maintained. This avoids a second piece of transaction state that could diverge from the published history.
+
+The no-fail publication guarantee applies to implementation-controlled plain storage and ordinary in-process execution. It does not claim recovery from interpreter/process failure, asynchronous process termination, memory corruption, or malicious code deliberately bypassing private APIs. State objects and their nested values must not define finalizers or other behavior that can perform externally visible work when references are released.
+
+### 13.8 Clock ownership and timestamps
+
+EventStream is the sole authority for canonical event timestamps and calls its injected clock only during commit, after all expected validation checks and before publication. It validates that each returned value is a timezone-aware datetime. Clock failures and invalid values propagate as unexpected exceptions without publishing state or events.
+
+Domain timestamps stored in ExecutionRecord or ExecutionControl are computed during preparation from an explicit timestamp supplied by the caller or from the component's injected clock, preserving the existing optional timestamp behavior. They are state data, not canonical event metadata. Their ordering constraints remain enforced by the owning component. The canonical event timestamp is assigned independently by EventStream; exact equality between a domain timestamp and its corresponding event timestamp is not required. Canonical event sequence, rather than timestamp equality, defines total event order.
+
+No clock is called during publication. Validators and clocks must not re-enter the same EventStream or call synchronized reads while its non-reentrant Lock is held.
+
+### 13.9 Coherent snapshots and typed projections
+
+EventStream exposes one immutable per-run snapshot operation. Under the shared lock it captures:
+
+- run identifier and closed state;
+- the current immutable state reference for every registered owner;
+- the canonical event-history tuple.
+
+The returned snapshot contains immutable mappings and tuples. It holds references to immutable state objects; it does not copy or serialize domain state.
+
+ExecutionRecord and ExecutionControl views are built from one such snapshot, selecting their owner state and filtering canonical events by the component's registered source/event types. A consumer requiring a view that combines record state, control state, and event history uses one snapshot, not several independent property reads. This guarantees that all parts correspond to the same commit boundary.
+
+Existing component properties remain read-only compatibility accessors. Each accessor obtains a synchronized snapshot and returns the relevant immutable value. The component's `events` property is a typed projection of canonical EventStream events; it does not expose or maintain a local list or local sequence. Projection preserves canonical run_id, sequence, timestamp, and event identity.
+
+### 13.10 Closure and registration lifecycle
+
+The Coordinator creates EventStream first, registers the fixed event contracts, registers source-bound emitters, then constructs and registers the ExecutionRecord and ExecutionControl StateCells. No state cell or emitter is registered after the run starts accepting work unless the architecture explicitly adds a later registration phase; for this increment, all registrations occur during context construction.
+
+All registration and closure operations acquire the same Lock. Closure is idempotent. A commit racing with closure is serialized: it either completes before closure and is included in retained history, or observes the closed stream and is rejected with `stream_closed`. No commit can publish after closure.
+
+The Coordinator remains responsible for definitive closure only after Executor has completed permitted follow-up and ExecutionRecord/ExecutionControl have reached their required terminal states. Closing EventStream does not append a synthetic event.
+
+## 14. Migration of the existing components
+
+The integrated increment replaces, rather than wraps, the current mutable state/event internals.
+
+For ExecutionRecord, the existing individual attributes and mutable result/event lists are consolidated into the frozen record-state value. Every current mutator is split into a pure preparation operation and a compatibility façade. The existing plan identity/signature checks, lifecycle rules, result validation, timestamp constraints, and closure rules remain domain responsibilities. The local event dataclass/list and local sequence are removed; public record events become a typed projection of EventStream.
+
+For ExecutionControl, the existing individual control fields, request-status dictionary, and local ControlEvent list are consolidated into the frozen control-state value. Request, withdrawal, acknowledgement, timeout, and close operations become preparation operations plus compatibility façades. The current cancellation/timeout race semantics, idempotency, request-status outcomes, and scope rules remain domain responsibilities. The local event dataclass/list and local sequence are removed; public control events become a typed projection of EventStream.
+
+No component may call a private StateCell write operation. Only EventStream.commit() replaces registered state references. No component may append directly to canonical history. The existing public mutator APIs are not removed in this increment.
+
+## 15. Verification requirements for the integrated increment
+
+The implementation is not complete until the following test groups pass.
+
+### 15.1 Primitive and registration tests
+
+- StateCell reads return the exact current state object and use the shared lock.
+- StateCell has no supported public mutation operation.
+- Two cells with equal state values remain distinct identities.
+- A cell is registered only once per owner and only in its creating stream.
+- Registration rejects invalid owners, duplicate owners, wrong-run emitters, wrong-owner emitters, and closed streams.
+- State type registration is exact; subclasses are rejected at commit.
+- Emitter registration and validation use exact object identity, including structurally equal forged handles.
+
+### 15.2 Commit validation and deterministic rejection tests
+
+For every stable rejection code in section 7, include at least one focused test. Add multi-defect tests proving the normative category priority and deterministic item/specification traversal. Cover duplicate cells, stale state, exact type mismatch, foreign/unregistered cells, emitter mismatch, malformed transitions/batches/specifications, invalid event contracts, and event-data rejection.
+
+### 15.3 Atomicity and failure tests
+
+- A mixed record/control/event-only commit publishes every state and event together.
+- Any expected rejection leaves all cell references and history unchanged.
+- Validator, clock, event construction, history allocation, and result-construction failures before publication leave all state and history unchanged and propagate as specified.
+- A commit with several events consumes no sequence on rejection or exception.
+- State-only transitions succeed without consuming an event sequence.
+- Publication order cannot be observed through public readers.
+- Previous state references remain alive through publication and lock release.
+- The Lock is released after success, expected rejection, and unexpected exceptions.
+
+### 15.4 Concurrency and snapshot tests
+
+- Concurrent commits produce one contiguous global event sequence without duplicates.
+- Concurrent close and commit have exactly one serialized outcome.
+- Concurrent registration and commit cannot expose partially registered metadata.
+- Readers repeatedly taking combined snapshots observe only complete pre-commit or post-commit combinations.
+- Record/control typed projections preserve canonical sequence and never create local event identities.
+- A run's cells, emitters, history, and lock cannot be used to mutate another run.
+
+### 15.5 Compatibility and regression tests
+
+Retain and adapt the existing EventStream, ExecutionRecord, and ExecutionControl tests. Verify the public method signatures, established return structures, functional rejection reasons, exception behavior, event names/data, lifecycle semantics, cancellation idempotency, timeout ordering, and record closure behavior. Any intentionally changed behavior must have a specific test and a documented compatibility note.
+
+The integrated test suite must also include a real Executor-level test in which multiple prepared component transitions are committed together and the resulting snapshot proves that state and canonical history agree.
+
+## 16. Implementation boundary
+
+This design completes the technical choices needed for the integrated EventStream increment. It does not implement StateCell, change current component behavior, add a general Coordinator, select a thread/process/async execution mechanism for Coordinator lifecycle, introduce persistence, or expand the initial linear-plan model.
+
+The current repository's `docs/architecture.md` remains authoritative for the broader Coordinator and execution lifecycle. This document is authoritative for the per-run state/event transaction boundary and its Python implementation design. If a future implementation detail conflicts with either contract, the conflict must be resolved in documentation before code is changed.
