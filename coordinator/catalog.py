@@ -7,7 +7,8 @@ assess the runtime availability of implementations.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Literal
+from types import MappingProxyType
+from typing import Literal, Mapping
 
 
 DataType = Literal["string", "integer", "number", "boolean", "object", "array"]
@@ -112,10 +113,6 @@ class OperationDefinition:
     authorization_requirements: list[AuthorizationRequirement]
     implementations: list[ImplementationReference]
     verification: VerificationDefinition
-
-
-from types import MappingProxyType
-from typing import Mapping
 
 
 OPERATION_CATALOG: Mapping[str, OperationDefinition] = MappingProxyType(
