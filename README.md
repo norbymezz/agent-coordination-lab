@@ -17,6 +17,8 @@ The first experiment creates one PowerPoint slide from a local text file.
 
 The agents run as independent processes and communicate through local HTTP using JSON. Each agent owns its specialized logic; the coordinator orchestrates the workflow.
 
+The [conceptual architecture](docs/architecture.md) records the agreed general model, operation and capability distinctions, plan constraints, catalog responsibilities, and the boundary between conceptual agreements and the current implementation.
+
 ## Current implementation status
 
 - **Content Agent:** implemented in CLI and HTTP server modes. Its extraction behavior is deterministic and does not summarize or rewrite text semantically.
