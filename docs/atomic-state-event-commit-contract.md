@@ -26,7 +26,9 @@ Each state-owning component stores its complete observable state in a `StateCell
 
 A StateCell contains one reference to a complete immutable state value. A transition replaces that reference; it does not mutate individual fields in place.
 
-ExecutionRecord and ExecutionControl have separate StateCells. They share the synchronization boundary administered by their per-run EventStream.
+ExecutionRecord and ExecutionControl have separate StateCells. Each StateCell is bound to exactly one owning component and one `run_id`; that ownership is established when the per-run context is created and cannot be reassigned. They share the synchronization boundary administered by their per-run EventStream.
+
+A PreparedTransition must use an emitter registered for the same `run_id` and bound to the component that owns its StateCell. EventStream validates this relationship during commit. A valid emitter for another component, another run, or an unrelated event source cannot authorize a transition on that StateCell.
 
 All public reads of component state, canonical event history, and typed event projections must use that same synchronization boundary. A reader must not observe a state transition without its corresponding events, or the events without their corresponding state transition.
 
@@ -83,7 +85,7 @@ result = event_stream.commit(
 )
 ```
 
-It accepts one or more PreparedTransition objects and confirms them as one logical unit.
+It accepts one or more commit items in caller-specified order. A commit item is either a `PreparedTransition` or a `PreparedEventBatch`; the batch may contain state transitions, event-only batches, or both. The conceptual API remains a single `EventStream.commit()` operation and does not provide a separate event-append path.
 
 The operation follows these phases:
 
@@ -91,19 +93,27 @@ The operation follows these phases:
 2. Reject a closed stream.
 3. Check that every StateCell still contains its transition's `expected_state`.
 4. Check that no StateCell appears more than once in the batch.
-5. Validate every emitter, event type, contract, authorization rule, and event data value.
-6. Construct and freeze every canonical event, assigning the contiguous sequence range and timestamps.
+5. Validate ownership and emitter correspondence for every PreparedTransition, and validate every emitter, event type, contract, authorization rule, and event data value for all event specifications.
+6. Construct and freeze every canonical event, assigning the contiguous sequence range and timestamps in commit-item order and, within each item, specification order.
 7. Prepare the complete replacement canonical history without mutating the currently visible history.
 8. Enter the commit phase: replace the prepared StateCell references and publish the prepared history reference while still holding the shared lock.
 9. Release the lock and return the successful CommitResult.
 
-All validation, data freezing, timestamp acquisition, event construction, and allocation of the replacement history occur before the commit phase. The commit phase performs only publication of already prepared references; it does not execute domain logic, validators, callbacks, or other business operations.
+All validation, data freezing, timestamp acquisition, event construction, and allocation of the replacement history occur before the commit phase. The commit phase is restricted to no-fail reference publication through the transaction's internal StateCell and history storage primitives. Those primitives must not invoke user-defined attribute hooks, callbacks, descriptors, validators, or other external code. No business logic or allocation is permitted in this phase. The implementation must preserve this invariant in its concrete storage design; if it cannot, it does not satisfy this contract.
 
 Because all public readers use the same lock, they observe either the complete pre-commit state and history or the complete post-commit state and history. They cannot observe an intermediate combination.
 
 The lock is per execution. Different runs have independent state cells, streams, histories, and transaction boundaries.
 
-## 6. CommitResult and rejection semantics
+## 6. Event-only batches
+
+Some events describe administrative or observational activity without changing the state owned by ExecutionRecord or ExecutionControl. Coordinator lifecycle events are one example.
+
+A `PreparedEventBatch` represents an ordered collection of event specifications plus the registered, source-bound emitter authorized to emit them. It does not contain a StateCell and does not propose a state change. Its emitter must be registered for this EventStream's `run_id`, and the event contracts must authorize that source for each event type.
+
+A PreparedEventBatch is submitted to the same `EventStream.commit()` operation as PreparedTransition objects. Its events participate in the same validation, sequence assignment, all-or-nothing behavior, and canonical history publication. Event-only batches cannot bypass commit through a direct append operation. A commit containing only event batches is valid; a commit with no items is rejected as an invalid empty batch and changes nothing.
+
+## 7. CommitResult and rejection semantics
 
 The conceptual result is an immutable `CommitResult` containing:
 
@@ -128,17 +138,17 @@ An expected rejection returns `committed = false`, no canonical events, and a re
 
 Expected rejections are represented by CommitResult rather than exceptions. Exceptions are reserved for unexpected internal failures or programming errors. Such failures must not be misreported as a successful commit. The implementation must keep all potentially failing work outside the publication phase so that ordinary validation and construction failures cannot produce partial publication.
 
-## 7. Multi-event and multi-component transactions
+## 8. Multi-event and multi-component transactions
 
-One PreparedTransition may contain zero or more event specifications. All events belonging to that transition are committed together.
+One PreparedTransition may contain zero or more event specifications. All events belonging to that transition are committed together. A PreparedEventBatch may likewise contain one or more event specifications without a state transition.
 
-A commit may include transitions for both ExecutionRecord and ExecutionControl. Their state replacements and all corresponding events form one indivisible observable transaction.
+A commit may include transitions for both ExecutionRecord and ExecutionControl, together with event-only batches such as Coordinator events. All state replacements and all event specifications form one indivisible observable transaction.
 
-For example, a control transition that acknowledges an interruption may be committed together with the corresponding execution-record update when the domain operation requires both. The event sequence order is the order of the event specifications in the submitted transition batch, with the transition ordering defined by the caller's batch order.
+For example, a control transition that acknowledges an interruption may be committed together with the corresponding execution-record update when the domain operation requires both. The event sequence order is the order of commit items supplied by the caller; within each item, it is the order of that item's event specifications. This rule applies equally to PreparedTransition and PreparedEventBatch.
 
 A transition that contains several event specifications is rejected as a whole if any one event is invalid. No prefix of the batch is appended and no sequence is consumed.
 
-## 8. Read synchronization and projections
+## 9. Read synchronization and projections
 
 Every public read that could expose transaction-managed information must participate in the same synchronization boundary, including:
 
@@ -152,13 +162,13 @@ A view that combines multiple StateCells and event history must be assembled whi
 
 A read-only projection may filter or convert canonical events, but it must preserve their original global sequence and must not create a second event identity or sequence domain.
 
-## 9. Closure
+## 10. Closure
 
 EventStream closure is serialized through the same synchronization boundary. Once closure succeeds, no subsequent event commit is accepted. Closure preserves the canonical history.
 
 The Coordinator remains responsible for definitive per-run stream closure after Executor has completed its permitted work and ExecutionRecord has been closed. No event is appended after successful stream closure; closure is represented by the stream's closed state.
 
-## 10. Guarantees and explicit non-goals
+## 11. Guarantees and explicit non-goals
 
 This contract guarantees:
 
@@ -179,8 +189,8 @@ It does not guarantee:
 
 The exact Python class definitions, lock-sharing mechanism, result reason-code type, and integration with existing dataclasses remain implementation decisions. They must preserve the guarantees above.
 
-## 11. Relationship to current implementation
+## 12. Relationship to current implementation
 
 The existing EventStream, ExecutionRecord, and ExecutionControl implementations were developed as standalone components and currently have their own state/event handling arrangements. Their existing tests establish only the behavior covered by those implementations; they do not establish this integrated transaction contract.
 
-Implementation of StateCell, PreparedTransition, shared read synchronization, canonical event projections, and EventStream.commit() is a subsequent increment. Until that work is implemented and tested, the integrated atomicity guarantee is an agreed architectural requirement, not a verified runtime capability.
+Implementation of StateCell, PreparedTransition, PreparedEventBatch, shared read synchronization, canonical event projections, and EventStream.commit() is a subsequent increment. Until that work is implemented and tested, the integrated atomicity guarantee is an agreed architectural requirement, not a verified runtime capability.
