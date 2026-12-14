@@ -517,7 +517,7 @@ The coordinator modules interact through explicit inputs and outputs. These cont
 |---|---|---|
 | `plan` | Operation descriptions and parameters | Represents a `Plan` and its `PlanOperation` entries. |
 | `catalog` | Operation identifier | Returns the corresponding `OperationDefinition`, if defined. |
-| `validator` | Complete plan | Returns a `ValidationResult` containing validity, errors, warnings, and the validated plan when valid. |
+| `validator` | Complete plan | Returns a `ValidationResult` containing validity, errors, warnings, and the validated plan when valid. The current increment validates literal parameters only. |
 | `availability` | Validated plan | Returns an `AvailabilityResult` describing the availability of candidate implementations. |
 | `dispatcher` | Plan operation, selected implementation, resolved parameters | Invokes the implementation through its adapter and returns an `OperationResult`. |
 | `executor` | Plan | Coordinates validation, availability assessment, sequential dispatch, reference resolution, stopping conditions, and final execution state; returns an `ExecutionRecord`. |
