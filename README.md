@@ -19,6 +19,8 @@ The agents run as independent processes and communicate through local HTTP using
 
 The [conceptual architecture](docs/architecture.md) records the agreed general model, operation and capability distinctions, plan constraints, catalog responsibilities, and the boundary between conceptual agreements and the current implementation.
 
+The current `coordinator.main` command is the procedural entry point for the initial HTTP-agent experiment. It is not yet the general multi-run Coordinator described in the conceptual architecture. The declarative-plan components (`ExecutionRecord`, `ExecutionControl`, and `EventStream`) are separate increments; their shared event history, atomic state/event integration, and multi-run Coordinator lifecycle are agreed in the conceptual design but remain unimplemented.
+
 ## Current implementation status
 
 - **Content Agent:** implemented in CLI and HTTP server modes. Its extraction behavior is deterministic and does not summarize or rewrite text semantically.
