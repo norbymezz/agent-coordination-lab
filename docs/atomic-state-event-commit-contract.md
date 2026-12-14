@@ -156,20 +156,34 @@ The conceptual result is an immutable `CommitResult` containing:
 | `events` | The canonical events created by a successful commit, in global sequence order; empty on rejection. |
 | `rejection_reason` | A stable reason code for an expected rejection; absent on success. |
 
-Expected rejection reasons include:
+Expected rejection reasons use the following stable string codes. These names are part of the commit-result contract and are not free-form messages.
 
-- stream closed;
-- stale expected state;
-- duplicate StateCell in the batch;
-- StateCell owner does not match the emitter's bound component;
-- StateCell or emitter `run_id` does not match this EventStream;
-- empty commit batch or empty PreparedEventBatch;
-- invalid commit item or malformed event specification;
-- emitter not registered or not authorized;
-- event type or contract not recognized;
-- event data invalid under its contract.
+| Priority category | Stable code | Meaning |
+|---|---|---|
+| Stream state | `stream_closed` | The EventStream has already been closed. |
+| Commit structure | `empty_batch` | No commit items were supplied, or a PreparedEventBatch contains no event specifications. This preserves the existing event-only API code for both empty cases. |
+| Commit structure | `invalid_commit_item` | A supplied item is neither a PreparedTransition nor a PreparedEventBatch. |
+| Commit structure | `invalid_prepared_transition` | A transition has malformed structural fields or invalid field types. |
+| Commit structure | `invalid_prepared_event_batch` | An event-only batch has malformed structural fields, including an invalid events collection. |
+| Commit structure | `invalid_event_specification` | An item in an event collection is not an EventSpecification. |
+| Cell uniqueness | `duplicate_state_cell` | The same StateCell identity occurs more than once in one commit. |
+| Registration and authorization | `invalid_state_cell` | A transition's state_cell field is not a StateCell instance. |
+| Registration and authorization | `state_cell_not_registered` | The StateCell is not registered with this EventStream. |
+| Registration and authorization | `state_cell_run_mismatch` | The StateCell belongs to a different run/stream synchronization domain. |
+| Registration and authorization | `state_cell_emitter_mismatch` | The transition emitter is not the exact emitter registered for that StateCell, or its source does not correspond to the cell's registered owner. |
+| Registration and authorization | `invalid_emitter` | The emitter is malformed, forged, belongs to another EventStream, or is not registered with this EventStream. This retains the existing event-only API code. |
+| State consistency | `stale_state` | The current StateCell value is not the exact expected_state object. |
+| State consistency | `invalid_state_type` | The proposed new_state does not have the exact type fixed at StateCell registration. |
+| Events | `invalid_event_type` | The event_type is not a non-empty string. |
+| Events | `unknown_event_type` | No event contract is registered for the supplied event_type. |
+| Events | `emitter_not_authorized` | The registered emitter's source is not authorized by the event contract. |
+| Events | `invalid_event_data` | Event data is not a mapping, contains unsupported values, or fails the event contract validator. |
 
-The exact Python enum or string representation of reason codes remains open. The result must provide enough information for the caller to distinguish the rejection category without exposing mutable internals.
+The validation-priority categories in section 5 govern which code is returned when a commit contains multiple defects. Within a category, the first defect in deterministic commit-item order and then event-specification order is reported. The codes above classify expected input/contract rejections; unexpected failures in internal code, clock functions, or validators are exceptions and are not converted into these codes.
+
+The current event-only implementation already exposes `stream_closed`, `empty_batch`, `invalid_commit_item`, `invalid_emitter`, `invalid_event_specification`, `invalid_event_type`, `unknown_event_type`, `emitter_not_authorized`, and `invalid_event_data`. Those existing spellings are retained for compatibility. The additional codes are specified for the integrated StateCell/PreparedTransition increment.
+
+The concrete Python representation may be a string-valued enum or validated string constants, but externally visible values must match this table exactly. The result must provide enough information to distinguish the rejection category without exposing mutable internals. Component-level PreparationResult rejection codes are a separate domain contract and are defined by ExecutionRecord or ExecutionControl, not by CommitResult.
 
 An expected rejection returns `committed = false`, no canonical events, and a rejection reason. It changes no StateCell, canonical history, or sequence counter.
 
