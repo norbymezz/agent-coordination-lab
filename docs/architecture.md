@@ -423,7 +423,7 @@ Each precondition evaluation has one of three outcomes:
 
 Both `not_satisfied` and `unknown` block the operation, but their distinct causes must be recorded. A blocked operation is not executed, the plan stops, prior results are retained, and later operations remain `not_started`. The global status is `precondition_failed`.
 
-No separate precondition-invalidation mechanism is required. Preconditions are evaluated against the current state before each operation.
+No separate precondition-invalidation mechanism is required. Preconditions are evaluated against the current state before each operation. The current `ConditionDefinition` is descriptive; it does not itself provide an executable predicate. The evaluator interface, evidence sources, timeout and error semantics, and mapping from declared conditions to concrete checks remain open technical decisions. A condition must not be treated as satisfied merely because it is declared.
 
 ### 7.3 Execution and verification are separate stages
 
@@ -536,7 +536,7 @@ These rules separate the event that stopped plan progression from the definitive
 
 Cancellation and timeout are distinct interruption causes. Cancellation is an external request; timeout occurs when an established time limit expires.
 
-A cancellation request is associated with the execution's `run_id`. The request and its recognition are separate events. A pending request may be withdrawn before acknowledgement. The system must establish a single ordering when withdrawal and acknowledgement race. Once cancellation is acknowledged, no further plan operations are started.
+A cancellation request is associated with the execution's `run_id`. The request and its recognition are separate events. A pending request may be withdrawn before acknowledgement. The system must establish a single ordering when withdrawal and acknowledgement race. Once cancellation is acknowledged, no further plan operations are started. Because probes and invokers are synchronous callables in the initial contract, the execution-control mechanism must still be able to receive and order cancellation requests while one of them is running. The concurrency or external request-handling mechanism that provides this behavior remains open; a synchronous call must not be assumed to be forcibly interruptible.
 
 A plan-level timeout starts when the record enters `running`; it excludes record creation and plan validation, but includes per-operation availability assessments, dispatch, execution, and verification. An optional operation-level timeout may also apply. If both are active, the first to expire stops the plan. The actual timeout values and their configuration remain open and are not part of the declarative plan.
 
