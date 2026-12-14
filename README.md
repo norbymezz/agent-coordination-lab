@@ -19,7 +19,7 @@ The agents run as independent processes and communicate through local HTTP using
 
 The [conceptual architecture](docs/architecture.md) records the agreed general model, operation and capability distinctions, plan constraints, catalog responsibilities, and the boundary between conceptual agreements and the current implementation.
 
-The current `coordinator.main` command is the procedural entry point for the initial HTTP-agent experiment. It is not yet the general multi-run Coordinator described in the conceptual architecture. The declarative-plan components (`ExecutionRecord`, `ExecutionControl`, and `EventStream`) are separate increments; their shared event history, atomic state/event integration, and multi-run Coordinator lifecycle are agreed in the conceptual design but remain unimplemented.
+The current `coordinator.main` command is the procedural entry point for the initial HTTP-agent experiment. It is not yet the general multi-run Coordinator described in the conceptual architecture. The declarative-plan components (`ExecutionRecord`, `ExecutionControl`, and `EventStream`) are separate increments. Their shared event history, atomic state/event integration, and multi-run Coordinator lifecycle are agreed conceptually but remain unimplemented. The Coordinator's logical API, lifecycle states, start/cancel race rules, administrative results, query behavior, and process-local retention contract are documented in section 7.9 of `docs/architecture.md`; exact Python signatures and concurrency technology remain open.
 
 ## Current implementation status
 
