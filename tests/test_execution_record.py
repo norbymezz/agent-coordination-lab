@@ -13,6 +13,7 @@ from coordinator.execution_record import (
 )
 from coordinator.plan import Plan, PlanOperation
 from coordinator.validator import validate_plan
+from coordinator.event_stream import EventContract, EventStream
 
 
 BASE_TIME = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -49,9 +50,81 @@ def valid_plan() -> Plan:
     )
 
 
-def started_record() -> tuple[ExecutionRecord, Plan]:
+
+
+def _record_contract(event_type: str) -> EventContract:
+    payload_fields = {
+        "record_created": set(),
+        "plan_validation_completed": {"valid", "error_count"},
+        "execution_started": {"operation_count"},
+        "authorization_result_recorded": set(),
+        "authorization_result_updated": set(),
+        "precondition_result_recorded": set(),
+        "precondition_result_updated": set(),
+        "availability_result_recorded": set(),
+        "availability_result_updated": set(),
+        "operation_result_updated": {"execution_status"},
+        "verification_result_recorded": {"verification_status"},
+        "follow_up_started": {"deadline"},
+        "execution_closed": {"status"},
+        "dispatch_started": {"attempt"},
+    }[event_type]
+
+    def validate(data):
+        if set(data) != {"_record", "payload"}:
+            return False
+        metadata, payload = data["_record"], data["payload"]
+        if set(metadata) != {"plan_operation_id", "operation_id", "implementation_id"}:
+            return False
+        if any(value is not None and not isinstance(value, str) for value in metadata.values()):
+            return False
+        if not isinstance(payload, dict) and not hasattr(payload, "keys"):
+            return False
+        if set(payload) != payload_fields:
+            return False
+        if event_type == "plan_validation_completed":
+            return isinstance(payload["valid"], bool) and type(payload["error_count"]) is int and payload["error_count"] >= 0
+        if event_type == "execution_started":
+            return type(payload["operation_count"]) is int and payload["operation_count"] > 0
+        if event_type == "operation_result_updated":
+            return payload["execution_status"] in {"not_started", "running", "succeeded", "failed", "blocked", "indeterminate"}
+        if event_type == "verification_result_recorded":
+            return payload["verification_status"] in {"verified", "failed", "not_verifiable"}
+        if event_type == "follow_up_started":
+            return isinstance(payload["deadline"], str)
+        if event_type == "execution_closed":
+            return payload["status"] in {"success", "validation_failed", "authorization_failed", "precondition_failed", "availability_failed", "execution_failed", "verification_failed", "not_verifiable", "cancelled", "timed_out", "initialization_failed"}
+        if event_type == "dispatch_started":
+            return type(payload["attempt"]) is int
+        return True
+
+    return EventContract(event_type, 1, frozenset({"execution_record"}), validate)
+
+
+_BUILTIN_EVENTS = (
+    "record_created", "plan_validation_completed", "execution_started",
+    "authorization_result_recorded", "authorization_result_updated",
+    "precondition_result_recorded", "precondition_result_updated",
+    "availability_result_recorded", "availability_result_updated",
+    "operation_result_updated", "verification_result_recorded",
+    "follow_up_started", "execution_closed",
+)
+
+
+def new_record(*, run_id: str, plan_id: str, created_at=None, extra_contracts=()):
+    contracts = [_record_contract(name) for name in _BUILTIN_EVENTS]
+    contracts.extend(extra_contracts)
+    stream = EventStream(run_id=run_id, contracts=contracts)
+    emitter = stream.register_emitter("execution_record")
+    return ExecutionRecord(
+        run_id=run_id, plan_id=plan_id, created_at=created_at,
+        event_stream=stream, emitter=emitter,
+    )
+
+
+def started_record(extra_contracts=()) -> tuple[ExecutionRecord, Plan]:
     plan = valid_plan()
-    record = ExecutionRecord(run_id="run-1", plan_id=plan.plan_id, created_at=BASE_TIME)
+    record = new_record(run_id="run-1", plan_id=plan.plan_id, created_at=BASE_TIME, extra_contracts=extra_contracts)
     record.record_validation_result(validate_plan(plan), timestamp=BASE_TIME + timedelta(seconds=1))
     record.start(plan, timestamp=BASE_TIME + timedelta(seconds=2))
     return record, plan
@@ -59,7 +132,7 @@ def started_record() -> tuple[ExecutionRecord, Plan]:
 
 class ExecutionRecordTests(unittest.TestCase):
     def test_record_starts_pending_with_creation_event(self) -> None:
-        record = ExecutionRecord(run_id="run-1", plan_id="plan-1", created_at=BASE_TIME)
+        record = new_record(run_id="run-1", plan_id="plan-1", created_at=BASE_TIME)
 
         self.assertEqual(record.status, "pending")
         self.assertIsNone(record.started_at)
@@ -70,7 +143,7 @@ class ExecutionRecordTests(unittest.TestCase):
 
     def test_validation_failure_closes_without_operation_results(self) -> None:
         invalid_plan = Plan(plan_id="plan-1", operations=[])
-        record = ExecutionRecord(run_id="run-1", plan_id="plan-1", created_at=BASE_TIME)
+        record = new_record(run_id="run-1", plan_id="plan-1", created_at=BASE_TIME)
 
         record.record_validation_result(
             validate_plan(invalid_plan), timestamp=BASE_TIME + timedelta(seconds=1)
@@ -98,7 +171,7 @@ class ExecutionRecordTests(unittest.TestCase):
 
     def test_start_requires_successful_validation_and_matching_plan(self) -> None:
         plan = valid_plan()
-        record = ExecutionRecord(run_id="run-1", plan_id=plan.plan_id, created_at=BASE_TIME)
+        record = new_record(run_id="run-1", plan_id=plan.plan_id, created_at=BASE_TIME)
         with self.assertRaises(RuntimeError):
             record.start(plan)
 
@@ -111,7 +184,7 @@ class ExecutionRecordTests(unittest.TestCase):
             record.start(same_id_different_instance)
 
         mutated_plan = valid_plan()
-        mutated_record = ExecutionRecord(
+        mutated_record = new_record(
             run_id="run-2", plan_id=mutated_plan.plan_id, created_at=BASE_TIME
         )
         mutated_record.record_validation_result(validate_plan(mutated_plan))
@@ -181,7 +254,7 @@ class ExecutionRecordTests(unittest.TestCase):
 
     def test_pending_record_allows_only_exceptional_closure(self) -> None:
         for terminal_status in ("cancelled", "initialization_failed"):
-            record = ExecutionRecord(
+            record = new_record(
                 run_id=f"run-{terminal_status}",
                 plan_id="plan-1",
                 created_at=BASE_TIME,
@@ -196,7 +269,7 @@ class ExecutionRecordTests(unittest.TestCase):
             self.assertEqual(record.events[-1].event_type, "execution_closed")
             self.assertEqual(record.events[-1].data["status"], terminal_status)
 
-        record = ExecutionRecord(
+        record = new_record(
             run_id="run-pending-invalid",
             plan_id="plan-1",
             created_at=BASE_TIME,
@@ -209,7 +282,7 @@ class ExecutionRecordTests(unittest.TestCase):
 
     def test_closed_record_rejects_mutation(self) -> None:
         invalid_plan = Plan(plan_id="plan-1", operations=[])
-        record = ExecutionRecord(run_id="run-1", plan_id="plan-1", created_at=BASE_TIME)
+        record = new_record(run_id="run-1", plan_id="plan-1", created_at=BASE_TIME)
         record.record_validation_result(validate_plan(invalid_plan))
         with self.assertRaises(RuntimeError):
             record.record_validation_result(validate_plan(invalid_plan))
@@ -233,7 +306,7 @@ class ExecutionRecordTests(unittest.TestCase):
             view.events.append("event")
 
     def test_executor_can_record_scoped_lifecycle_events(self) -> None:
-        record, _ = started_record()
+        record, _ = started_record(extra_contracts=(_record_contract("dispatch_started"),))
         record.record_event(
             "dispatch_started",
             plan_operation_id="first",
@@ -341,6 +414,43 @@ class ExecutionRecordTests(unittest.TestCase):
         )
 
         self.assertEqual(state.authorization_results, (stage_result,))
+
+
+    def test_record_state_and_events_are_backed_by_one_stream_snapshot(self) -> None:
+        record, _ = started_record()
+        snapshot = record.event_stream.snapshot()
+        self.assertIs(snapshot.states["execution_record"], record.state)
+        self.assertEqual(snapshot.events, tuple(event.canonical_event for event in record.events))
+        self.assertTrue(all(event.run_id == "run-1" for event in record.events))
+        self.assertIs(record.events[-1].canonical_event, snapshot.events[-1])
+
+    def test_preparation_is_pure_until_commit(self) -> None:
+        record, plan = started_record()
+        before = record.event_stream.snapshot()
+        prepared = record.prepare_update_operation_result(
+            OperationResult(plan_operation_id="first", execution_status="running")
+        )
+        after = record.event_stream.snapshot()
+        self.assertIsNotNone(prepared.transition)
+        self.assertIs(before.states["execution_record"], after.states["execution_record"])
+        self.assertIs(before.events, after.events)
+        self.assertEqual(record.operation_results[0].execution_status, "not_started")
+        record._commit_preparation(prepared)
+        self.assertEqual(record.operation_results[0].execution_status, "running")
+
+    def test_prepared_transition_becomes_stale_after_competing_commit(self) -> None:
+        record, _ = started_record()
+        prepared = record.prepare_update_operation_result(
+            OperationResult(plan_operation_id="first", execution_status="running")
+        )
+        record.update_operation_result(
+            OperationResult(plan_operation_id="second", execution_status="running")
+        )
+        result = record.event_stream.commit(prepared.transition)
+        self.assertFalse(result.committed)
+        self.assertEqual(result.rejection_reason, "stale_state")
+        self.assertEqual(record.operation_results[0].execution_status, "not_started")
+
 
 if __name__ == "__main__":
     unittest.main()
