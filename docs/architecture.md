@@ -450,7 +450,7 @@ After plan validation succeeds and the execution enters `running`, the `Executio
 | Field | Meaning |
 |---|---|
 | `plan_operation_id` | Identifies the operation occurrence in the plan. |
-| `execution_status` | Outcome reported or determined for the execution attempt. |
+| `execution_status` | Outcome of processing this operation occurrence within the plan execution. |
 | `data` | Result data made available by the operation, when any. |
 | `evidence` | Evidence observed or produced during execution. |
 | `error` | Execution error information, when applicable. |
