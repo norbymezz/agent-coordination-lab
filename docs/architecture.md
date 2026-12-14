@@ -493,7 +493,7 @@ coordinator/
 The seven logical modules retain the responsibilities and dependency boundaries defined in the coordinator design:
 
 - `plan.py`: plan and operation representations.
-- `catalog.py`: authoritative operation definitions.
+- `catalog.py`: authoritative operation definitions. The initial implementation is a static, read-only mapping keyed by `operation_id`; `get_operation_definition` returns the definition or `None` when the identifier is unknown. It contains the initial `create_slide_from_text` definition. Dynamic registration and discovery are not part of this increment.
 - `validator.py`: complete plan validation.
 - `availability.py`: contextual implementation availability checks.
 - `dispatcher.py`: implementation resolution and invocation.
