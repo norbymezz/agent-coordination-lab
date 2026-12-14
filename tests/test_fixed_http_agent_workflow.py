@@ -32,7 +32,6 @@ class FixedHttpAgentWorkflowInvokerTests(unittest.TestCase):
             implementation_config={
                 "content_agent_url": "http://127.0.0.1:8765",
                 "powerpoint_agent_url": "http://127.0.0.1:8766",
-                "verification_agent_url": "http://127.0.0.1:8767",
             },
         )
 
