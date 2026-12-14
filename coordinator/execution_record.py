@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, is_dataclass
 from datetime import datetime, timezone
 from math import isfinite
 from types import MappingProxyType
@@ -212,6 +212,8 @@ class ExecutionRecord:
         self._started_at: datetime | None = None
         self._finished_at: datetime | None = None
         self._validation_result: ValidationResultSnapshot | None = None
+        self._validated_plan: Plan | None = None
+        self._operation_ids: dict[str, str] = {}
         self._authorization_results: list[object] = []
         self._precondition_results: list[object] = []
         self._availability_results: list[object] = []
@@ -301,6 +303,7 @@ class ExecutionRecord:
         _validate_timestamp(when, "timestamp")
         self._ensure_not_before_creation(when)
         self._validation_result = ValidationResultSnapshot.from_result(result)
+        self._validated_plan = result.plan if result.valid else None
         self._append_event(
             "plan_validation_completed",
             when,
@@ -322,6 +325,8 @@ class ExecutionRecord:
             raise RuntimeError("A successful validation result is required before start.")
         if plan.plan_id != self._plan_id:
             raise ValueError("The plan_id does not match this execution record.")
+        if plan is not self._validated_plan:
+            raise ValueError("start() requires the exact Plan instance that was validated.")
         if not plan.operations:
             raise ValueError("A validated plan must contain at least one operation.")
 
@@ -329,6 +334,9 @@ class ExecutionRecord:
         _validate_timestamp(when, "timestamp")
         self._ensure_not_before_creation(when)
         self._started_at = when
+        self._operation_ids = {
+            operation.id: operation.operation for operation in plan.operations
+        }
         self._operation_results = [
             OperationResult(plan_operation_id=operation.id)
             for operation in plan.operations
@@ -350,7 +358,12 @@ class ExecutionRecord:
         operation_id = getattr(result, "operation_id", None)
         if not isinstance(plan_operation_id, str) or not plan_operation_id:
             raise ValueError("Stage results must identify plan_operation_id.")
+        if not is_dataclass(result) or not getattr(type(result), "__dataclass_params__").frozen:
+            raise TypeError("Stage results must be immutable dataclass instances.")
         self._require_operation(plan_operation_id)
+        expected_operation_id = self._operation_ids[plan_operation_id]
+        if operation_id != expected_operation_id:
+            raise ValueError("Stage result operation_id does not match the plan.")
         when = timestamp or _utc_now()
         _validate_timestamp(when, "timestamp")
         target = {
@@ -358,12 +371,22 @@ class ExecutionRecord:
             "precondition": self._precondition_results,
             "availability": self._availability_results,
         }[stage]
-        target.append(result)
+        existing_index = next(
+            (index for index, item in enumerate(target)
+             if item.plan_operation_id == plan_operation_id),
+            None,
+        )
+        if existing_index is None:
+            target.append(result)
+            event_type = f"{stage}_result_recorded"
+        else:
+            target[existing_index] = result
+            event_type = f"{stage}_result_updated"
         self._append_event(
-            f"{stage}_result_recorded",
+            event_type,
             when,
             plan_operation_id=plan_operation_id,
-            operation_id=operation_id if isinstance(operation_id, str) else None,
+            operation_id=expected_operation_id,
         )
 
     def update_operation_result(
@@ -389,6 +412,7 @@ class ExecutionRecord:
             "operation_result_updated",
             when,
             plan_operation_id=result.plan_operation_id,
+            operation_id=self._operation_ids[result.plan_operation_id],
             data={"execution_status": result.execution_status},
         )
 
@@ -414,6 +438,7 @@ class ExecutionRecord:
             "verification_result_recorded",
             when,
             plan_operation_id=result.plan_operation_id,
+            operation_id=self._operation_ids[result.plan_operation_id],
             data={"verification_status": result.status},
         )
 
@@ -428,6 +453,8 @@ class ExecutionRecord:
         _validate_timestamp(deadline, "follow_up_deadline")
         if deadline <= started_at:
             raise ValueError("follow-up deadline must be later than its start.")
+        if self._started_at is not None and started_at < self._started_at:
+            raise ValueError("follow-up cannot start before execution started.")
         if self._follow_up_started_at is not None:
             raise RuntimeError("The follow-up window has already been set.")
         self._follow_up_started_at = started_at
@@ -445,6 +472,8 @@ class ExecutionRecord:
             raise ValueError("close() requires a terminal execution status.")
         if self._status != "running":
             raise RuntimeError("Only a running record can be closed explicitly.")
+        if status == "validation_failed":
+            raise ValueError("validation_failed is only valid before execution starts.")
         when = timestamp or _utc_now()
         _validate_timestamp(when, "timestamp")
         if self._started_at is not None and when < self._started_at:
@@ -483,6 +512,7 @@ class ExecutionRecord:
         implementation_id: str | None = None,
         data: Mapping[str, Any] | None = None,
     ) -> None:
+        self._ensure_not_before_creation(timestamp)
         self._events.append(
             ExecutionEvent(
                 sequence=len(self._events) + 1,
