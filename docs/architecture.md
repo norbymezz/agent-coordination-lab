@@ -865,7 +865,7 @@ Execution records should preserve enough information to reconstruct what was req
 - verification requests, observations, and evidence;
 - failures, limitations, and final outcome.
 
-The exact record format, persistence mechanism, and retention policy remain open.
+The initial in-memory Python representation is implemented as described in section 11. Persistence mechanism and retention policy remain open.
 
 ## 10. Project-specific scope versus broader reference concepts
 
@@ -923,7 +923,7 @@ The `implementations/registry.py` module maintains the common implementation reg
 
 The existing `agents/` and `shared/` boundaries remain unchanged. Agent communication contracts stay in `shared/`; coordinator-domain models remain within the coordinator. This is the approved physical organization for the initial declarative-plan increment. It does not introduce additional runtime behavior or change the agreed logical contracts.
 
-**Current Python representation:** `Plan`, `PlanOperation`, the operation-catalog contracts, `ValidationIssue`, and `ValidationResult` are represented by frozen dataclasses. `validate_plan` returns a `ValidationResult` and validates literal parameter values against catalog definitions. The catalog's nested contracts use dedicated dataclasses for parameters, result fields, preconditions, effects, authorization requirements, implementation references, and verification. Parameter and result-field primitive types are annotated with the `DataType` literal alias. Collection fields use lists; frozen dataclasses prevent field reassignment but do not make nested collections deeply immutable. The current Python `ConditionDefinition` and `AuthorizationRequirement` contain only descriptions; the stable `condition_id` and `requirement_id` required by the conceptual evaluator contracts have not yet been added to the code. These are documented design requirements, not implemented fields.
+**Current Python representation:** `Plan`, `PlanOperation`, the operation-catalog contracts, `ValidationIssue`, and `ValidationResult` are represented by frozen dataclasses. `ConditionDefinition` and `AuthorizationRequirement` include stable `condition_id` and `requirement_id` fields. `validate_plan` validates literal parameter values against catalog definitions. Collection fields in these existing models are not necessarily deeply immutable. The new `execution_record.py` module implements `ExecutionRecord`, immutable `ExecutionRecordView`, `OperationResult`, `VerificationResult`, `ExecutionEvent`, and an immutable validation-result snapshot. The record begins in `pending`; a successful validation followed by `start(plan)` moves it to `running` and creates one ordered `not_started` result slot per plan operation. Failed validation closes it as `validation_failed` without operation slots. Results and lifecycle events can be recorded while open; the read-only view exposes tuples and recursively frozen result data. Explicit closure sets `finished_at`, and a closed record rejects further mutation. A `success` closure requires every operation to have a `verified` result. Stage-result collections currently accept immutable collaborator result objects carrying `plan_operation_id`; dedicated authorization, precondition, and availability result classes remain future increments. This module records state but does not orchestrate execution.
 
 ### 11.1 Module contracts and dependency boundaries
 
@@ -939,7 +939,7 @@ The coordinator modules interact through explicit inputs and outputs. The contra
 | `condition evaluator` (logical collaborator) | Immutable condition-evaluation request and restricted read-only context | Evaluates one identified condition using configured read-only observations and returns one `ConditionEvaluation`; it does not access the implementation Registry, mutate context, or dispatch. |
 | `dispatcher` | Plan operation, availability result, resolved parameters | Selects only an `available` candidate according to the explicit-priority policy, invokes it through its invoker, and returns an immutable `DispatchResult`. If no candidate is available, invokes nothing. It does not create or update `OperationResult`. |
 | `executor` | Plan, runtime context, and explicitly injected collaborators | Solely coordinates validation, authorization, preconditions, Availability, sequential dispatch, verification, interruption-aware progression, result recording, and final execution state; returns an `ExecutionRecord`. |
-| `execution_record` | Executor-authorized recording operations | Maintains the authoritative execution record and exposes a read-only view; it does not decide what to execute or authorize collaborator writes. |
+| `execution_record` | Executor-authorized recording operations | Implements the per-run record, operation and verification results, sequenced events, lifecycle closure, and immutable read-only snapshots; it does not coordinate execution. |
 | `execution_control` | Per-run control requests, deadline events, and lifecycle coordination | Maintains independent interruption/deadline state per `run_id`, serializes control events, and supplies immutable scoped control views; it does not decide plan progression or mutate ExecutionRecord. |
 | `implementations.registry` | Implementation identifier | Returns the corresponding `ImplementationDefinition`, if registered; provides the common candidate definitions used by Availability and Dispatcher, including priority and the optional availability probe. |
 | `adapters.http` | Agent-specific request data | Performs HTTP communication and returns the agent response in the adapter contract. |
@@ -977,7 +977,9 @@ The initial workflow has been executed successfully in the owner's Windows envir
 
 - `Plan` and `PlanOperation` data structures;
 - a static authoritative operation catalog containing the initial `create_slide_from_text` definition;
-- structural plan validation against catalog parameters, accepting literal values only and rejecting result references.
+- structural plan validation against catalog parameters, accepting literal values only and rejecting result references;
+- stable `condition_id` and `requirement_id` identifiers in catalog definitions;
+- the initial `ExecutionRecord` lifecycle and immutable result, event, and read-only view models.
 
 **Not yet implemented:**
 
