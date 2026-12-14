@@ -7,6 +7,7 @@ from pathlib import Path
 
 from agents.powerpoint_agent.main import (
     build_body_text,
+    create_powerpoint_slide,
     read_json_file,
     validate_slide_content,
 )
@@ -55,29 +56,28 @@ class ValidateSlideContentTests(unittest.TestCase):
 
     def test_rejects_invalid_key_points(self) -> None:
         with self.assertRaisesRegex(ValueError, "list of strings"):
-            validate_slide_content({
-                "title": "Título", "summary": "Resumen", "key_points": [1]
-            })
+            validate_slide_content({"title": "Título", "summary": "Resumen", "key_points": [1]})
 
     def test_rejects_empty_body(self) -> None:
         with self.assertRaisesRegex(ValueError, "summary or at least one"):
-            validate_slide_content({
-                "title": "Título", "summary": " ", "key_points": []
-            })
+            validate_slide_content({"title": "Título", "summary": " ", "key_points": []})
 
     def test_builds_body_text(self) -> None:
-        content = validate_slide_content({
-            "title": "Título",
-            "summary": "Resumen.",
-            "key_points": ["Uno.", "Dos."],
-        })
+        content = validate_slide_content({"title": "Título", "summary": "Resumen.", "key_points": ["Uno.", "Dos."]})
         self.assertEqual(build_body_text(content), "Resumen.\n\n• Uno.\n• Dos.")
 
     def test_builds_body_with_points_only(self) -> None:
-        content = validate_slide_content({
-            "title": "Título", "summary": "", "key_points": ["Uno."]
-        })
+        content = validate_slide_content({"title": "Título", "summary": "", "key_points": ["Uno."]})
         self.assertEqual(build_body_text(content), "• Uno.")
+
+    def test_refuses_to_overwrite_existing_presentation(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "existing.pptx"
+            target.write_bytes(b"keep this file")
+            content = {"title": "Title", "summary": "Summary", "key_points": []}
+            with self.assertRaisesRegex(FileExistsError, "not overwritten"):
+                create_powerpoint_slide(content, target)
+            self.assertEqual(target.read_bytes(), b"keep this file")
 
 
 if __name__ == "__main__":
