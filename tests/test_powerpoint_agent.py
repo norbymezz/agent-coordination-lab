@@ -1,8 +1,35 @@
 """Unit tests for PowerPoint payload validation and slide text formatting."""
 
+import json
+import tempfile
 import unittest
+from pathlib import Path
 
-from agents.powerpoint_agent.main import build_body_text, validate_slide_content
+from agents.powerpoint_agent.main import (
+    build_body_text,
+    read_json_file,
+    validate_slide_content,
+)
+
+
+class ReadJsonFileTests(unittest.TestCase):
+    def test_reads_utf8_json(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "content.json"
+            path.write_text(json.dumps({"title": "Título"}, ensure_ascii=False), encoding="utf-8")
+            self.assertEqual(read_json_file(path), {"title": "Título"})
+
+    def test_reads_utf8_bom_json(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "content.json"
+            path.write_text(json.dumps({"title": "Título"}, ensure_ascii=False), encoding="utf-8-sig")
+            self.assertEqual(read_json_file(path), {"title": "Título"})
+
+    def test_reads_powershell_utf16_json(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "content.json"
+            path.write_bytes(json.dumps({"title": "Título"}, ensure_ascii=False).encode("utf-16"))
+            self.assertEqual(read_json_file(path), {"title": "Título"})
 
 
 class ValidateSlideContentTests(unittest.TestCase):
