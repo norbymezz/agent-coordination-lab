@@ -93,7 +93,7 @@ def _is_deeply_immutable(value: Any) -> bool:
             isinstance(key, str) and _is_deeply_immutable(item)
             for key, item in value.items()
         )
-    if isinstance(value, tuple | frozenset):
+    if isinstance(value, (tuple, frozenset)):
         return all(_is_deeply_immutable(item) for item in value)
     if is_dataclass(value) and getattr(type(value), "__dataclass_params__").frozen:
         return all(_is_deeply_immutable(getattr(value, item.name)) for item in fields(value))
