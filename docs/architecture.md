@@ -279,7 +279,7 @@ Only a candidate assessed as `available` is eligible for dispatch. The operation
 | All candidates are `unavailable` | `unavailable` |
 | No candidate is `available`, and at least one is `unknown` | `unknown` |
 
-Each candidate assessment retains `implementation_id`, `status`, `evidence`, and `reason`. The operation-level `AvailabilityResult` retains `operation_id`, aggregated `status`, the complete list of candidate assessments, and a global `reason`. All declared candidates are evaluated, including candidates evaluated after another candidate has already been found `available`.
+Each candidate assessment retains `implementation_id`, `status`, `evidence`, and `reason`. The per-instance `AvailabilityResult` retains `plan_operation_id`, `operation_id`, aggregated `status`, the complete ordered list of candidate assessments, and an optional global `reason`. All declared candidates are evaluated, including candidates evaluated after another candidate has already been found `available`.
 
 The distinction between `unavailable` and `unknown` must be preserved; lack of evidence is not proof of unavailability. Only the operation about to be dispatched is assessed at each step. An `unavailable` or `unknown` result blocks that operation and stops the plan at that point; it does not retroactively invalidate verified earlier operations.
 
@@ -678,7 +678,7 @@ The coordinator modules interact through explicit inputs and outputs. The contra
 | `catalog` | Operation identifier | Returns the corresponding `OperationDefinition`, if defined. |
 | `validator` | Complete plan | Returns a `ValidationResult` containing validity, errors, warnings, and the validated plan when valid. The current increment validates literal parameters only. |
 | `availability` | Current plan operation, implementation registry, and the plan execution's immutable runtime context | Validates and normalizes each candidate's configuration, builds restricted context views, evaluates every declared candidate for the operation about to be dispatched, and returns an operation-level `AvailabilityResult`. It does not select or invoke implementations. |
-| `dispatcher` | Plan operation, availability result, resolved parameters | Selects only an `available` candidate according to the explicit-priority policy, invokes it through its adapter, and returns an `OperationResult`. If no candidate is available, invokes nothing. |
+| `dispatcher` | Plan operation, availability result, resolved parameters | Selects only an `available` candidate according to the explicit-priority policy, invokes it through its invoker, and returns an `InvocationResponse` or a sanitized indeterminate dispatch outcome. If no candidate is available, invokes nothing. It does not create or update `OperationResult`. |
 | `executor` | Plan and the plan execution's immutable runtime context | Coordinates validation, per-operation availability assessment, sequential dispatch, reference resolution, stopping conditions, and final execution state; returns an `ExecutionRecord`. |
 | `execution_record` | Execution events, results, evidence, and state changes | Maintains the execution record; it does not decide what to execute. |
 | `implementations.registry` | Implementation identifier | Returns the corresponding `ImplementationDefinition`, if registered; provides the common candidate definitions used by Availability and Dispatcher, including priority and the optional availability probe. |
@@ -711,11 +711,15 @@ Authorization remains conceptually distinct from technical capability and availa
 
 The initial workflow has been executed successfully in the owner's Windows environment with PowerPoint 2013. The recorded validation is in [Experiment validation](experiment-validation.md).
 
+**Implemented in the current code, but limited to the initial increment:**
+
+- `Plan` and `PlanOperation` data structures;
+- a static authoritative operation catalog containing the initial `create_slide_from_text` definition;
+- structural plan validation against catalog parameters, accepting literal values only and rejecting result references.
+
 **Not yet implemented:**
 
 - natural-language interpretation;
-- the authoritative operation catalog;
-- general plan representation and validation;
 - multi-operation execution;
 - internal/external composition as general mechanisms;
 - result references between operations;
