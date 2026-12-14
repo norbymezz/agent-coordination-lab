@@ -270,6 +270,39 @@ class EventAppendResult:
     event: ExecutionEvent | None = None
     reason: str | None = None
 
+@dataclass(frozen=True, slots=True)
+class EventStreamSnapshot:
+    """Coherent immutable view of a run's state and canonical event history."""
+
+    run_id: str
+    closed: bool
+    states: Mapping[str, object]
+    events: tuple[ExecutionEvent, ...]
+
+    def __post_init__(self) -> None:
+        _validate_non_empty(self.run_id, "run_id")
+
+        if not isinstance(self.closed, bool):
+            raise TypeError("closed must be a bool.")
+        if not isinstance(self.states, Mapping):
+            raise TypeError("states must be a mapping.")
+
+        states = dict(self.states)
+        for owner in states:
+            _validate_non_empty(owner, "state owner")
+
+        try:
+            events = tuple(self.events)
+        except TypeError as exc:
+            raise TypeError(
+                "events must be an iterable of ExecutionEvent values."
+            ) from exc
+        if any(not isinstance(event, ExecutionEvent) for event in events):
+            raise TypeError("events must contain only ExecutionEvent values.")
+
+        object.__setattr__(self, "states", MappingProxyType(states))
+        object.__setattr__(self, "events", events)
+
 
 class EventStream:
     """Thread-safe in-memory event stream and per-run commit boundary.
@@ -323,6 +356,19 @@ class EventStream:
     def events(self) -> tuple[ExecutionEvent, ...]:
         with self._lock:
             return self._events
+
+    def snapshot(self) -> EventStreamSnapshot:
+        """Return a coherent snapshot of state cells and canonical history."""
+        with self._lock:
+            return EventStreamSnapshot(
+                run_id=self._run_id,
+                closed=self._closed,
+                states={
+                    owner: cell._state
+                    for owner, cell in self._state_cell_owners.items()
+                },
+                events=self._events,
+            )
 
     def register_emitter(self, source: str) -> EventEmitter:
         """Create a source-bound handle; intended to be called by Coordinator."""
