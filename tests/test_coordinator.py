@@ -49,7 +49,7 @@ class CoordinatorWorkflowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "input.txt"
             source.write_text("Source", encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "\.pptx"):
+            with self.assertRaisesRegex(ValueError, "pptx"):
                 run_workflow(source, Path(directory) / "result.pdf")
 
 
