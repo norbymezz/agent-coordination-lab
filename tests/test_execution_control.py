@@ -1,10 +1,12 @@
 """Tests for per-run interruption control."""
 
 import unittest
+from collections.abc import Mapping
 from dataclasses import FrozenInstanceError
 from datetime import datetime, timedelta, timezone
 
 from coordinator.execution_control import ExecutionControl
+from coordinator.event_stream import EventContract, EventStream
 
 BASE_TIME = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
@@ -34,9 +36,65 @@ class FailingClock:
         return value
 
 
+
+
+_CONTROL_EVENT_TYPES = (
+    "cancellation_requested", "cancellation_withdrawn",
+    "interruption_acknowledged", "timeout_occurred",
+    "cancellation_no_longer_applicable", "control_closed",
+)
+
+
+def _control_contract(event_type):
+    def validate(data):
+        if set(data) != {"_control", "payload"}:
+            return False
+        metadata, payload = data["_control"], data["payload"]
+        if set(metadata) != {"request_id", "cause", "timeout_scope", "deadline"}:
+            return False
+        if metadata["request_id"] is not None and not isinstance(metadata["request_id"], str):
+            return False
+        if metadata["cause"] not in {None, "cancellation", "timeout"}:
+            return False
+        if metadata["timeout_scope"] not in {None, "plan", "operation"}:
+            return False
+        if metadata["deadline"] is not None and not isinstance(metadata["deadline"], str):
+            return False
+        if event_type in {"cancellation_requested", "cancellation_withdrawn", "cancellation_no_longer_applicable"}:
+            if not metadata["request_id"] or any(metadata[k] is not None for k in ("cause", "timeout_scope", "deadline")):
+                return False
+        elif event_type == "interruption_acknowledged":
+            if not metadata["request_id"] or metadata["cause"] != "cancellation" or metadata["timeout_scope"] is not None or metadata["deadline"] is not None:
+                return False
+        elif event_type == "timeout_occurred":
+            if metadata["request_id"] is not None or metadata["cause"] != "timeout" or metadata["timeout_scope"] not in {"plan", "operation"} or metadata["deadline"] is None:
+                return False
+        elif any(value is not None for value in metadata.values()):
+            return False
+        if not isinstance(payload, Mapping):
+            return False
+        expected = {
+            "timeout_occurred": {"effective"},
+            "cancellation_no_longer_applicable": {"reason"},
+        }.get(event_type, set())
+        return set(payload) == expected and all(isinstance(v, str) for v in payload.values())
+
+    return EventContract(event_type, 1, frozenset({"execution_control"}), validate)
+
+
+def new_control(run_id="run-1", *, clock=None):
+    stream = EventStream(
+        run_id=run_id,
+        contracts=[_control_contract(name) for name in _CONTROL_EVENT_TYPES],
+        clock=clock,
+    )
+    emitter = stream.register_emitter("execution_control")
+    return ExecutionControl(run_id=run_id, event_stream=stream, emitter=emitter)
+
+
 class ExecutionControlTests(unittest.TestCase):
     def setUp(self):
-        self.control = ExecutionControl(run_id="run-1", clock=FakeClock())
+        self.control = new_control(run_id="run-1", clock=FakeClock())
 
     def test_initial_state_and_view(self):
         view = self.control.view()
@@ -170,7 +228,7 @@ class ExecutionControlTests(unittest.TestCase):
 
     def test_event_sequence_is_monotonic_even_if_timestamps_are_not(self):
         times = iter([BASE_TIME + timedelta(seconds=5), BASE_TIME])
-        control = ExecutionControl(run_id="run-2", clock=lambda: next(times))
+        control = new_control(run_id="run-2", clock=lambda: next(times))
         control.request_cancel("request-1")
         control.withdraw_cancel("request-1")
         self.assertEqual([event.sequence for event in control.events], [1, 2])
@@ -192,7 +250,7 @@ class ExecutionControlTests(unittest.TestCase):
         for action in ("request", "withdraw", "acknowledge"):
             with self.subTest(action=action):
                 clock = FailingClock(fail_on_call=2 if action != "request" else 1)
-                control = ExecutionControl(run_id="run-atomic", clock=clock)
+                control = new_control(run_id="run-atomic", clock=clock)
                 if action != "request":
                     control.request_cancel("request-1")
                 before_events = control.events
@@ -211,7 +269,7 @@ class ExecutionControlTests(unittest.TestCase):
 
     def test_failed_timeout_event_batch_leaves_pending_cancellation_unchanged(self):
         clock = FailingClock(fail_on_call=3)
-        control = ExecutionControl(run_id="run-timeout-atomic", clock=clock)
+        control = new_control(run_id="run-timeout-atomic", clock=clock)
         control.request_cancel("request-1")
         before_events = control.events
         before_view = control.view()
@@ -226,7 +284,7 @@ class ExecutionControlTests(unittest.TestCase):
 
     def test_failed_close_event_batch_leaves_pending_cancellation_unchanged(self):
         clock = FailingClock(fail_on_call=3)
-        control = ExecutionControl(run_id="run-close-atomic", clock=clock)
+        control = new_control(run_id="run-close-atomic", clock=clock)
         control.request_cancel("request-1")
         before_events = control.events
         before_view = control.view()
@@ -238,8 +296,10 @@ class ExecutionControlTests(unittest.TestCase):
         self.assertEqual(control.view(), before_view)
 
     def test_invalid_inputs_are_rejected(self):
+        stream = EventStream(run_id="run-valid", contracts=[_control_contract(name) for name in _CONTROL_EVENT_TYPES])
+        emitter = stream.register_emitter("execution_control")
         with self.assertRaises(ValueError):
-            ExecutionControl(run_id=" ")
+            ExecutionControl(run_id=" ", event_stream=stream, emitter=emitter)
         with self.assertRaises(ValueError):
             self.control.request_cancel("")
         with self.assertRaises(ValueError):
@@ -250,6 +310,37 @@ class ExecutionControlTests(unittest.TestCase):
             self.control.acknowledge_timeout(
                 scope="plan", deadline=datetime(2026, 1, 1)
             )
+
+
+    def test_control_state_and_events_share_one_stream_snapshot(self):
+        self.control.request_cancel("request-1")
+        self.control.acknowledge_cancel("request-1")
+        snapshot = self.control.event_stream.snapshot()
+        self.assertIs(snapshot.states["execution_control"], self.control._state_cell.read())
+        self.assertEqual(snapshot.events, tuple(event.canonical_event for event in self.control.events))
+        self.assertIs(self.control.events[-1].canonical_event, snapshot.events[-1])
+        self.assertEqual(self.control.view().interruption_sequence, snapshot.events[-1].sequence)
+
+    def test_preparation_is_pure_until_commit(self):
+        before = self.control.event_stream.snapshot()
+        prepared = self.control.prepare_request_cancel("request-1")
+        after = self.control.event_stream.snapshot()
+        self.assertIsNotNone(prepared.transition)
+        self.assertIs(before.states["execution_control"], after.states["execution_control"])
+        self.assertEqual(before.events, after.events)
+        self.assertEqual(self.control.state, "active")
+        result = self.control.request_cancel("request-1")
+        self.assertTrue(result.accepted)
+        self.assertEqual(self.control.state, "cancellation_pending")
+
+    def test_stale_prepared_control_transition_is_rejected(self):
+        prepared = self.control.prepare_request_cancel("request-1")
+        self.control.request_cancel("request-2")
+        result = self.control.event_stream.commit(prepared.transition)
+        self.assertFalse(result.committed)
+        self.assertEqual(result.rejection_reason, "stale_state")
+        self.assertEqual(self.control.state, "cancellation_pending")
+        self.assertEqual(self.control.events[-1].request_id, "request-2")
 
 
 if __name__ == "__main__":
