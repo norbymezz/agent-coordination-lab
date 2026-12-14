@@ -100,7 +100,7 @@ class ExecutionEvent:
         object.__setattr__(self, "data", _freeze(self.data))
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class EventEmitter:
     """Immutable capability handle bound to one registered source identity."""
 
