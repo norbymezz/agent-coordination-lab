@@ -25,6 +25,7 @@ ExecutionStatus = Literal[
     "not_verifiable",
     "cancelled",
     "timed_out",
+    "initialization_failed",
 ]
 OperationExecutionStatus = Literal[
     "not_started", "running", "succeeded", "failed", "blocked", "indeterminate"
@@ -44,6 +45,7 @@ _TERMINAL_STATUSES = frozenset(
         "not_verifiable",
         "cancelled",
         "timed_out",
+        "initialization_failed",
     }
 )
 _OPERATION_STATUSES = frozenset(
@@ -536,10 +538,17 @@ class ExecutionRecord:
         self._ensure_open()
         if status not in _TERMINAL_STATUSES:
             raise ValueError("close() requires a terminal execution status.")
-        if self._status != "running":
-            raise RuntimeError("Only a running record can be closed explicitly.")
-        if status == "validation_failed":
-            raise ValueError("validation_failed is only valid before execution starts.")
+        pending_exceptional_statuses = {"cancelled", "initialization_failed"}
+        if self._status == "pending":
+            if status not in pending_exceptional_statuses:
+                raise RuntimeError(
+                    "A pending record can only be closed as cancelled or initialization_failed."
+                )
+        elif self._status == "running":
+            if status == "validation_failed":
+                raise ValueError("validation_failed is only valid before execution starts.")
+        else:
+            raise RuntimeError("Only a pending or running record can be closed explicitly.")
         when = timestamp or _utc_now()
         _validate_timestamp(when, "timestamp")
         if self._started_at is not None and when < self._started_at:
