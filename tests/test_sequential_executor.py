@@ -26,11 +26,12 @@ _RECORD_EVENTS = (
     "record_created", "plan_validation_completed", "execution_started",
     "authorization_result_recorded", "precondition_result_recorded",
     "availability_result_recorded", "operation_result_updated",
-    "verification_result_recorded", "execution_closed",
+    "verification_result_recorded", "follow_up_started", "execution_closed",
 )
 _CONTROL_EVENTS = (
     "plan_stage_admitted", "child_work_admitted", "work_started",
-    "work_admission_completed", "control_closed", "timeout_occurred",
+    "work_admission_completed", "follow_up_scope_started",
+    "control_closed", "timeout_occurred",
 )
 
 
@@ -170,6 +171,47 @@ class SequentialExecutorTests(unittest.TestCase):
         )
         self.assertEqual(control.state, "closed")
         self.assertFalse(stream.snapshot().closed)
+
+    def test_interrupted_invocation_leaves_verification_for_coordinator_follow_up(self):
+        control_holder = {}
+        plan = Plan(
+            plan_id="plan-sequential",
+            operations=[
+                PlanOperation(
+                    "first", "create_slide_from_text",
+                    {"input_path": "first.txt", "output_path": "first.pptx"},
+                )
+            ],
+        )
+
+        def invoker(request, timeout):
+            control_holder["control"].request_cancel("cancel-during-invocation")
+            return InvocationResponse("succeeded")
+
+        executor, record, control, _ = _components(plan, invoker)
+        control_holder["control"] = control
+
+        result = executor.execute(
+            plan=plan,
+            execution_context=ExecutionContext(),
+            runtime_context=build_runtime_context({}, {}),
+            timeout_seconds=30,
+        )
+
+        self.assertEqual(result.status, "running")
+        self.assertEqual(control.state, "interrupted")
+        self.assertEqual(result.operation_results[0].execution_status, "succeeded")
+        self.assertEqual(result.verification_results, ())
+
+        follow_up = executor.begin_follow_up(
+            started_at=BASE_TIME.replace(second=10),
+            deadline=BASE_TIME.replace(second=40),
+        )
+
+        self.assertTrue(follow_up.committed)
+        self.assertEqual(record.status, "running")
+        self.assertIsNotNone(record.follow_up_deadline)
+        self.assertEqual(control.view().scope, "post_interruption_follow_up")
 
     def test_failed_verification_stops_later_operations(self):
         calls = []
