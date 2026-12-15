@@ -13,6 +13,11 @@ from coordinator.catalog import EffectDefinition, VerificationDefinition
 from coordinator.execution_control import ExecutionControlView
 from coordinator.execution_record import OperationResult, VerificationResult
 from coordinator.runtime_context import freeze_runtime_value
+from coordinator.work_admission import (
+    WorkAdmissionRejected,
+    WorkAdmissionRunner,
+    execute_child_work,
+)
 
 ObservationStatus = Literal["satisfied", "not_satisfied", "unknown"]
 _SAFE_CODE = re.compile(r"^[a-z][a-z0-9_.-]{0,63}$")
@@ -199,7 +204,8 @@ class VerificationEvaluator:
         self._provider = provider
 
     def evaluate(
-        self, request: VerificationRequest, timeout_seconds: float
+        self, request: VerificationRequest, timeout_seconds: float, *,
+        work_runner: WorkAdmissionRunner | None = None,
     ) -> VerificationResult:
         if not isinstance(request, VerificationRequest):
             raise TypeError("request must be a VerificationRequest.")
@@ -240,7 +246,13 @@ class VerificationEvaluator:
 
         deadline = time.monotonic() + budget
         try:
-            evidence = self._provider.verify(request, budget)
+            evidence = execute_child_work(
+                work_runner, "verification",
+                f"{plan_operation_id}:verification:{request.operation_id}",
+                lambda: self._provider.verify(request, budget),
+            )
+        except WorkAdmissionRejected as exc:
+            return _not_verifiable(plan_operation_id, f"work_admission_{exc.reason}")
         except TimeoutError:
             return _not_verifiable(plan_operation_id, "verification_provider_timeout")
         except Exception:
