@@ -83,7 +83,7 @@ class AuthorizationRequirement:
 
     requirement_id: str
     description: str
-    consent_required: bool = False
+    consent_required: bool
 
     def __post_init__(self) -> None:
         if not isinstance(self.consent_required, bool):
