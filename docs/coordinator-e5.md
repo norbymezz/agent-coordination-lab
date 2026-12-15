@@ -4,7 +4,7 @@
 
 - The logical Coordinator lifecycle and responsibility boundary are already agreed in [Architecture, section 7.9](architecture.md#79-coordinator-component-contracts-and-ownership).
 - This document translates that contract into an initial Python design.
-- No Coordinator implementation is introduced by this design document.
+- Initial implementation increment: `coordinator/coordinator.py` now defines the administrative view/result contracts and creates isolated per-run EventStream, ExecutionRecord, ExecutionControl, and Executor instances. Start/cancel arbitration and the complete lifecycle remain pending.
 - Implementation must preserve the existing E1–E4 contracts and the atomic EventStream boundary.
 
 ## Responsibility boundary
@@ -135,6 +135,30 @@ The implementation must resolve this explicitly by adding an Executor-side inter
 - leave EventStream open for Coordinator administrative closure.
 
 Likewise, `Executor.finalize_follow_up` should derive the technical terminal status from ExecutionControl rather than accept an arbitrary status from Coordinator. This preserves the documented ownership boundary.
+
+## Implementation progress
+
+### E5.1 — Per-run composition and views
+
+Implemented in `coordinator/coordinator.py`:
+
+- immutable `CoordinatorActionResult` and `CoordinatorExecutionView` contracts;
+- validated shared collaborator composition and explicit Follow-up/worker configuration;
+- unique run-id allocation before per-run component construction;
+- fixed EventContract registration for ExecutionRecord and ExecutionControl;
+- isolated per-run EventStream, source-bound emitters, ExecutionRecord, ExecutionControl, and Executor;
+- retained, queryable initialization failures with sanitized failure codes;
+- immutable `get_execution()` and `get_active_executions()` snapshots.
+
+Not yet implemented:
+
+- asynchronous `execute()`;
+- cancellation request and start/cancel arbitration;
+- Follow-up waiting/deadline processing;
+- technical and administrative finalization;
+- finalization retry and shutdown lifecycle.
+
+The first local test increment is in `tests/test_coordinator.py`. It must be run with the full suite before E5.1 is considered validated.
 
 ## Validation plan
 
