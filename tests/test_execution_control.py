@@ -43,7 +43,7 @@ _CONTROL_EVENT_TYPES = (
     "cancellation_requested", "cancellation_withdrawn",
     "interruption_acknowledged", "timeout_occurred",
     "cancellation_no_longer_applicable", "control_closed",
-    "plan_stage_admitted", "child_work_admitted", "work_admission_completed",
+    "plan_stage_admitted", "child_work_admitted", "work_started", "work_admission_completed",
 )
 
 
@@ -83,6 +83,7 @@ def _control_contract(event_type):
                 "admission_id", "work_id", "work_kind",
                 "stage_admission_id", "plan_operation_id",
             },
+            "work_started": {"admission_id", "work_id", "work_kind"},
             "work_admission_completed": {"admission_id", "work_id"},
         }.get(event_type, set())
         return set(payload) == expected and all(isinstance(v, str) for v in payload.values())
@@ -564,6 +565,100 @@ class ExecutionControlTests(unittest.TestCase):
         self.assertFalse(rejected.accepted)
         self.assertEqual(rejected.reason, "invalid_permit")
         self.assertEqual(self.control.admissions["stage-1"].status, "admitted")
+
+    def test_work_start_is_permit_bound_and_atomically_recorded(self):
+        stage = self.control.admit_stage(
+            admission_id="stage-1", work_id="stage-work", plan_operation_id="operation-1",
+        )
+        child = self.control.admit_child_work(
+            admission_id="child-1", work_id="child-work",
+            work_kind="condition_evaluation",
+            stage_admission_id=stage.permit.admission_id,
+            plan_operation_id="operation-1",
+        )
+        started = self.control.start_work(child.permit)
+        self.assertTrue(started.accepted)
+        self.assertEqual(self.control.admissions["child-1"].status, "started")
+        self.assertEqual(self.control.events[-1].event_type, "work_started")
+        self.assertEqual(self.control.events[-1].data, {
+            "admission_id": "child-1", "work_id": "child-work",
+            "work_kind": "condition_evaluation",
+        })
+        snapshot = self.control.event_stream.snapshot()
+        self.assertEqual(
+            snapshot.states["execution_control"].admissions["child-1"].status,
+            "started",
+        )
+        self.assertEqual(
+            snapshot.events[-1].data["payload"]["admission_id"], "child-1",
+        )
+
+    def test_work_start_is_one_shot_and_completed_admissions_cannot_start(self):
+        stage = self.control.admit_stage(
+            admission_id="stage-1", work_id="stage-work", plan_operation_id="operation-1",
+        )
+        first = self.control.start_work(stage.permit)
+        repeated = self.control.start_work(stage.permit)
+        self.assertTrue(first.accepted)
+        self.assertFalse(repeated.accepted)
+        self.assertTrue(repeated.idempotent)
+        self.assertEqual(repeated.reason, "already_started")
+        self.assertEqual(len(self.control.events), 2)
+        self.assertTrue(self.control.complete_admission(stage.permit).accepted)
+        after_completion = self.control.start_work(stage.permit)
+        self.assertFalse(after_completion.accepted)
+        self.assertEqual(after_completion.reason, "already_completed")
+
+    def test_work_start_rejects_forged_and_cross_run_permits(self):
+        stage = self.control.admit_stage(
+            admission_id="stage-1", work_id="stage-work", plan_operation_id="operation-1",
+        )
+        forged = WorkPermit(
+            run_id=stage.permit.run_id,
+            admission_id=stage.permit.admission_id,
+            work_id=stage.permit.work_id,
+            work_kind=stage.permit.work_kind,
+            stage_admission_id=stage.permit.stage_admission_id,
+            plan_operation_id=stage.permit.plan_operation_id,
+            admission_sequence=stage.permit.admission_sequence,
+            _token=object(),
+        )
+        self.assertEqual(self.control.start_work(forged).reason, "invalid_permit")
+        other = new_control(run_id="run-2")
+        self.assertEqual(other.start_work(stage.permit).reason, "wrong_run")
+        self.assertEqual(self.control.admissions["stage-1"].status, "admitted")
+
+    def test_prepared_work_start_loses_atomically_to_interruption(self):
+        stage = self.control.admit_stage(
+            admission_id="stage-1", work_id="stage-work", plan_operation_id="operation-1",
+        )
+        prepared = self.control.prepare_work_start(stage.permit)
+        self.assertIsNotNone(prepared.transition)
+        self.control.acknowledge_timeout(
+            scope="plan", deadline=BASE_TIME + timedelta(minutes=1),
+        )
+        rejected = self.control.event_stream.commit(prepared.transition)
+        self.assertFalse(rejected.committed)
+        self.assertEqual(rejected.rejection_reason, "stale_state")
+        self.assertEqual(self.control.admissions["stage-1"].status, "admitted")
+        self.assertEqual(self.control.events[-1].event_type, "timeout_occurred")
+
+    def test_admitted_but_unstarted_work_can_be_terminally_completed(self):
+        stage = self.control.admit_stage(
+            admission_id="stage-1", work_id="stage-work", plan_operation_id="operation-1",
+        )
+        child = self.control.admit_child_work(
+            admission_id="child-1", work_id="child-work",
+            work_kind="availability_probe",
+            stage_admission_id=stage.permit.admission_id,
+            plan_operation_id="operation-1",
+        )
+        self.assertTrue(self.control.complete_admission(child.permit).accepted)
+        self.assertEqual(self.control.admissions["child-1"].status, "completed")
+        self.assertEqual(
+            [event.event_type for event in self.control.events],
+            ["plan_stage_admitted", "child_work_admitted", "work_admission_completed"],
+        )
 
     def test_permits_cannot_cross_runs_or_be_replayed(self):
         stage = self.control.admit_stage(
