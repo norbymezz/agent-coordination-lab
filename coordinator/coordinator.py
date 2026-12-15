@@ -295,7 +295,19 @@ class Coordinator:
     def _retain_initialization_failure(self, entry: _RunEntry) -> None:
         entry.failure_code = "run_initialization_failed"
         entry.result = "initialization_failed"
-        entry.finished_at = self._clock()
+        try:
+            finished_at = self._clock()
+            if (
+                not isinstance(finished_at, datetime)
+                or finished_at.tzinfo is None
+                or finished_at.utcoffset() is None
+            ):
+                raise ValueError("Coordinator clock returned an invalid timestamp.")
+            entry.finished_at = finished_at
+        except Exception:
+            # Preserve the allocated run even when the clock itself failed.
+            entry.finished_at = entry.created_at
+            entry.failure_code = "initialization_finalization_failed"
         record = entry.execution_record
         control = entry.execution_control
         stream = entry.event_stream
