@@ -23,7 +23,7 @@ The runner performs the following sequence:
 
 If admission or start is rejected, the callback is never invoked. The runner raises `WorkAdmissionRejected` with a stable control rejection reason. Collaborators translate that rejection into their existing fail-closed result contracts.
 
-The runner does not expose event history, control state mutation, permits, or either gate to collaborators. It cannot create plan stages, widen its child-work kinds, or operate outside the stage permit from which it was created.
+The runner does not expose event history, control state mutation, permits, or either gate to collaborators. Each runner is further restricted to an explicit subset of child-work kinds for its collaborator (for example, authorization receives only authorization-evaluation and consent kinds). It cannot create plan stages, widen its child-work kinds, or operate outside the stage permit from which it was created. The runner capability itself is immutable.
 
 ## Collaborator integration
 
@@ -55,7 +55,11 @@ stage_admission = root_gate.admit_stage(
 )
 root_gate.start_stage(stage_admission.permit)
 
-runner = create_stage_work_runner(root_gate, stage_admission.permit)
+runner = create_stage_work_runner(
+    root_gate,
+    stage_admission.permit,
+    allowed_work_kinds={"authorization_evaluation", "consent"},
+)
 result = authorization_evaluator.evaluate(
     request,
     timeout_seconds=10,
