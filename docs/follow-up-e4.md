@@ -7,9 +7,8 @@
 - Restricted `FollowUpVerificationRunner`: implemented; it uses `FollowUpAdmissionGate` to admit, effectively start, invoke, and complete one verification callback.
 - `VerificationEvaluator`: accepts the shared narrow runner protocol, so normal and Follow-up work use the same evaluator without exposing admission gates to providers.
 - `Executor.pending_work()` and `Executor.process_follow_up_verifications()` are implemented. The latter reuses the original plan and immutable execution context, admits only currently eligible terminal-operation verifications through `FollowUpAdmissionGate`, records results through `ExecutionRecord`, and never resumes plan progression or dispatch.
-- The Executor integration tests are added; local validation of this increment is pending.
-- Coordinator integration, bounded waiting/deadline scheduling, and the end-to-end lifecycle remain pending.
-- Prior local validation: 359 tests passed before this Executor integration increment.
+- Executor-side Follow-up verification integration: locally validated by the user with 360 passing tests.
+- Multi-run Coordinator integration, bounded waiting/deadline scheduling, and the end-to-end lifecycle remain pending; the technical design is in [Coordinator E5](coordinator-e5.md).
 
 ## Purpose
 
