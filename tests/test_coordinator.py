@@ -435,6 +435,9 @@ class GeneralCoordinatorExecutionTests(unittest.TestCase):
             )
             control.start_work(invocation.permit)
             record.update_operation_result(
+                OperationResult("first", "running"),
+            )
+            record.update_operation_result(
                 OperationResult("first", "succeeded"),
             )
             control.complete_admission(invocation.permit)
