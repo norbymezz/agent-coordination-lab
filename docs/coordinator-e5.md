@@ -4,7 +4,7 @@
 
 - The logical Coordinator lifecycle and responsibility boundary are already agreed in [Architecture, section 7.9](architecture.md#79-coordinator-component-contracts-and-ownership).
 - This document translates that contract into an initial Python design.
-- E5.1 implemented isolated per-run composition and immutable views. E5.2 adds ThreadPoolExecutor-backed asynchronous start, start/cancel arbitration, pre-start cancellation, cooperative cancellation requests during execution, worker-submission failure handling, ordinary terminal stream closure, finalization retry, and shutdown. Follow-up lifecycle and complete interrupted-run finalization remain pending.
+- E5.1 implemented isolated per-run composition and immutable views. E5.2 adds ThreadPoolExecutor-backed asynchronous start and start/cancel arbitration. E5.3 now integrates bounded Follow-up scheduling, restricted verification processing, typed finalization without a Follow-up window, and end-to-end administrative closure. The E5.3 implementation is published and awaits local validation.
 - Implementation must preserve the existing E1–E4 contracts and the atomic EventStream boundary.
 
 ## Responsibility boundary
@@ -15,7 +15,7 @@ Coordinator owns run administration:
 - create isolated per-run EventStream, ExecutionRecord, ExecutionControl, and Executor instances;
 - accept one start request per run and serialize it against cancellation;
 - run the Executor asynchronously;
-- decide whether the interrupted run receives a bounded Follow-up window;
+- decide whether the interrupted run has at least one eligible verification obligation and therefore receives a bounded Follow-up window;
 - own Follow-up duration/deadline policy and waiting;
 - request technical finalization from Executor;
 - derive the separate administrative result from the definitive ExecutionRecord status;
@@ -102,10 +102,10 @@ After the worker confirms start, it calls the synchronous E3 Executor. When Exec
 
 - If ExecutionRecord is terminal, Coordinator maps its status and closes the EventStream as ordinary administrative finalization.
 - If ExecutionRecord remains open after acknowledged interruption, Coordinator asks Executor for a coherent pending-work snapshot.
-- If no pending work remains, the Executor should already have closed record/control; Coordinator closes the EventStream.
-- If eligible verification work exists, Coordinator computes one bounded deadline from its configured Follow-up duration, asks Executor to atomically start Follow-up, and asks Executor to process the eligible verifications. Coordinator never invokes the provider or records verification results.
-- If all pending obligations resolve, Coordinator requests early Follow-up finalization. If readiness/execution obligations remain, Coordinator waits only until the established deadline and then requests deadline finalization.
-- If pending work exists but there is no eligible verification, Coordinator must not open a Follow-up verification window. It requests a distinct Executor-side interrupted finalization that assigns the existing typed terminal resolutions and closes record/control while leaving EventStream open for Coordinator's ordinary stream closure.
+- If the pending inventory is empty but the record remains open, Coordinator requests Executor's no-window interrupted finalization; otherwise it proceeds to ordinary administrative closure.
+- If at least one terminal dispatched operation has an eligible verification obligation, Coordinator computes one bounded deadline, asks Executor to atomically start Follow-up, and asks Executor to process eligible verifications. Coordinator never invokes the provider or records verification results.
+- Coordinator waits/rechecks only within the established deadline. When all obligations resolve, it requests early finalization; otherwise it requests deadline finalization.
+- If pending work exists but no eligible verification exists, Coordinator does not open a Follow-up window. It requests Executor's no-window interrupted finalization, which records readiness as `unknown`, execution as `indeterminate`, and verification as `not_verifiable` with reason `interrupted_without_follow_up`, derives the terminal status from the acknowledged interruption cause, and closes record/control while leaving EventStream open for Coordinator's ordinary closure.
 
 The final technical ExecutionStatus remains Executor-owned. In particular, Follow-up finalization derives `cancelled` versus `timed_out` from the authoritative acknowledged interruption cause; Coordinator supplies the finalization request/time, not an arbitrary technical status. Administrative mapping occurs only after definitive technical closure:
 
@@ -122,19 +122,11 @@ Pre-start cancellation must use ExecutionControl's existing cancellation request
 
 Initialization failure after run-id allocation is retained. If ExecutionRecord exists, it is closed from `pending` with `initialization_failed`; ExecutionControl is closed; EventStream closure is attempted. If no record or stream could be constructed, the administrative view retains the sanitized failure code without fabricating missing technical objects. If stream closure cannot complete, lifecycle remains `finalizing`.
 
-## Follow-up contract reconciliation required before implementation
+## Follow-up contract and finalization
 
-The current E4 prose says Follow-up must not start when there is no eligible verification obligation, and also requires unresolved readiness/execution work to receive typed terminal resolutions. The current `Executor.finalize_follow_up` requires an already-started Follow-up window. These rules leave the no-eligible-verification path without a matching Executor finalization API.
+The no-eligible-verification path is implemented by `Executor.finalize_interrupted(timestamp)`. It derives pending work from one coherent EventStream snapshot, records typed resolutions (`unknown`, `indeterminate`, `not_verifiable`) with reason `interrupted_without_follow_up`, derives the terminal ExecutionStatus from the acknowledged interruption cause, atomically closes ExecutionRecord and ExecutionControl, and leaves EventStream open for Coordinator administrative closure.
 
-The implementation must resolve this explicitly by adding an Executor-side interrupted-finalization operation for the no-eligible-verification path. It must:
-
-- derive pending work from one coherent EventStream snapshot;
-- assign the same typed resolutions already used at Follow-up deadline (`unknown`, `indeterminate`, `not_verifiable`);
-- derive the terminal ExecutionStatus from the acknowledged interruption cause;
-- atomically close ExecutionRecord and ExecutionControl;
-- leave EventStream open for Coordinator administrative closure.
-
-Likewise, `Executor.finalize_follow_up` should derive the technical terminal status from ExecutionControl rather than accept an arbitrary status from Coordinator. This preserves the documented ownership boundary.
+`Executor.finalize_follow_up(timestamp)` applies the same cause-derived status rule while atomically closing ExecutionRecord, ExecutionControl, and EventStream. Coordinator supplies the finalization time and policy decision, not an arbitrary technical status.
 
 ## Implementation progress
 
@@ -175,6 +167,22 @@ Not yet implemented:
 - full administrative finalization for runs returned open by Executor pending-work detection;
 - end-to-end Follow-up lifecycle and deadline retry behavior.
 
+### E5.3 — Bounded Follow-up lifecycle
+
+Implemented in the current branch:
+
+- Coordinator inspects Executor's coherent pending-work inventory after an interrupted execution returns.
+- A Follow-up window is opened only when Executor identifies at least one verification obligation whose operation outcome is terminal. The FollowUpAdmissionGate remains authoritative at actual admission and checks pre-interruption invocation provenance.
+- Coordinator owns one bounded duration/deadline and performs waiting/rechecks outside its lifecycle lock.
+- Executor processes eligible verification obligations through the existing operation-bound runner. Coordinator never invokes verification providers or records their results.
+- When obligations resolve, Executor finalizes early. At the deadline, Executor assigns the existing typed terminal resolutions and atomically closes ExecutionRecord, ExecutionControl, and EventStream.
+- When there is no eligible verification, Executor's new `finalize_interrupted(timestamp)` assigns typed resolutions with reason `interrupted_without_follow_up` and atomically closes only ExecutionRecord and ExecutionControl. Coordinator then closes EventStream.
+- Both finalization paths derive `cancelled` versus `timed_out` from the acknowledged ExecutionControl interruption cause. Coordinator no longer supplies an arbitrary technical status to Executor.
+- `FollowUpResolution.reason` distinguishes deadline expiry from finalization without a Follow-up window.
+- Tests cover readiness-only no-window closure, unresolved invocation finalization without a window, and Coordinator's eligible-verification path.
+
+The implementation is published but **not yet locally validated**. The full test suite, compile check, and whitespace check remain required.
+
 ## Validation plan
 
 Tests must cover:
@@ -189,6 +197,8 @@ Tests must cover:
 - interruption with no pending work;
 - interruption with pending work but no eligible verification;
 - bounded Follow-up with eligible verification, early completion, and deadline expiry;
+- pending readiness/execution/verification without eligible verification closes without opening a Follow-up window;
+- terminal technical status is derived from the acknowledged interruption cause;
 - no plan resumption, repeated dispatch, or Coordinator-side result recording;
 - finalization failure and retry without re-execution;
 - one run's failure/cancellation/finalization not affecting other runs;
