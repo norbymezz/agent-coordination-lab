@@ -25,7 +25,15 @@ _GATE_TOKEN = object()
 class WorkAdmissionGate:
     """A restricted capability; instances are either Executor-root or stage-scoped."""
 
-    __slots__ = ("__control", "__stage_permit", "__allowed_kinds", "__executor")
+    __slots__ = ("__control", "__stage_permit", "__allowed_kinds", "__executor", "__sealed")
+
+    def __init_subclass__(cls, **kwargs):
+        raise TypeError("WorkAdmissionGate cannot be subclassed.")
+
+    def __setattr__(self, name, value):
+        if getattr(self, "_WorkAdmissionGate__sealed", False):
+            raise AttributeError("WorkAdmissionGate capabilities are immutable.")
+        object.__setattr__(self, name, value)
 
     def __init__(
         self,
@@ -44,6 +52,7 @@ class WorkAdmissionGate:
         self.__stage_permit = stage_permit
         self.__allowed_kinds = allowed_kinds
         self.__executor = executor
+        self.__sealed = True
 
     def admit_stage(
         self, *, admission_id: str, work_id: str, plan_operation_id: str,
