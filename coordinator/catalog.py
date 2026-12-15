@@ -83,6 +83,7 @@ class AuthorizationRequirement:
 
     requirement_id: str
     description: str
+    consent_required: bool = False
 
 
 @dataclass(frozen=True)
@@ -224,6 +225,7 @@ OPERATION_CATALOG: Mapping[str, OperationDefinition] = MappingProxyType(
                         "The user or calling process is authorized to read the source file "
                         "and create the destination file."
                     ),
+                    consent_required=True,
                 )
             ],
             implementations=[
