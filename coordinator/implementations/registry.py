@@ -152,6 +152,46 @@ def validate_configuration_spec(
     return MappingProxyType(copied)
 
 
+class ConfigurationValidationError(ValueError):
+    """Sanitized configuration validation failure with a stable diagnostic code."""
+
+    def __init__(self, code: str) -> None:
+        self.code = code
+        super().__init__(code)
+
+
+def normalize_configuration(
+    specification: Mapping[str, ConfigFieldDefinition],
+    supplied: Mapping[str, Any],
+) -> Mapping[str, Any]:
+    """Apply declared defaults and validate one implementation's runtime config."""
+    if not isinstance(specification, Mapping):
+        raise TypeError("configuration specification must be a mapping.")
+    if not isinstance(supplied, Mapping):
+        raise ConfigurationValidationError("implementation_config_invalid")
+
+    extra = set(supplied) - set(specification)
+    if extra:
+        raise ConfigurationValidationError("implementation_config_invalid")
+
+    normalized: dict[str, Any] = {}
+    for name, definition in specification.items():
+        if name in supplied:
+            value = supplied[name]
+        elif definition.default is not MISSING:
+            value = definition.default
+        elif definition.required:
+            raise ConfigurationValidationError("implementation_config_missing")
+        else:
+            continue
+        try:
+            _validate_value(value, definition, label=f"Configuration field {name!r}")
+        except (TypeError, ValueError):
+            raise ConfigurationValidationError("implementation_config_invalid") from None
+        normalized[name] = value
+    return MappingProxyType(normalized)
+
+
 @dataclass(frozen=True, slots=True)
 class ImplementationDefinition:
     """Immutable description of one invocable implementation candidate."""

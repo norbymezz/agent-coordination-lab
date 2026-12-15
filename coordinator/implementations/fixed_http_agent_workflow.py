@@ -9,6 +9,10 @@ from typing import Any, Mapping
 
 from coordinator.adapters.http import HttpAgentAdapter
 from coordinator.invocation import InvocationRequest, InvocationResponse
+from coordinator.implementations.registry import (
+    ConfigFieldDefinition,
+    ImplementationDefinition,
+)
 
 
 class FixedHttpAgentWorkflowInvoker:
@@ -108,3 +112,23 @@ class FixedHttpAgentWorkflowInvoker:
             raise ValueError("Content Agent returned malformed slide content.")
         if not summary.strip() and not any(point.strip() for point in points):
             raise ValueError("Content Agent returned no slide body content.")
+
+
+
+def build_fixed_http_agent_workflow_definition(
+    priority: int,
+    adapter: HttpAgentAdapter | None = None,
+) -> ImplementationDefinition:
+    """Build the registered definition for the initial two-agent slide workflow."""
+    shared_adapter = adapter or HttpAgentAdapter()
+    configuration = {
+        "content_agent_url": ConfigFieldDefinition("string", required=True),
+        "powerpoint_agent_url": ConfigFieldDefinition("string", required=True),
+    }
+    return ImplementationDefinition(
+        implementation_id="fixed_http_agent_workflow",
+        priority=priority,
+        invoker=FixedHttpAgentWorkflowInvoker(shared_adapter),
+        configuration=configuration,
+        availability_probe=FixedHttpAgentWorkflowAvailabilityProbe(shared_adapter),
+    )
