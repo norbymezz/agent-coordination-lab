@@ -29,6 +29,7 @@ _RECORD_EVENTS = (
     "verification_result_recorded", "follow_up_started", "execution_closed",
 )
 _CONTROL_EVENTS = (
+    "cancellation_requested", "interruption_acknowledged",
     "plan_stage_admitted", "child_work_admitted", "work_started",
     "work_admission_completed", "follow_up_scope_started",
     "control_closed", "timeout_occurred",
