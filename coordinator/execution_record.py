@@ -10,6 +10,7 @@ from types import MappingProxyType
 from typing import Any, Literal
 
 from coordinator.plan import Plan
+from coordinator.follow_up import FollowUpResolution
 from coordinator.validator import ValidationIssue, ValidationResult
 from coordinator.event_stream import (
     EventEmitter, EventSpecification, EventStream, EventStreamSnapshot, PreparationResult, PreparedTransition,
@@ -200,6 +201,7 @@ class ExecutionRecordState:
     availability_results: tuple[object, ...] = ()
     operation_results: tuple[OperationResult, ...] = ()
     verification_results: tuple[VerificationResult, ...] = ()
+    follow_up_resolutions: tuple[FollowUpResolution, ...] = ()
     follow_up_started_at: datetime | None = None
     follow_up_deadline: datetime | None = None
 
@@ -244,7 +246,7 @@ class ExecutionRecordState:
         object.__setattr__(self, "operation_ids", MappingProxyType(operation_ids))
         for name in (
             "authorization_results", "precondition_results", "availability_results",
-            "operation_results", "verification_results",
+            "operation_results", "verification_results", "follow_up_resolutions",
         ):
             values = tuple(getattr(self, name))
             if not all(_is_deeply_immutable(item) for item in values):
@@ -254,6 +256,8 @@ class ExecutionRecordState:
             raise TypeError("operation_results must contain OperationResult values.")
         if any(not isinstance(item, VerificationResult) for item in self.verification_results):
             raise TypeError("verification_results must contain VerificationResult values.")
+        if any(not isinstance(item, FollowUpResolution) for item in self.follow_up_resolutions):
+            raise TypeError("follow_up_resolutions must contain FollowUpResolution values.")
 
 
 @dataclass(frozen=True)
@@ -307,6 +311,7 @@ class ExecutionRecordView:
     events: tuple[ExecutionEvent, ...]
     follow_up_started_at: datetime | None
     follow_up_deadline: datetime | None
+    follow_up_resolutions: tuple[FollowUpResolution, ...] = ()
 
 
 class _ExecutionRecordDraft:
@@ -345,6 +350,7 @@ class _ExecutionRecordDraft:
         self._availability_results: list[object] = []
         self._operation_results: list[OperationResult] = []
         self._verification_results: list[VerificationResult] = []
+        self._follow_up_resolutions: list[FollowUpResolution] = []
         self._events: list[ExecutionEvent] = []
         self._follow_up_started_at: datetime | None = None
         self._follow_up_deadline: datetime | None = None
@@ -401,6 +407,10 @@ class _ExecutionRecordDraft:
     @property
     def events(self) -> tuple[ExecutionEvent, ...]:
         return tuple(self._events)
+
+    @property
+    def follow_up_resolutions(self) -> tuple[FollowUpResolution, ...]:
+        return self._current().follow_up_resolutions
 
     @property
     def follow_up_started_at(self) -> datetime | None:
@@ -621,6 +631,103 @@ class _ExecutionRecordDraft:
             operation_id=self._operation_ids[result.plan_operation_id],
             data={"verification_status": result.status},
         )
+
+    def record_follow_up_resolution(
+        self,
+        resolution: FollowUpResolution,
+        *,
+        timestamp: datetime | None = None,
+    ) -> None:
+        """Retain one typed deadline finalization without fabricating a collaborator result."""
+        self._ensure_running()
+        if not isinstance(resolution, FollowUpResolution):
+            raise TypeError("resolution must be a FollowUpResolution.")
+        if self._follow_up_started_at is None or self._follow_up_deadline is None:
+            raise RuntimeError("Follow-up resolution requires an active follow-up window.")
+        when = timestamp or resolution.finalized_at
+        _validate_timestamp(when, "timestamp")
+        if when < self._follow_up_deadline:
+            raise ValueError("Follow-up resolution cannot be finalized before its deadline.")
+        if resolution.finalized_at != when:
+            raise ValueError("resolution.finalized_at must match the event timestamp.")
+        self._require_operation(resolution.plan_operation_id)
+        identity = (resolution.category, resolution.plan_operation_id, resolution.work_kind, resolution.admission_id)
+        if any((item.category, item.plan_operation_id, item.work_kind, item.admission_id) == identity for item in self._follow_up_resolutions):
+            raise RuntimeError("A follow-up resolution already exists for this obligation.")
+        if resolution.category == "execution":
+            operation = self._require_operation(resolution.plan_operation_id)
+            if operation.execution_status != "running":
+                raise RuntimeError("Execution finalization requires a running dispatched operation.")
+            index = self._operation_index(resolution.plan_operation_id)
+            self._operation_results[index] = OperationResult(
+                plan_operation_id=operation.plan_operation_id,
+                execution_status="indeterminate",
+                data=operation.data, evidence=operation.evidence, error=operation.error,
+            )
+            self._append_event(
+                "operation_result_updated", when,
+                plan_operation_id=resolution.plan_operation_id,
+                operation_id=self._operation_ids[resolution.plan_operation_id],
+                data={"execution_status": "indeterminate"},
+            )
+        elif resolution.category == "verification":
+            operation = self._require_operation(resolution.plan_operation_id)
+            if operation.execution_status not in {"running", "succeeded", "failed", "indeterminate"}:
+                raise RuntimeError("Verification finalization requires a dispatched operation.")
+            if any(item.plan_operation_id == resolution.plan_operation_id for item in self._verification_results):
+                raise RuntimeError("A verification result already exists for this operation.")
+            self._verification_results.append(VerificationResult(
+                plan_operation_id=resolution.plan_operation_id, status="not_verifiable",
+                errors=("follow_up_deadline_expired",),
+            ))
+            self._append_event(
+                "verification_result_recorded", when,
+                plan_operation_id=resolution.plan_operation_id,
+                operation_id=self._operation_ids[resolution.plan_operation_id],
+                data={"verification_status": "not_verifiable"},
+            )
+        else:
+            stage_field = {
+                "authorization_evaluation": "authorization_results",
+                "condition_evaluation": "precondition_results",
+                "availability_probe": "availability_results",
+            }[resolution.work_kind]
+            if any(getattr(item, "plan_operation_id", None) == resolution.plan_operation_id for item in getattr(self, f"_{stage_field}")):
+                raise RuntimeError("A readiness result already exists for this operation.")
+        self._follow_up_resolutions.append(resolution)
+        self._append_event(
+            "follow_up_item_finalized", when,
+            plan_operation_id=resolution.plan_operation_id,
+            operation_id=self._operation_ids[resolution.plan_operation_id],
+            data={
+                "category": resolution.category,
+                "work_kind": resolution.work_kind,
+                "status": resolution.status,
+                "admission_id": resolution.admission_id or "",
+                "work_id": resolution.work_id or "",
+                "reason": resolution.reason,
+            },
+        )
+
+    def finalize_follow_up(
+        self,
+        resolutions: tuple[FollowUpResolution, ...],
+        status: ExecutionStatus,
+        *,
+        timestamp: datetime,
+    ) -> None:
+        """Apply all deadline resolutions and close the record in one draft."""
+        self._ensure_running()
+        if self._follow_up_started_at is None or self._follow_up_deadline is None:
+            raise RuntimeError("Follow-up is not active.")
+        _validate_timestamp(timestamp, "timestamp")
+        if timestamp < self._follow_up_started_at:
+            raise ValueError("Follow-up cannot close before it starts.")
+        if timestamp < self._follow_up_deadline and resolutions:
+            raise ValueError("Pending follow-up work cannot be finalized before the deadline.")
+        for resolution in resolutions:
+            self.record_follow_up_resolution(resolution, timestamp=timestamp)
+        self.close(status, timestamp=timestamp)
 
     def set_follow_up_window(
         self,
@@ -930,6 +1037,7 @@ class ExecutionRecord:
         draft._availability_results = list(state.availability_results)
         draft._operation_results = list(state.operation_results)
         draft._verification_results = list(state.verification_results)
+        draft._follow_up_resolutions = list(state.follow_up_resolutions)
         draft._events = []
         draft._follow_up_started_at = state.follow_up_started_at
         draft._follow_up_deadline = state.follow_up_deadline
@@ -952,6 +1060,7 @@ class ExecutionRecord:
             availability_results=tuple(draft._availability_results),
             operation_results=tuple(draft._operation_results),
             verification_results=tuple(draft._verification_results),
+            follow_up_resolutions=tuple(draft._follow_up_resolutions),
             follow_up_started_at=draft._follow_up_started_at,
             follow_up_deadline=draft._follow_up_deadline,
         )
@@ -980,6 +1089,8 @@ class ExecutionRecord:
         if isinstance(error, RuntimeError):
             if "closed" in message:
                 return "record_closed"
+            if "resolution" in message and "already" in message:
+                return "follow_up_resolution_already_recorded"
             if "already" in message:
                 if "validation" in message:
                     return "validation_already_recorded"
@@ -1076,6 +1187,18 @@ class ExecutionRecord:
     def record_verification_result(self, result: VerificationResult, *, timestamp: datetime | None = None) -> None:
         self._commit_preparation(self.prepare_record_verification_result(result, timestamp=timestamp))
 
+    def prepare_record_follow_up_resolution(self, resolution: FollowUpResolution, *, timestamp: datetime | None = None) -> PreparationResult:
+        return self._prepare("record_follow_up_resolution", resolution, timestamp=timestamp)
+
+    def record_follow_up_resolution(self, resolution: FollowUpResolution, *, timestamp: datetime | None = None) -> None:
+        self._commit_preparation(self.prepare_record_follow_up_resolution(resolution, timestamp=timestamp))
+
+    def prepare_finalize_follow_up(
+        self, resolutions: tuple[FollowUpResolution, ...], status: ExecutionStatus,
+        *, timestamp: datetime,
+    ) -> PreparationResult:
+        return self._prepare("finalize_follow_up", resolutions, status, timestamp=timestamp)
+
     def prepare_set_follow_up_window(self, *, started_at: datetime, deadline: datetime) -> PreparationResult:
         return self._prepare("set_follow_up_window", started_at=started_at, deadline=deadline)
 
@@ -1138,6 +1261,10 @@ class ExecutionRecord:
         return self._current().verification_results
 
     @property
+    def follow_up_resolutions(self) -> tuple[FollowUpResolution, ...]:
+        return self._current().follow_up_resolutions
+
+    @property
     def follow_up_started_at(self) -> datetime | None:
         return self._current().follow_up_started_at
 
@@ -1176,6 +1303,7 @@ class ExecutionRecord:
             availability_results=state.availability_results,
             operation_results=state.operation_results,
             verification_results=state.verification_results,
+            follow_up_resolutions=state.follow_up_resolutions,
             events=self._project_events(canonical),
             follow_up_started_at=state.follow_up_started_at,
             follow_up_deadline=state.follow_up_deadline,

@@ -2,7 +2,7 @@
 
 ## Status
 
-**Agreed architectural contract; transactional state model, immutable validated-plan snapshot, and Executor atomic-commit bridge implemented. The complete suite has been verified with 247 tests.**
+**Agreed architectural contract; transactional state model, immutable validated-plan snapshot, Executor atomic-commit bridge, and atomic Follow-up finalization implemented. The complete suite has been verified with 318 tests.**
 
 This document specifies the internal transaction boundary shared by the per-run `EventStream`, `ExecutionRecord`, and `ExecutionControl`. It refines the ownership and atomic-visibility requirements in `architecture.md`. It does not select a general execution model, persistence mechanism, or concurrency framework.
 
@@ -162,6 +162,7 @@ The existing built-in ExecutionRecord event inventory and payload contracts are:
 | `operation_result_updated` | `plan_operation_id`, matching `operation_id`; `implementation_id=None` | `execution_status`: one of `not_started`, `running`, `succeeded`, `failed`, `blocked`, `indeterminate`. |
 | `verification_result_recorded` | `plan_operation_id`, matching `operation_id`; `implementation_id=None` | `verification_status`: `verified`, `failed`, or `not_verifiable`. |
 | `follow_up_started` | All three values `None` | `deadline`: timezone-aware ISO-8601 datetime string. |
+| `follow_up_item_finalized` | `plan_operation_id`, matching `operation_id`; `implementation_id=None` | `category`, `work_kind`, `status`, `admission_id`, `work_id`, `reason`. |
 | `execution_closed` | All three values `None` | `status`: an admitted terminal ExecutionStatus. |
 
 All three `_record` keys are present in every envelope; non-applicable values are explicitly `None`. The listed payload keys are exact for the built-in events. A validation failure publishes `plan_validation_completed` followed by `execution_closed` in the same transition/commit.
@@ -184,7 +185,7 @@ result = event_stream.commit(
 )
 ```
 
-It accepts one or more commit items in caller-specified order. Each item is either a `PreparedTransition`, which contains one StateCell replacement and its associated event specifications, or a `PreparedEventBatch`, which contains event specifications only and no StateCell replacement. A single commit may combine transitions for multiple StateCells with one or more event-only batches. The conceptual API remains a single `EventStream.commit()` operation and does not provide a separate event-append path.
+It accepts one or more commit items in caller-specified order. Each item is either a `PreparedTransition`, which contains one StateCell replacement and its associated event specifications, or a `PreparedEventBatch`, which contains event specifications only and no StateCell replacement. A single commit may combine transitions for multiple StateCells with one or more event-only batches. `EventStream.commit_and_close()` uses the same validation and publication rules but marks the stream closed in the same lock-protected publication phase. If validation or construction fails, the stream remains open and no state or history changes. This operation is used when finalization must make the record, control scope, canonical events, and rejection of all later commits visible as one transition. Neither method provides a separate event-append path.
 
 The operation follows these phases:
 
@@ -198,7 +199,7 @@ The operation follows these phases:
    6. **Events:** validate every event specification, event type, contract, authorization rule, and event data value.
 3. Construct and freeze every canonical event, assigning the contiguous sequence range and timestamps in commit-item order and, within each item, specification order.
 4. Prepare the complete replacement canonical history without mutating the currently visible history.
-5. Enter the commit phase: replace the prepared StateCell references and publish the prepared history reference while still holding the shared lock.
+5. Enter the commit phase: replace the prepared StateCell references and publish the prepared history reference while still holding the shared lock. For `commit_and_close()`, set the stream's closed flag in this same phase, after all validation and construction have succeeded.
 6. Release the lock and return the successful CommitResult.
 
 This validation priority is normative, including when a batch contains multiple independent defects. It makes rejection classification deterministic. All checks within a category must also use a deterministic traversal order (commit-item order, then event-specification order) so that the reported reason does not depend on incidental container iteration.
@@ -211,8 +212,8 @@ Because all public readers use the same lock, they observe either the complete p
 
 The following invariants are normative:
 
-1. **Single commit boundary.** The shared per-run lock is acquired before inspecting mutable transaction state and remains held through validation, construction, publication, and determination of the result. No competing commit, close operation, registration operation, or synchronized read for that run may interleave with these steps.
-2. **No mutation during preparation.** Before publication, the commit operation may allocate temporary objects and invoke the registered event-data validators and clock, but it must not change any StateCell, canonical history reference, sequence state, registration metadata, or closed state. Sequence numbers are derived provisionally from the current history length and become consumed only through successful history publication.
+1. **Single commit boundary.** The shared per-run lock is acquired before inspecting mutable transaction state and remains held through validation, construction, publication, and determination of the result. No competing commit, close operation, registration operation, or synchronized read for that run may interleave with these steps. For `commit_and_close()`, the closed flag is published under this same lock; therefore no later commit can interleave between final state publication and stream closure.
+2. **No mutation during preparation.** Before publication, the commit operation may allocate temporary objects and invoke the registered event-data validators and clock, but it must not change any StateCell, canonical history reference, sequence state, registration metadata, or closed state. `commit_and_close()` changes the closed state only in the final publication phase. Sequence numbers are derived provisionally from the current history length and become consumed only through successful history publication.
 3. **Pure validation callbacks.** Event-contract validators are required to be deterministic, side-effect-free functions of the supplied immutable event data. They must not mutate transaction-managed state, call back into the same EventStream, or perform externally visible actions. A validator returning exactly `False` or raising `TypeError` or `ValueError` produces the expected `invalid_event_data` rejection. Any other exception propagates as an unexpected failure. The clock is called only before publication; it must return a timezone-aware datetime. Clock exceptions and invalid timestamps propagate as unexpected failures and leave transaction-managed state unchanged. Clock/validator external side effects are outside the transaction guarantee and therefore prohibited by these callback contracts.
 4. **Complete construction before publication.** All event data freezing, contract validation, timestamp acquisition, canonical event construction, sequence assignment, replacement-history allocation, and successful CommitResult construction must finish before the first StateCell or history reference is replaced. The successful result contains the exact canonical event tuple that will be published.
 5. **No-fail publication primitives.** The publication phase may perform only direct replacement of private storage references on implementation-controlled objects with plain storage semantics. It must not call validators, clocks, callbacks, descriptors, properties, custom setters, user-defined equality/hash methods, or allocate collections or event objects. StateCell and EventStream storage must be designed so these assignments do not dispatch to user-defined code. If a proposed implementation requires any potentially failing or externally controlled operation during publication, that implementation is non-conforming.
@@ -551,10 +552,17 @@ For the ExecutionRecord migration, additionally verify:
 - A failed plan validation publishes `plan_validation_completed` and `execution_closed` together, with contiguous canonical sequences and no intermediate visible state.
 - `record_event` rejects unregistered event types at the commit boundary and applies the specific registered payload validator; it never falls back to an unrestricted event schema.
 
-The integrated suite includes Executor-level tests that commit prepared ExecutionRecord and ExecutionControl transitions together, verify canonical event ordering and coherent snapshots, and confirm that stale transitions reject both state changes. The validated-plan snapshot is also retained when validation is published through a directly prepared transition; an equivalent Plan instance can then start the record. The complete suite has been executed successfully with 247 tests.
+The integrated suite includes Executor-level tests that commit prepared ExecutionRecord and ExecutionControl transitions together, verify canonical event ordering and coherent snapshots, and confirm that stale transitions reject both state changes. The validated-plan snapshot is also retained when validation is published through a directly prepared transition; an equivalent Plan instance can then start the record. The complete suite has been executed successfully with 318 tests, including deadline finalization, early closure, stale-state races, and rejection of post-closure work.
 
 ## 16. Implementation boundary
 
 The core StateCell/EventStream transaction contract and both state-owning components are implemented. The initial Executor atomic-commit bridge is implemented separately from plan orchestration. This does not add a general Coordinator, select a thread/process/async execution mechanism for Coordinator lifecycle, introduce persistence, or expand the initial linear-plan model.
 
 The current repository's `docs/architecture.md` remains authoritative for the broader Coordinator and execution lifecycle. This document is authoritative for the per-run state/event transaction boundary and its Python implementation design. If a future implementation detail conflicts with either contract, the conflict must be resolved in documentation before code is changed.
+
+
+## 8. Atomic Follow-up finalization
+
+`Executor.finalize_follow_up(status, timestamp)` is the authorized path for definitive closure after an acknowledged interruption and an active Follow-up window. It obtains one coherent `EventStreamSnapshot`, derives the pending-work inventory from that snapshot, and prepares one complete replacement transition for each state owner. If obligations remain before the deadline, finalization is rejected without mutation. If no obligations remain, closure may occur before the deadline. At or after the deadline, unresolved readiness, execution, and verification obligations are represented by `FollowUpResolution` values with statuses `unknown`, `indeterminate`, and `not_verifiable`, respectively. The record transition applies those outcomes and closes the record; the control transition finalizes every remaining admission and closes the work scope. Both transitions and their events are submitted through `EventStream.commit_and_close()`.
+
+The stream's closed flag is published in the same critical section as both state replacements and canonical event history. A competing admission, completion, or result commit is therefore ordered wholly before finalization or rejected wholly after it. A rejected or stale finalization leaves the stream open and both state owners unchanged. The terminal execution status is supplied by the Coordinator; the Executor does not infer it from the pending-work inventory.

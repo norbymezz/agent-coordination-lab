@@ -114,6 +114,7 @@ class WorkAdmission:
     stage_admission_id: str | None
     plan_operation_id: str
     status: Literal["admitted", "started", "completed"] = "admitted"
+    follow_up: bool = False
     _permit_token: object = field(default_factory=object, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -129,9 +130,14 @@ class WorkAdmission:
             raise ValueError("Unsupported work kind.")
         if self.status not in {"admitted", "started", "completed"}:
             raise ValueError("Unsupported work-admission status.")
+        if not isinstance(self.follow_up, bool):
+            raise TypeError("follow_up must be a bool.")
         if self.work_kind == "stage" and self.stage_admission_id is not None:
             raise ValueError("A stage admission cannot have a parent stage.")
-        if self.work_kind != "stage" and self.stage_admission_id is None:
+        if self.follow_up:
+            if self.work_kind != "verification" or self.stage_admission_id is not None:
+                raise ValueError("Follow-up admissions must be standalone verification work.")
+        elif self.work_kind != "stage" and self.stage_admission_id is None:
             raise ValueError("Child work must identify its parent stage admission.")
 
 
@@ -147,12 +153,17 @@ class WorkPermit:
     plan_operation_id: str
     admission_sequence: int
     _token: object = field(repr=False, compare=False)
+    follow_up: bool = False
 
     def __post_init__(self) -> None:
         for name in ("run_id", "admission_id", "work_id", "plan_operation_id"):
             _validate_non_empty(getattr(self, name), name)
         if self.stage_admission_id is not None:
             _validate_non_empty(self.stage_admission_id, "stage_admission_id")
+        if not isinstance(self.follow_up, bool):
+            raise TypeError("follow_up must be a bool.")
+        if self.follow_up and (self.work_kind != "verification" or self.stage_admission_id is not None):
+            raise ValueError("Follow-up permits must identify standalone verification work.")
         if not isinstance(self.admission_sequence, int) or self.admission_sequence < 1:
             raise ValueError("admission_sequence must be a positive integer.")
 
@@ -259,6 +270,52 @@ class _ExecutionControlDraft:
         )
         return self._result(accepted=True, event_sequence=event.sequence)
 
+    def admit_follow_up_verification(
+        self, admission_id: str, work_id: str, plan_operation_id: str,
+    ) -> ControlResult:
+        _validate_non_empty(admission_id, "admission_id")
+        _validate_non_empty(work_id, "work_id")
+        _validate_non_empty(plan_operation_id, "plan_operation_id")
+        if self._state != "interrupted" or self._scope_closed or self._follow_up_started_at is None:
+            return self._result(accepted=False, reason="follow_up_not_active")
+        now = self._clock()
+        _validate_timestamp(now, "clock timestamp")
+        if now >= self._follow_up_deadline:
+            return self._result(accepted=False, reason="follow_up_deadline_expired")
+        if admission_id in self._admissions or any(a.work_id == work_id for a in self._admissions.values()):
+            return self._result(accepted=False, reason="duplicate_work")
+        existing = [
+            item for item in self._admissions.values()
+            if item.plan_operation_id == plan_operation_id
+            and item.work_kind == "verification" and item.status != "completed"
+        ]
+        if any(item.follow_up for item in existing):
+            return self._result(accepted=False, reason="follow_up_verification_already_admitted")
+        if any(item.status == "started" for item in existing):
+            return self._result(accepted=False, reason="verification_already_started")
+        for item in existing:
+            self._admissions[item.admission_id] = WorkAdmission(
+                item.admission_id, item.work_id, item.work_kind, item.stage_admission_id,
+                item.plan_operation_id, "completed", item.follow_up,
+                _permit_token=item._permit_token,
+            )
+            self._append_event(
+                "work_admission_superseded",
+                data={"admission_id": item.admission_id, "work_id": item.work_id,
+                      "reason": "follow_up_verification_replaced_unstarted_admission"},
+            )
+        admission = WorkAdmission(
+            admission_id, work_id, "verification", None, plan_operation_id,
+            follow_up=True,
+        )
+        self._admissions[admission_id] = admission
+        event = self._append_event(
+            "follow_up_verification_admitted",
+            data={"admission_id": admission_id, "work_id": work_id,
+                  "work_kind": "verification", "plan_operation_id": plan_operation_id},
+        )
+        return self._result(accepted=True, event_sequence=event.sequence)
+
     def start_work(self, permit: WorkPermit) -> ControlResult:
         if not isinstance(permit, WorkPermit):
             raise TypeError("permit must be a WorkPermit.")
@@ -271,18 +328,26 @@ class _ExecutionControlDraft:
             or admission.stage_admission_id != permit.stage_admission_id
             or admission.plan_operation_id != permit.plan_operation_id
             or admission._permit_token is not permit._token
+            or admission.follow_up != permit.follow_up
         ):
             return self._result(accepted=False, reason="invalid_permit")
         if admission.status == "started":
             return self._result(accepted=False, idempotent=True, reason="already_started")
         if admission.status == "completed":
             return self._result(accepted=False, reason="already_completed")
-        if self._scope_closed or self._state in {"interrupted", "closed"}:
+        if self._scope_closed or self._state == "closed":
             return self._result(accepted=False, reason="work_scope_not_permitted")
+        if self._state == "interrupted":
+            if not admission.follow_up or self._follow_up_deadline is None:
+                return self._result(accepted=False, reason="work_scope_not_permitted")
+            now = self._clock()
+            _validate_timestamp(now, "clock timestamp")
+            if now >= self._follow_up_deadline:
+                return self._result(accepted=False, reason="follow_up_deadline_expired")
         self._admissions[admission.admission_id] = WorkAdmission(
             admission.admission_id, admission.work_id, admission.work_kind,
             admission.stage_admission_id, admission.plan_operation_id, "started",
-            _permit_token=admission._permit_token,
+            admission.follow_up, _permit_token=admission._permit_token,
         )
         event = self._append_event(
             "work_started",
@@ -316,7 +381,7 @@ class _ExecutionControlDraft:
         self._admissions[admission.admission_id] = WorkAdmission(
             admission.admission_id, admission.work_id, admission.work_kind,
             admission.stage_admission_id, admission.plan_operation_id, "completed",
-            _permit_token=admission._permit_token,
+            admission.follow_up, _permit_token=admission._permit_token,
         )
         event = self._append_event(
             "work_admission_completed",
@@ -454,6 +519,31 @@ class _ExecutionControlDraft:
         self._follow_up_started_at, self._follow_up_deadline = started_at, deadline
         event = self._append_event("follow_up_scope_started", deadline=deadline, data={"started_at": started_at.isoformat()})
         return self._result(accepted=True, event_sequence=event.sequence)
+
+    def finalize_follow_up(self, *, timestamp: datetime) -> ControlResult:
+        """Finalize every remaining admission and close the follow-up scope."""
+        _validate_timestamp(timestamp, "timestamp")
+        if self._scope_closed or self._state == "closed":
+            return self._result(accepted=False, idempotent=True, reason="already_closed")
+        if self._state != "interrupted" or self._follow_up_started_at is None:
+            return self._result(accepted=False, reason="follow_up_not_active")
+        if timestamp < self._follow_up_started_at:
+            return self._result(accepted=False, reason="invalid_follow_up_timestamp")
+        reason = "follow_up_deadline_expired" if timestamp >= self._follow_up_deadline else "follow_up_closed"
+        for admission in tuple(self._admissions.values()):
+            if admission.status == "completed":
+                continue
+            self._admissions[admission.admission_id] = WorkAdmission(
+                admission.admission_id, admission.work_id, admission.work_kind,
+                admission.stage_admission_id, admission.plan_operation_id, "completed",
+                admission.follow_up, _permit_token=admission._permit_token,
+            )
+            self._append_event(
+                "work_admission_finalized",
+                data={"admission_id": admission.admission_id, "work_id": admission.work_id,
+                      "reason": reason},
+            )
+        return self.close()
 
     def close(self) -> ControlResult:
         if self._scope_closed or self._state == "closed":
@@ -650,6 +740,8 @@ class ExecutionControl:
         "interruption_acknowledged", "timeout_occurred",
         "cancellation_no_longer_applicable", "control_closed", "follow_up_scope_started",
         "plan_stage_admitted", "child_work_admitted", "work_started", "work_admission_completed",
+        "follow_up_verification_admitted", "work_admission_superseded",
+        "work_admission_finalized",
     })
 
     def __init__(
@@ -749,7 +841,7 @@ class ExecutionControl:
     def _draft(self, state: ExecutionControlState) -> _ExecutionControlDraft:
         draft = object.__new__(_ExecutionControlDraft)
         draft._run_id = self._run_id
-        draft._clock = _utc_now
+        draft._clock = self._clock
         draft._state = state.state
         draft._interruption_cause = state.interruption_cause
         draft._interruption_sequence = None
@@ -848,13 +940,17 @@ class ExecutionControl:
                           plan_operation_id: str | None = None) -> WorkAdmissionResult:
         if not outcome.accepted or admission_id is None:
             return WorkAdmissionResult(False, outcome.reason, event_sequence=outcome.event_sequence)
+        admission = self._snapshot()[1].admissions[admission_id]
         permit = WorkPermit(
             run_id=self._run_id, admission_id=admission_id, work_id=work_id,
             work_kind=work_kind, stage_admission_id=stage_admission_id,
             plan_operation_id=plan_operation_id, admission_sequence=outcome.event_sequence,
-            _token=self._snapshot()[1].admissions[admission_id]._permit_token,
+            _token=admission._permit_token, follow_up=admission.follow_up,
         )
         return WorkAdmissionResult(True, permit=permit, event_sequence=outcome.event_sequence)
+
+    def prepare_finalize_follow_up(self, *, timestamp: datetime) -> PreparationResult:
+        return self._prepare("finalize_follow_up", timestamp=timestamp)[0]
 
     def prepare_start_follow_up(self, *, started_at: datetime, deadline: datetime) -> PreparationResult:
         return self._prepare("start_follow_up", started_at=started_at, deadline=deadline)[0]
@@ -898,9 +994,14 @@ class ExecutionControl:
             or admission.stage_admission_id != permit.stage_admission_id
             or admission.plan_operation_id != permit.plan_operation_id
             or admission._permit_token is not permit._token
+            or admission.follow_up != permit.follow_up
         ):
             return "invalid_permit"
-        event_type = "plan_stage_admitted" if admission.work_kind == "stage" else "child_work_admitted"
+        event_type = (
+            "plan_stage_admitted" if admission.work_kind == "stage"
+            else "follow_up_verification_admitted" if admission.follow_up
+            else "child_work_admitted"
+        )
         canonical = next((
             event for event in snapshot.events
             if event.source == "execution_control"

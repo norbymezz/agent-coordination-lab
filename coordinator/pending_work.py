@@ -150,7 +150,7 @@ def detect_pending_work(
     for admission in admissions.values():
         if admission.work_kind == "invocation":
             invocation_admissions.setdefault(admission.plan_operation_id, []).append(admission)
-        elif admission.work_kind == "verification":
+        elif admission.work_kind == "verification" and admission.status != "completed":
             verification_admissions.setdefault(admission.plan_operation_id, []).append(admission)
 
     for operation_id, operation in operation_results.items():

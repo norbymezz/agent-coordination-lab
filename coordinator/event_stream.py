@@ -442,11 +442,15 @@ class EventStream:
             self._closed = True
 
     def commit(self, *items: Any) -> CommitResult:
-        """Validate and atomically publish state transitions and event batches.
+        """Validate and atomically publish state transitions and event batches."""
+        return self._commit(items, close_after=False)
 
-        All validation and construction happens while holding the shared run
-        lock and before the first observable reference is replaced.
-        """
+    def commit_and_close(self, *items: Any) -> CommitResult:
+        """Atomically publish the final transaction and reject all later commits."""
+        return self._commit(items, close_after=True)
+
+    def _commit(self, items: tuple[Any, ...], *, close_after: bool) -> CommitResult:
+        """Validate and publish transitions; optionally close under the same lock."""
         with self._lock:
             if self._closed:
                 return CommitResult(False, rejection_reason="stream_closed")
@@ -595,6 +599,8 @@ class EventStream:
                 if kind == "transition":
                     item.state_cell._state = item.new_state
             self._events = replacement_history
+            if close_after:
+                self._closed = True
 
         # Keep previous state objects alive until after the shared lock releases.
         del previous_states

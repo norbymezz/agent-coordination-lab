@@ -21,6 +21,9 @@ _RECORD_PAYLOADS = {
     "execution_started": {"operation_count"},
     "operation_result_updated": {"execution_status"},
     "follow_up_started": {"deadline"},
+    "follow_up_item_finalized": {"category", "work_kind", "status", "admission_id", "work_id", "reason"},
+    "execution_closed": {"status"},
+    "verification_result_recorded": {"verification_status"},
 }
 
 
@@ -40,7 +43,7 @@ def _record_contract(event_type):
 
 
 _CONTROL_METADATA = {"request_id", "cause", "timeout_scope", "deadline"}
-_CONTROL_EVENT_TYPES = ("cancellation_requested", "interruption_acknowledged", "timeout_occurred", "plan_stage_admitted", "child_work_admitted", "work_started", "follow_up_scope_started")
+_CONTROL_EVENT_TYPES = ("cancellation_requested", "interruption_acknowledged", "timeout_occurred", "plan_stage_admitted", "child_work_admitted", "work_started", "work_admission_completed", "follow_up_scope_started", "follow_up_verification_admitted", "work_admission_superseded", "work_admission_finalized", "control_closed")
 
 
 def _control_contract(event_type):
@@ -57,7 +60,12 @@ def _control_contract(event_type):
             "interruption_acknowledged": set(), "timeout_occurred": {"effective"},
             "plan_stage_admitted": {"admission_id", "work_id", "plan_operation_id"},
             "child_work_admitted": {"admission_id", "work_id", "work_kind", "stage_admission_id", "plan_operation_id"},
-            "work_started": {"admission_id", "work_id", "work_kind"}, "follow_up_scope_started": {"started_at"},
+            "work_started": {"admission_id", "work_id", "work_kind"},
+            "work_admission_completed": {"admission_id", "work_id"}, "follow_up_scope_started": {"started_at"},
+            "follow_up_verification_admitted": {"admission_id", "work_id", "work_kind", "plan_operation_id"},
+            "work_admission_superseded": {"admission_id", "work_id", "reason"},
+            "work_admission_finalized": {"admission_id", "work_id", "reason"},
+            "control_closed": set(),
         }[event_type]
         if event_type == "interruption_acknowledged":
             if not metadata["request_id"] or metadata["cause"] != "cancellation": return False
@@ -65,7 +73,7 @@ def _control_contract(event_type):
             if metadata["request_id"] is not None or metadata["cause"] != "timeout" or metadata["timeout_scope"] != "plan" or metadata["deadline"] is None: return False
         elif event_type == "follow_up_scope_started":
             if any(metadata[key] is not None for key in ("request_id", "cause", "timeout_scope")) or metadata["deadline"] is None: return False
-        elif event_type not in {"plan_stage_admitted", "child_work_admitted", "work_started"}: return False
+        elif event_type not in {"plan_stage_admitted", "child_work_admitted", "work_started", "work_admission_completed", "follow_up_verification_admitted", "work_admission_superseded", "work_admission_finalized", "control_closed"}: return False
         return set(payload) == expected and all(isinstance(value, str) for value in payload.values())
 
     return EventContract(event_type, 1, frozenset({"execution_control"}), validate)
@@ -237,6 +245,190 @@ class ExecutorAtomicCommitTests(unittest.TestCase):
                 record_transition=record_preparation.transition,
                 control_transition=other_control_preparation.transition,
             )
+
+
+    def test_deadline_finalization_resolves_execution_and_verification_and_closes_atomically(self):
+        executor, record, control, stream = _context()
+        record.update_operation_result(OperationResult(plan_operation_id="first", execution_status="running"))
+        stage = control.admit_stage(admission_id="stage-1", work_id="stage-work", plan_operation_id="first")
+        invocation = control.admit_child_work(
+            admission_id="invoke-1", work_id="invoke-work", work_kind="invocation",
+            stage_admission_id=stage.permit.admission_id, plan_operation_id="first",
+        )
+        self.assertTrue(control.start_work(invocation.permit).accepted)
+        self.assertTrue(control.acknowledge_timeout(scope="plan", deadline=BASE_TIME + timedelta(minutes=1)).accepted)
+        started_at = record.started_at + timedelta(seconds=5)
+        deadline = started_at + timedelta(seconds=30)
+        self.assertTrue(executor.begin_follow_up(started_at=started_at, deadline=deadline).committed)
+
+        before = stream.snapshot()
+        result = executor.finalize_follow_up(status="timed_out", timestamp=deadline)
+
+        self.assertTrue(result.committed, result.rejection_reason)
+        self.assertTrue(stream.is_closed)
+        self.assertEqual(record.status, "timed_out")
+        self.assertEqual(record.finished_at, deadline)
+        self.assertEqual(record.operation_results[0].execution_status, "indeterminate")
+        self.assertEqual(
+            [(item.category, item.status) for item in record.follow_up_resolutions],
+            [("execution", "indeterminate"), ("verification", "not_verifiable")],
+        )
+        self.assertEqual(record.verification_results[0].status, "not_verifiable")
+        self.assertTrue(control.view().scope == "closed")
+        self.assertTrue(all(item.status == "completed" for item in control.admissions.values()))
+        self.assertIn("execution_closed", [event.event_type for event in result.events])
+        self.assertEqual(
+            [event.event_type for event in result.events[-2:]],
+            ["work_admission_finalized", "control_closed"],
+        )
+        self.assertFalse(stream.commit().committed)
+        self.assertIsNot(before.events, stream.snapshot().events)
+        from coordinator.execution_record import VerificationResult
+        with self.assertRaises((RuntimeError, ValueError)):
+            record.record_verification_result(
+                VerificationResult(plan_operation_id="second", status="verified"),
+            )
+
+    def test_deadline_finalizes_readiness_as_unknown_without_fabricating_stage_result(self):
+        executor, record, control, stream = _context()
+        stage = control.admit_stage(admission_id="stage-1", work_id="stage-work", plan_operation_id="first")
+        readiness = control.admit_child_work(
+            admission_id="condition-1", work_id="condition-work", work_kind="condition_evaluation",
+            stage_admission_id=stage.permit.admission_id, plan_operation_id="first",
+        )
+        self.assertTrue(control.start_work(readiness.permit).accepted)
+        self.assertTrue(control.acknowledge_timeout(scope="plan", deadline=BASE_TIME + timedelta(minutes=1)).accepted)
+        started_at = record.started_at + timedelta(seconds=5)
+        deadline = started_at + timedelta(seconds=30)
+        self.assertTrue(executor.begin_follow_up(started_at=started_at, deadline=deadline).committed)
+
+        result = executor.finalize_follow_up(status="timed_out", timestamp=deadline)
+
+        self.assertTrue(result.committed, result.rejection_reason)
+        self.assertEqual(len(record.follow_up_resolutions), 1)
+        resolution = record.follow_up_resolutions[0]
+        self.assertEqual((resolution.category, resolution.work_kind, resolution.status),
+                         ("readiness", "condition_evaluation", "unknown"))
+        self.assertEqual(record.precondition_results, ())
+        self.assertEqual(record.status, "timed_out")
+        self.assertTrue(stream.is_closed)
+
+    def test_pending_follow_up_cannot_close_before_deadline(self):
+        executor, record, control, stream = _context()
+        record.update_operation_result(OperationResult(plan_operation_id="first", execution_status="running"))
+        stage = control.admit_stage(admission_id="stage-1", work_id="stage-work", plan_operation_id="first")
+        invocation = control.admit_child_work(
+            admission_id="invoke-1", work_id="invoke-work", work_kind="invocation",
+            stage_admission_id=stage.permit.admission_id, plan_operation_id="first",
+        )
+        self.assertTrue(control.start_work(invocation.permit).accepted)
+        self.assertTrue(control.acknowledge_timeout(scope="plan", deadline=BASE_TIME + timedelta(minutes=1)).accepted)
+        started_at = record.started_at + timedelta(seconds=5)
+        deadline = started_at + timedelta(seconds=30)
+        self.assertTrue(executor.begin_follow_up(started_at=started_at, deadline=deadline).committed)
+        before = stream.snapshot()
+
+        result = executor.finalize_follow_up(status="timed_out", timestamp=deadline - timedelta(seconds=1))
+
+        self.assertFalse(result.committed)
+        self.assertEqual(result.rejection_reason, "follow_up_work_pending")
+        self.assertIs(before.events, stream.snapshot().events)
+        self.assertFalse(stream.is_closed)
+        self.assertIsNone(record.finished_at)
+
+    def test_resolved_follow_up_can_close_early_and_finalize_remaining_admissions(self):
+        executor, record, control, stream = _context()
+        record.update_operation_result(OperationResult(plan_operation_id="first", execution_status="running"))
+        stage = control.admit_stage(admission_id="stage-1", work_id="stage-work", plan_operation_id="first")
+        invocation = control.admit_child_work(
+            admission_id="invoke-1", work_id="invoke-work", work_kind="invocation",
+            stage_admission_id=stage.permit.admission_id, plan_operation_id="first",
+        )
+        self.assertTrue(control.start_work(invocation.permit).accepted)
+        self.assertTrue(control.acknowledge_timeout(scope="plan", deadline=BASE_TIME + timedelta(minutes=1)).accepted)
+        started_at = record.started_at + timedelta(seconds=5)
+        deadline = started_at + timedelta(seconds=30)
+        self.assertTrue(executor.begin_follow_up(started_at=started_at, deadline=deadline).committed)
+
+        record.update_operation_result(OperationResult(plan_operation_id="first", execution_status="succeeded"))
+        from coordinator.execution_record import VerificationResult
+        record.record_verification_result(VerificationResult(plan_operation_id="first", status="verified"))
+        self.assertTrue(control.complete_admission(invocation.permit).accepted)
+        self.assertTrue(control.complete_admission(stage.permit).accepted)
+        result = executor.finalize_follow_up(status="timed_out", timestamp=started_at + timedelta(seconds=1))
+
+        self.assertTrue(result.committed, result.rejection_reason)
+        self.assertTrue(stream.is_closed)
+        self.assertEqual(record.follow_up_resolutions, ())
+        self.assertEqual(record.status, "timed_out")
+        self.assertTrue(all(item.status == "completed" for item in control.admissions.values()))
+
+    def test_completion_racing_with_finalization_forces_retry_from_a_new_snapshot(self):
+        from unittest.mock import patch
+
+        executor, record, control, stream = _context()
+        record.update_operation_result(OperationResult(plan_operation_id="first", execution_status="running"))
+        stage = control.admit_stage(admission_id="stage-1", work_id="stage-work", plan_operation_id="first")
+        invocation = control.admit_child_work(
+            admission_id="invoke-1", work_id="invoke-work", work_kind="invocation",
+            stage_admission_id=stage.permit.admission_id, plan_operation_id="first",
+        )
+        self.assertTrue(control.start_work(invocation.permit).accepted)
+        self.assertTrue(control.acknowledge_timeout(scope="plan", deadline=BASE_TIME + timedelta(minutes=1)).accepted)
+        started_at = record.started_at + timedelta(seconds=5)
+        deadline = started_at + timedelta(seconds=30)
+        self.assertTrue(executor.begin_follow_up(started_at=started_at, deadline=deadline).committed)
+        original_prepare = control.prepare_finalize_follow_up
+
+        def complete_during_preparation(*args, **kwargs):
+            record_preparation = record.prepare_update_operation_result(
+                OperationResult(plan_operation_id="first", execution_status="succeeded"),
+            )
+            control_preparation = control.prepare_admission_completion(invocation.permit)
+            self.assertIsNotNone(record_preparation.transition)
+            self.assertIsNotNone(control_preparation.transition)
+            completion = executor.commit_prepared(
+                record_transition=record_preparation.transition,
+                control_transition=control_preparation.transition,
+            )
+            self.assertTrue(completion.committed)
+            return original_prepare(*args, **kwargs)
+
+        before = stream.snapshot()
+        with patch.object(control, "prepare_finalize_follow_up", side_effect=complete_during_preparation):
+            result = executor.finalize_follow_up(status="timed_out", timestamp=deadline)
+
+        self.assertFalse(result.committed)
+        self.assertEqual(result.rejection_reason, "stale_state")
+        self.assertFalse(stream.is_closed)
+        self.assertNotEqual(before.states["execution_record"], stream.snapshot().states["execution_record"])
+        self.assertEqual(record.operation_results[0].execution_status, "succeeded")
+        self.assertNotEqual(before.states["execution_control"], stream.snapshot().states["execution_control"])
+        retry = executor.finalize_follow_up(status="timed_out", timestamp=deadline)
+        self.assertTrue(retry.committed, retry.rejection_reason)
+        self.assertTrue(stream.is_closed)
+
+    def test_duplicate_or_late_finalization_is_rejected_after_atomic_close(self):
+        executor, record, control, stream = _context()
+        record.update_operation_result(OperationResult(plan_operation_id="first", execution_status="running"))
+        stage = control.admit_stage(admission_id="stage-1", work_id="stage-work", plan_operation_id="first")
+        invocation = control.admit_child_work(
+            admission_id="invoke-1", work_id="invoke-work", work_kind="invocation",
+            stage_admission_id=stage.permit.admission_id, plan_operation_id="first",
+        )
+        self.assertTrue(control.start_work(invocation.permit).accepted)
+        self.assertTrue(control.acknowledge_timeout(scope="plan", deadline=BASE_TIME + timedelta(minutes=1)).accepted)
+        started_at = record.started_at + timedelta(seconds=5)
+        deadline = started_at + timedelta(seconds=30)
+        self.assertTrue(executor.begin_follow_up(started_at=started_at, deadline=deadline).committed)
+        first = executor.finalize_follow_up(status="timed_out", timestamp=deadline)
+        self.assertTrue(first.committed)
+
+        second = executor.finalize_follow_up(status="timed_out", timestamp=deadline)
+
+        self.assertFalse(second.committed)
+        self.assertEqual(second.rejection_reason, "stream_closed")
+        self.assertEqual(record.status, "timed_out")
 
 
 if __name__ == "__main__":

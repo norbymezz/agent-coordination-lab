@@ -191,6 +191,18 @@ class PendingWorkDetectionTests(unittest.TestCase):
         self.assertEqual(len(pending.verification), 1)
         self.assertIsNone(pending.verification[0].admission_id)
 
+    def test_superseded_verification_admission_does_not_block_new_obligation(self):
+        superseded = admission(
+            "verify-old", "verify-old-work", "verification", status="completed",
+        )
+        operation = OperationResult("op-1", execution_status="succeeded")
+        pending = detect_pending_work(
+            control_snapshot((superseded,)),
+            record_view(operations=(operation,)),
+        )
+        self.assertEqual(len(pending.verification), 1)
+        self.assertIsNone(pending.verification[0].admission_id)
+
     def test_verification_result_resolves_verification_obligation(self):
         operation = OperationResult("op-1", execution_status="succeeded")
         verdict = VerificationResult("op-1", status="not_verifiable")

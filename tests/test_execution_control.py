@@ -44,7 +44,8 @@ _CONTROL_EVENT_TYPES = (
     "interruption_acknowledged", "timeout_occurred",
     "cancellation_no_longer_applicable", "control_closed",
     "plan_stage_admitted", "child_work_admitted", "work_started", "work_admission_completed",
-    "follow_up_scope_started",
+    "follow_up_scope_started", "follow_up_verification_admitted",
+    "work_admission_superseded",
 )
 
 
@@ -90,6 +91,8 @@ def _control_contract(event_type):
             "work_started": {"admission_id", "work_id", "work_kind"},
             "work_admission_completed": {"admission_id", "work_id"},
             "follow_up_scope_started": {"started_at"},
+            "follow_up_verification_admitted": {"admission_id", "work_id", "work_kind", "plan_operation_id"},
+            "work_admission_superseded": {"admission_id", "work_id", "reason"},
         }.get(event_type, set())
         return set(payload) == expected and all(isinstance(v, str) for v in payload.values())
 

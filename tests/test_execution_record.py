@@ -66,6 +66,7 @@ def _record_contract(event_type: str) -> EventContract:
         "operation_result_updated": {"execution_status"},
         "verification_result_recorded": {"verification_status"},
         "follow_up_started": {"deadline"},
+        "follow_up_item_finalized": {"category", "work_kind", "status", "admission_id", "work_id", "reason"},
         "execution_closed": {"status"},
         "dispatch_started": {"attempt"},
     }[event_type]
@@ -92,6 +93,8 @@ def _record_contract(event_type: str) -> EventContract:
             return payload["verification_status"] in {"verified", "failed", "not_verifiable"}
         if event_type == "follow_up_started":
             return isinstance(payload["deadline"], str)
+        if event_type == "follow_up_item_finalized":
+            return payload["category"] in {"readiness", "execution", "verification"} and isinstance(payload["work_kind"], str) and isinstance(payload["status"], str) and isinstance(payload["admission_id"], str) and isinstance(payload["work_id"], str) and payload["reason"] == "follow_up_deadline_expired"
         if event_type == "execution_closed":
             return payload["status"] in {"success", "validation_failed", "authorization_failed", "precondition_failed", "availability_failed", "execution_failed", "verification_failed", "not_verifiable", "cancelled", "timed_out", "initialization_failed"}
         if event_type == "dispatch_started":
@@ -107,7 +110,7 @@ _BUILTIN_EVENTS = (
     "precondition_result_recorded", "precondition_result_updated",
     "availability_result_recorded", "availability_result_updated",
     "operation_result_updated", "verification_result_recorded",
-    "follow_up_started", "execution_closed",
+    "follow_up_started", "follow_up_item_finalized", "execution_closed",
 )
 
 

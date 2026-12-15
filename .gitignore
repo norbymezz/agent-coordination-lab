@@ -6,3 +6,5 @@ venv/
 *.log
 *.jsonl
 *.pptx
+
+.venv-py39/
