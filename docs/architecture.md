@@ -832,7 +832,7 @@ Only an `authorized` result permits the lifecycle to continue. The evaluator's o
 
 Authorization is evaluated immediately before preconditions, then availability, dispatch, execution, and verification. A new operation always receives a new authorization evaluation, including when its requirements appear identical to those of an earlier operation. If relevant parameters, target, effects, or context change before dispatch, the authorization decision must be evaluated against the changed operation scope rather than reused.
 
-The `AuthorizationEvaluator` is a logical collaborator separate from the implementation Registry and Availability. It receives an authorization request containing the operation-instance identity, semantic operation identity, resolved parameters, declared authorization requirements, and declared effects, together with a restricted authorization-context view and a bounded time allowance. It returns one `AuthorizationResult`; it does not dispatch or mutate the target environment. It applies policy before requesting explicit consent. Its request/result structure, consent-status semantics, and aggregation rules are defined in section 8.1. The policy source, consent interaction mechanism, actor identity model, and concrete Python protocol remain implementation concerns. Authorization evaluation is bounded; timeout, evaluator error, malformed output, or insufficient evidence yields `unknown`. Its diagnostics and persisted evidence follow the sensitive-data handling rules.
+The `AuthorizationEvaluator` is a collaborator separate from the implementation Registry and Availability. Its Python contract is implemented in `coordinator/authorization.py`. It receives an immutable operation-scoped request with resolved parameters, declared authorization requirements and effects, a restricted authorization-context view, and a read-only provider for current interruption state. Its injected policy provider evaluates operation-level baseline policy and each requirement; an optional consent provider obtains explicit approval only when both policy checks permit it and the requirement declares consent necessary. It returns one immutable `AuthorizationResult`; it does not dispatch or mutate the target environment. Timeout, evaluator error, malformed output, or insufficient evidence yields `unknown`, except that valid evidence of prohibition is preserved. Provider implementations and their external policy/consent sources remain composition concerns.
 
 
 ### 8.1 Authorization evaluator contract
@@ -860,7 +860,7 @@ AuthorizationRequest is an immutable, operation-scoped input containing:
 
 The view must not expose implementation configuration, the implementation Registry, agent endpoints, credentials, access tokens, or unrelated runtime data. Sensitive identity or policy data is supplied only to the extent required to decide the request and is not copied into diagnostic evidence. The evaluator may consult its configured policy source and, when required, invoke an explicit consent interaction. Such an interaction is limited to obtaining a decision; the evaluator does not execute the requested operation or mutate the target application or resource.
 
-Each AuthorizationRequirement must have a stable requirement_id in addition to its human-readable description. The identifier is the machine-stable key used to associate a requirement with applicable policy rules and to preserve traceability when declaration order changes. The description is explanatory, not an executable policy expression. The evaluator must not infer permission merely by interpreting free text.
+Each AuthorizationRequirement must have a stable requirement_id, a human-readable description, and an explicit boolean consent_required declaration. The identifier is the machine-stable key used to associate a requirement with applicable policy rules and to preserve traceability when declaration order changes. The description is explanatory, not an executable policy expression. The evaluator must not infer permission or consent requirements merely by interpreting free text.
 
 The evaluator assesses every declared requirement and returns one aggregate AuthorizationResult for the operation. Its result contains:
 
@@ -900,7 +900,8 @@ ConditionEvaluationRequest is an immutable input containing:
 - plan_operation_id and operation_id;
 - the ConditionDefinition being evaluated;
 - the current operation's resolved parameters;
-- a restricted, immutable ConditionContextView containing only environment, resource, and application facts relevant to the condition.
+- a restricted, immutable ConditionContextView containing only environment, resource, and application facts relevant to the condition; and
+- a read-only provider for the latest execution-control view, so interruption is checked immediately before the observation.
 
 The view is read-only and must not expose implementation configuration, credentials, unrelated runtime data, or mutation methods. The evaluator may use configured read-only observation sources to establish current facts, such as file existence, permissions, application availability, or environment properties. It must not create, modify, delete, launch, or otherwise change the resource or application whose state it is checking. It must not consult or invoke implementation candidates.
 
@@ -910,7 +911,7 @@ A ConditionEvaluation contains plan_operation_id, operation_id, condition_id, st
 
 The Executor constructs one PreconditionResult per operation. It contains plan_operation_id, operation_id, aggregate status, and the ordered individual ConditionEvaluation results. All declared conditions are evaluated in catalog declaration order even after one returns not_satisfied, so the record preserves the complete assessment; an acknowledged interruption prevents starting further condition evaluations. Aggregation is deterministic: any not_satisfied result makes the aggregate not_satisfied; otherwise, any unknown makes it unknown; otherwise it is satisfied. An operation with no declared preconditions is satisfied by definition and does not require an evaluator call. Both not_satisfied and unknown block Availability and dispatch.
 
-The evaluator is observational only. It does not decide authorization, select an implementation, dispatch an operation, mutate shared context, or update the ExecutionRecord. Its evidence and diagnostics follow the sensitive-data handling rules. If interruption is acknowledged while a condition is being evaluated, no later condition or readiness stage may start. A late result may be recorded during follow-up but cannot resume the plan.
+The evaluator is observational only. It does not decide authorization, select an implementation, dispatch an operation, mutate shared context, or update the ExecutionRecord. `coordinator/conditions.py` implements immutable request, check-result, evaluation, and aggregate-result contracts; `ConditionEvaluator` maps stable condition identifiers to injected read-only checkers. The checker registry is independent of the implementation Registry. `aggregate_precondition_result` preserves catalog order, fills unstarted conditions with `unknown`, and applies deterministic aggregate precedence. Evidence and diagnostics follow the sensitive-data handling rules. If interruption is acknowledged while a condition is being evaluated, no later condition or readiness stage may start. A late result may be recorded during follow-up but cannot resume the plan.
 
 ## 9. Context, evidence, and execution records
 
@@ -959,6 +960,8 @@ coordinator/
 ├── plan.py
 ├── invocation.py
 ├── catalog.py
+├── authorization.py
+├── conditions.py
 ├── validator.py
 ├── availability.py
 ├── dispatcher.py
@@ -978,6 +981,8 @@ The coordinator modules retain the responsibilities and dependency boundaries de
 
 - `plan.py`: plan and operation representations.
 - `catalog.py`: authoritative operation definitions. The initial implementation is a static, read-only mapping keyed by `operation_id`; `get_operation_definition` returns the definition or `None` when the identifier is unknown. It contains the initial `create_slide_from_text` definition. Dynamic registration and discovery are not part of this increment.
+- `authorization.py`: immutable operation-scoped authorization requests/results, policy and consent provider protocols, and fail-closed authorization evaluation.
+- `conditions.py`: immutable one-condition evaluation contracts, injected read-only checkers, interruption-aware evaluation, and deterministic precondition aggregation.
 - `validator.py`: complete plan validation.
 - `availability.py`: contextual implementation availability checks.
 - `dispatcher.py`: selection of an available implementation and invocation; returns an immutable `DispatchResult` and does not update ExecutionRecord.
@@ -999,7 +1004,7 @@ The existing `agents/` and `shared/` boundaries remain unchanged. Agent communic
 
 ### 11.1 Module contracts and dependency boundaries
 
-The coordinator modules interact through explicit inputs and outputs. The contracts below include the Python-level interfaces for RuntimeContext, invocation messages, implementation definitions, and the HTTP adapter, together with the agreed ownership boundaries for execution. Authorization and condition evaluation have logical request/result contracts, but their Python protocols, context-view representations, and concrete policy or observation providers remain to be implemented.
+The coordinator modules interact through explicit inputs and outputs. The contracts below include the Python-level interfaces for RuntimeContext, invocation messages, implementation definitions, authorization, condition evaluation, and the HTTP adapter, together with the agreed ownership boundaries for execution. Concrete policy, consent, and observation providers remain injected composition dependencies.
 
 | Module | Input | Output or responsibility |
 |---|---|---|
@@ -1007,8 +1012,8 @@ The coordinator modules interact through explicit inputs and outputs. The contra
 | `catalog` | Operation identifier | Returns the corresponding `OperationDefinition`, if defined. |
 | `validator` | Complete plan | Returns a `ValidationResult` containing validity, errors, warnings, and the validated plan when valid. The current increment validates literal parameters only. |
 | `availability` | Current plan operation, implementation registry, and the plan execution's immutable runtime context | `coordinator/availability.py` validates and normalizes each candidate's configuration, builds restricted context views, evaluates every declared candidate in lexical identifier order, and returns immutable candidate and operation-level results. It does not select or invoke implementations. |
-| `authorization evaluator` (logical collaborator) | Immutable operation-scoped authorization request and restricted authorization context | Evaluates each declared requirement against applicable policy and obtains explicit consent only when required and permitted; returns one `AuthorizationResult` with per-requirement outcomes. It does not access the implementation Registry or dispatch. |
-| `condition evaluator` (logical collaborator) | Immutable condition-evaluation request and restricted read-only context | Evaluates one identified condition using configured read-only observations and returns one `ConditionEvaluation`; it does not access the implementation Registry, mutate context, or dispatch. |
+| `authorization` | `AuthorizationRequest`, positive timeout, injected policy provider, optional consent provider | `AuthorizationEvaluator` checks baseline policy and each requirement, obtains consent only when explicitly required and permitted, and returns immutable `AuthorizationResult` with ordered per-requirement outcomes. It fails closed and does not access the implementation Registry or dispatch. |
+| `conditions` | `ConditionEvaluationRequest`, positive timeout, checker selected by stable `condition_id` | `ConditionEvaluator` invokes at most one configured read-only checker and returns one immutable `ConditionEvaluation`. `aggregate_precondition_result` constructs the ordered `PreconditionResult`; neither operation accesses the implementation Registry, mutates context, or dispatches. |
 | `dispatcher` | Plan operation, availability result, resolved parameters, runtime context, and Registry | `coordinator/dispatcher.py` validates the matching availability assessment, selects the available candidate with the highest priority (lexicographically smallest identifier breaks ties), invokes it, sanitizes its response, and returns an immutable `DispatchResult`. If no candidate is available, invokes nothing. It does not create or update `OperationResult`. |
 | `executor` | Plan, runtime context, and explicitly injected collaborators | Solely coordinates validation, authorization, preconditions, Availability, sequential dispatch, verification, interruption-aware progression, result recording, and final execution state; returns an `ExecutionRecord`. |
 | `execution_record` | Executor-authorized state transitions and results | Implements the per-run record and immutable read-only snapshots; exposes relevant events as a typed projection of EventStream history; it does not own event sequencing or coordinate execution. |
@@ -1023,6 +1028,7 @@ The following dependency boundaries apply:
 
 - `plan` and `catalog` do not depend on execution modules.
 - `validator` consults `catalog`, but does not consult the implementation registry.
+- `authorization` consults only its injected policy and consent providers; `conditions` consults only its injected read-only checkers. Neither module depends on the implementation Registry or Availability.
 - `availability` consults the implementation registry and runtime context to assess registration and contextual readiness; it evaluates every candidate and does not select or invoke implementations.
 - `dispatcher` consults the same registry to resolve the selected implementation and its adapter.
 - `executor` is the sole owner of plan progression and coordinates the authorization and condition evaluators, per-operation availability assessment, dispatcher, verification evaluator, ExecutionControl, and ExecutionRecord.
@@ -1036,13 +1042,13 @@ The following dependency boundaries apply:
 
 The validator checks that catalog entries exist and that their declared implementation references are structurally valid according to the catalog definition. It does not establish that those implementations are registered or usable. Availability performs those environment-dependent checks. This separation avoids duplicating registry knowledge in the validator.
 
-Authorization and precondition evaluation are separate logical collaborators in the execution lifecycle. They are independent of the implementation Registry and Availability. Their contracts are described in sections 7 and 8, but no runtime evaluator, policy source, consent interface, or condition-check implementation exists yet. Their eventual Python module placement remains an implementation decision; this update does not add files or change the approved physical organization.
+Authorization and precondition evaluation are separate collaborators in the execution lifecycle and are independent of the implementation Registry and Availability. Their contracts are described in sections 7 and 8 and are implemented in `coordinator/authorization.py` and `coordinator/conditions.py`. Policy, consent, and read-only observation providers are injected; no concrete external policy service, consent UI, or environment-specific condition checker is selected by these modules.
 
 ### 11.2 Coordinator runtime ownership
 
 The module tree above describes the intended physical organization for the initial declarative-plan increment and does not yet include a dedicated Coordinator implementation. The Coordinator is an agreed logical responsibility. Its public lifecycle and operation semantics are specified in section 7.9; exact Python signatures, physical module placement, and the concurrency mechanism remain implementation decisions. It must not be conflated with the current procedural `coordinator/main.py` workflow. The composition root constructs shared collaborators and a Registry; the Coordinator will create per-run execution contexts, including one immutable RuntimeContext per execution, and inject them into the full Executor. The current `coordinator/executor.py` remains the minimal atomic transition bridge, not the full plan orchestrator.
 
-**Current Python implementation:** `coordinator/runtime_context.py` provides `RuntimeContext`, `RuntimeContextView`, and their factories. `coordinator/invocation.py` provides deeply immutable `InvocationRequest` and `InvocationResponse` messages. `coordinator/implementations/registry.py` provides immutable implementation definitions, configuration specifications, and the read-only `Registry`. `coordinator/adapters/http.py` provides HTTP/JSON communication with the existing agent endpoints, and `coordinator/implementations/fixed_http_agent_workflow.py` provides the initial invoker and paired availability probe for `create_slide_from_text`, plus a factory for its Registry definition. The probe checks Content Agent and PowerPoint Agent health; artifact verification remains a separate stage. `coordinator/availability.py` implements candidate configuration normalization, probe execution, candidate assessments, and aggregate availability. `coordinator/dispatcher.py` implements deterministic selection and invocation. `coordinator/sanitization.py` provides recursive redaction of known sensitive configuration values from structured outputs. Full plan orchestration remains unimplemented.
+**Current Python implementation:** `coordinator/runtime_context.py` provides `RuntimeContext`, `RuntimeContextView`, and their factories. `coordinator/authorization.py` provides immutable operation-scoped authorization contracts, policy/consent provider protocols, and fail-closed evaluation. `coordinator/conditions.py` provides immutable single-condition contracts, injected read-only checkers, interruption-aware evaluation, and precondition aggregation. `coordinator/invocation.py` provides deeply immutable `InvocationRequest` and `InvocationResponse` messages. `coordinator/implementations/registry.py` provides immutable implementation definitions, configuration specifications, and the read-only `Registry`. `coordinator/adapters/http.py` provides HTTP/JSON communication with the existing agent endpoints, and `coordinator/implementations/fixed_http_agent_workflow.py` provides the initial invoker and paired availability probe for `create_slide_from_text`, plus a factory for its Registry definition. The probe checks Content Agent and PowerPoint Agent health; artifact verification remains a separate stage. `coordinator/availability.py` implements candidate configuration normalization, probe execution, candidate assessments, and aggregate availability. `coordinator/dispatcher.py` implements deterministic selection and invocation. `coordinator/sanitization.py` provides recursive redaction of known sensitive configuration values from structured outputs. Full plan orchestration remains unimplemented.
 
 ## 12. Relationship to the current implementation
 
