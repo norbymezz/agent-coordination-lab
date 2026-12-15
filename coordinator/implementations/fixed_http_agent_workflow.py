@@ -115,6 +115,69 @@ class FixedHttpAgentWorkflowInvoker:
 
 
 
+class FixedHttpAgentWorkflowAvailabilityProbe:
+    """Check both agents required by slide creation; verification is separate."""
+
+    def __init__(self, adapter: HttpAgentAdapter | None = None) -> None:
+        self._adapter = adapter or HttpAgentAdapter()
+
+    def __call__(self, context: Any, timeout_seconds: float):
+        import math
+        import time
+
+        from coordinator.availability import ProbeResult
+        from coordinator.runtime_context import RuntimeContextView
+
+        if not isinstance(context, RuntimeContextView):
+            raise TypeError("context must be a RuntimeContextView.")
+        if (
+            isinstance(timeout_seconds, bool)
+            or not isinstance(timeout_seconds, (int, float))
+            or not math.isfinite(timeout_seconds)
+            or timeout_seconds <= 0
+        ):
+            raise ValueError("timeout_seconds must be a positive finite number.")
+
+        endpoints = (
+            ("content_agent", context.implementation_config.get("content_agent_url")),
+            ("powerpoint_agent", context.implementation_config.get("powerpoint_agent_url")),
+        )
+        deadline = time.monotonic() + float(timeout_seconds)
+        evidence: list[str] = []
+        unavailable = False
+        unknown = False
+        for name, base_url in endpoints:
+            if not isinstance(base_url, str) or not base_url.strip():
+                unknown = True
+                evidence.append(f"{name}:configuration_missing")
+                continue
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                unknown = True
+                evidence.append(f"{name}:probe_budget_exhausted")
+                continue
+            try:
+                response = self._adapter.get_json(base_url, "/health", remaining)
+                status = response.get("status")
+                if status == "ok":
+                    evidence.append(f"{name}:healthy")
+                elif isinstance(status, str) and status:
+                    unavailable = True
+                    evidence.append(f"{name}:reported_unhealthy")
+                else:
+                    unknown = True
+                    evidence.append(f"{name}:invalid_health_response")
+            except Exception as exc:
+                unknown = True
+                evidence.append(f"{name}:probe_error:{type(exc).__name__}")
+
+        if unavailable:
+            return ProbeResult("unavailable", tuple(evidence), "required_agent_unhealthy")
+        if unknown:
+            return ProbeResult("unknown", tuple(evidence), "required_agent_health_unknown")
+        return ProbeResult("available", tuple(evidence))
+
+
 def build_fixed_http_agent_workflow_definition(
     priority: int,
     adapter: HttpAgentAdapter | None = None,
