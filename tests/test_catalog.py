@@ -113,6 +113,7 @@ class CatalogModelTests(unittest.TestCase):
                 AuthorizationRequirement(
                     requirement_id="write_output_path",
                     description="Permission to write to the output path.",
+                    consent_required=True,
                 )
             ],
             implementations=[
