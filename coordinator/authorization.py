@@ -325,57 +325,63 @@ class AuthorizationEvaluator:
         else:
             operation_decision = self._evaluate_operation_policy(request, deadline)
 
-        requirement_results: list[AuthorizationRequirementResult] = []
+        requirement_policy_results: list[
+            tuple[AuthorizationRequirement, PolicyDecision]
+        ] = []
         for requirement in request.requirements:
             control_reason = _control_block_reason(request)
             if control_reason is not None:
-                requirement_results.append(
-                    AuthorizationRequirementResult(
-                        requirement_id=requirement.requirement_id,
-                        policy_status="unknown",
-                        consent_status=(
-                            "not_requested" if requirement.consent_required
-                            else "not_required"
-                        ),
-                        evidence={},
-                        reason_code=control_reason,
-                    )
+                policy = _unknown_policy(control_reason)
+            else:
+                policy = self._evaluate_requirement_policy(
+                    request, requirement, deadline
                 )
-                continue
+            requirement_policy_results.append((requirement, policy))
 
-            policy = self._evaluate_requirement_policy(request, requirement, deadline)
+        # Do not begin any consent interaction until every applicable policy
+        # check has completed and the whole operation scope is permitted.
+        all_policies_permitted = (
+            operation_decision.status == "permitted"
+            and all(
+                policy.status == "permitted"
+                for _, policy in requirement_policy_results
+            )
+        )
+
+        requirement_results: list[AuthorizationRequirementResult] = []
+        for requirement, policy in requirement_policy_results:
             consent_status: ConsentStatus
             consent_reason: str | None = None
             if not requirement.consent_required:
                 consent_status = "not_required"
-            elif (
-                operation_decision.status != "permitted"
-                or policy.status != "permitted"
-            ):
+            elif not all_policies_permitted:
                 consent_status = "not_requested"
                 consent_reason = "consent_not_requested_policy_not_permitted"
-            elif (control_reason := _control_block_reason(request)) is not None:
-                consent_status = "unknown"
-                consent_reason = (
-                    "interrupted_before_consent_request"
-                    if control_reason.startswith("interrupted")
-                    else control_reason
-                )
-            elif self._consent_provider is None:
-                consent_status = "unknown"
-                consent_reason = "consent_provider_unavailable"
             else:
-                decision = self._request_consent(request, requirement, deadline)
-                consent_status = decision.status
-                consent_reason = decision.reason_code
+                control_reason = _control_block_reason(request)
+                if control_reason is not None:
+                    consent_status = "unknown"
+                    consent_reason = (
+                        "interrupted_before_consent_request"
+                        if control_reason.startswith("interrupted")
+                        else control_reason
+                    )
+                elif self._consent_provider is None:
+                    consent_status = "unknown"
+                    consent_reason = "consent_provider_unavailable"
+                else:
+                    decision = self._request_consent(
+                        request, requirement, deadline
+                    )
+                    consent_status = decision.status
+                    consent_reason = decision.reason_code
 
-            evidence = dict(policy.evidence)
             requirement_results.append(
                 AuthorizationRequirementResult(
                     requirement_id=requirement.requirement_id,
                     policy_status=policy.status,
                     consent_status=consent_status,
-                    evidence=evidence,
+                    evidence=policy.evidence,
                     reason_code=policy.reason_code or consent_reason,
                 )
             )
