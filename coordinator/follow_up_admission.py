@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from typing import TypeVar
+from uuid import uuid4
+
 from coordinator.event_stream import PreparedTransition
 from coordinator.execution_control import (
     ControlResult,
@@ -10,8 +14,10 @@ from coordinator.execution_control import (
     WorkPermit,
 )
 from coordinator.execution_record import ExecutionRecord
+from coordinator.work_admission import WorkAdmissionRejected
 
 
+_T = TypeVar("_T")
 _TOKEN = object()
 _TERMINAL_OPERATION_STATUSES = frozenset({"succeeded", "failed", "indeterminate"})
 
@@ -152,3 +158,80 @@ def create_follow_up_admission_gate(
 ) -> FollowUpAdmissionGate:
     """Create the sole restricted capability for post-interruption verification."""
     return FollowUpAdmissionGate(control, record, _token=_TOKEN)
+
+
+
+class FollowUpVerificationRunner:
+    """Run one verification through the restricted post-interruption capability."""
+
+    __slots__ = ("__gate", "__plan_operation_id", "__sealed")
+
+    def __init_subclass__(cls, **kwargs):
+        raise TypeError("FollowUpVerificationRunner cannot be subclassed.")
+
+    def __setattr__(self, name, value):
+        if getattr(self, "_FollowUpVerificationRunner__sealed", False):
+            raise AttributeError("Follow-up verification runners are immutable.")
+        object.__setattr__(self, name, value)
+
+    def __init__(
+        self, gate: FollowUpAdmissionGate, plan_operation_id: str, *, _token: object,
+    ) -> None:
+        if _token is not _TOKEN:
+            raise TypeError("FollowUpVerificationRunner instances must be created by the factory.")
+        if not isinstance(gate, FollowUpAdmissionGate):
+            raise TypeError("gate must be a FollowUpAdmissionGate.")
+        if not isinstance(plan_operation_id, str) or not plan_operation_id.strip():
+            raise ValueError("plan_operation_id must be a non-empty string.")
+        self.__gate = gate
+        self.__plan_operation_id = plan_operation_id
+        self.__sealed = True
+
+    def run(
+        self, work_kind: str, work_id: str, callback: Callable[[], _T],
+    ) -> _T:
+        """Admit, start, invoke, and complete exactly one verification callback."""
+        if work_kind != "verification":
+            raise WorkAdmissionRejected("follow_up_work_kind_not_permitted")
+        if not isinstance(work_id, str) or not work_id.strip():
+            raise ValueError("work_id must be a non-empty string.")
+        if not callable(callback):
+            raise TypeError("callback must be callable.")
+
+        admission = self.__gate.admit_verification(
+            admission_id=f"follow-up-{uuid4().hex}",
+            work_id=work_id,
+            plan_operation_id=self.__plan_operation_id,
+        )
+        if not admission.accepted or admission.permit is None:
+            raise WorkAdmissionRejected(
+                admission.reason or "follow_up_verification_admission_rejected"
+            )
+
+        permit = admission.permit
+        started = self.__gate.start_verification(permit)
+        if not started.accepted:
+            completed = self.__gate.complete_verification(permit)
+            if not completed.accepted:
+                raise WorkAdmissionRejected(
+                    completed.reason or "follow_up_verification_completion_rejected"
+                )
+            raise WorkAdmissionRejected(
+                started.reason or "follow_up_verification_start_rejected"
+            )
+
+        try:
+            return callback()
+        finally:
+            completed = self.__gate.complete_verification(permit)
+            if not completed.accepted:
+                raise WorkAdmissionRejected(
+                    completed.reason or "follow_up_verification_completion_rejected"
+                )
+
+
+def create_follow_up_verification_runner(
+    gate: FollowUpAdmissionGate, *, plan_operation_id: str,
+) -> FollowUpVerificationRunner:
+    """Create the operation-bound runner for one restricted Follow-up verification."""
+    return FollowUpVerificationRunner(gate, plan_operation_id, _token=_TOKEN)
