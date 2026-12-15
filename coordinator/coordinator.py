@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import math
 import threading
+import time
 from concurrent.futures import Future, ThreadPoolExecutor
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Callable, Literal
 
 from coordinator.authorization import AuthorizationEvaluator
@@ -347,8 +348,94 @@ class Coordinator:
                     entry.lifecycle = "finalizing"
                     entry.failure_code = "executor_execution_failed"
             return
-        with self._lock:
-            self._finish_from_record(entry)
+        self._complete_interrupted_run(entry)
+
+    def _complete_interrupted_run(self, entry: _RunEntry) -> None:
+        """Own the bounded Follow-up policy while Executor owns technical closure."""
+        executor = entry.executor
+        record = entry.execution_record
+        if executor is None or record is None:
+            with self._lock:
+                self._finalize_pre_executor_failure(entry)
+            return
+        if record.finished_at is not None:
+            with self._lock:
+                self._finish_from_record(entry)
+            return
+
+        try:
+            pending = executor.pending_work()
+            if pending.is_empty:
+                finalized = executor.finalize_interrupted(timestamp=self._clock())
+                if not finalized.committed:
+                    raise RuntimeError(finalized.rejection_reason or "interrupted_finalization_rejected")
+                with self._lock:
+                    self._finish_from_record(entry)
+                return
+
+            eligible = executor.eligible_follow_up_verifications()
+            if not eligible:
+                finalized = executor.finalize_interrupted(timestamp=self._clock())
+                if not finalized.committed:
+                    raise RuntimeError(finalized.rejection_reason or "interrupted_finalization_rejected")
+                with self._lock:
+                    self._finish_from_record(entry)
+                return
+
+            started_at = self._clock()
+            deadline = started_at + timedelta(seconds=self._follow_up_duration_seconds)
+            started = executor.begin_follow_up(started_at=started_at, deadline=deadline)
+            if not started.committed:
+                # Re-evaluate from the current canonical snapshot. A concurrent
+                # completion may have removed the last eligible obligation.
+                pending = executor.pending_work()
+                eligible = executor.eligible_follow_up_verifications()
+                if not eligible:
+                    finalized = executor.finalize_interrupted(timestamp=self._clock())
+                    if not finalized.committed:
+                        raise RuntimeError(finalized.rejection_reason or "interrupted_finalization_rejected")
+                    with self._lock:
+                        self._finish_from_record(entry)
+                    return
+                raise RuntimeError(started.rejection_reason or "follow_up_start_rejected")
+
+            pending = executor.process_follow_up_verifications()
+            monotonic_deadline = time.monotonic() + self._follow_up_duration_seconds
+            while pending.items and time.monotonic() < monotonic_deadline:
+                eligible = executor.eligible_follow_up_verifications()
+                if eligible:
+                    pending = executor.process_follow_up_verifications()
+                    continue
+                time.sleep(min(0.05, max(0.0, monotonic_deadline - time.monotonic())))
+                pending = executor.pending_work()
+
+            # Executor rechecks the authoritative snapshot and deadline before
+            # resolving obligations and atomically closing all three resources.
+            final_timestamp = self._clock()
+            if pending.items:
+                final_timestamp = max(final_timestamp, deadline)
+            finalized = executor.finalize_follow_up(timestamp=final_timestamp)
+            if not finalized.committed:
+                # A stale attempt is retried only from a fresh authoritative view.
+                for _ in range(8):
+                    pending = executor.pending_work()
+                    if pending.items and self._clock() < deadline:
+                        time.sleep(min(0.01, max(0.0, (deadline - self._clock()).total_seconds())))
+                        continue
+                    final_timestamp = self._clock()
+                    if pending.items:
+                        final_timestamp = max(final_timestamp, deadline)
+                    finalized = executor.finalize_follow_up(timestamp=final_timestamp)
+                    if finalized.committed:
+                        break
+                if not finalized.committed:
+                    raise RuntimeError(finalized.rejection_reason or "follow_up_finalization_rejected")
+            with self._lock:
+                self._finish_from_record(entry)
+        except Exception:
+            with self._lock:
+                entry.lifecycle = "finalizing"
+                entry.failure_code = "interrupted_finalization_failed"
 
     def _finish_from_record(self, entry: _RunEntry) -> None:
         record, stream = entry.execution_record, entry.event_stream
