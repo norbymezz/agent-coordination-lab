@@ -114,6 +114,7 @@ class WorkAdmission:
     stage_admission_id: str | None
     plan_operation_id: str
     status: Literal["admitted", "completed"] = "admitted"
+    _permit_token: object = field(default_factory=object, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         _validate_non_empty(self.admission_id, "admission_id")
@@ -145,6 +146,7 @@ class WorkPermit:
     stage_admission_id: str | None
     plan_operation_id: str
     admission_sequence: int
+    _token: object = field(repr=False, compare=False)
 
     def __post_init__(self) -> None:
         for name in ("run_id", "admission_id", "work_id", "plan_operation_id"):
@@ -279,6 +281,7 @@ class _ExecutionControlDraft:
         self._admissions[admission.admission_id] = WorkAdmission(
             admission.admission_id, admission.work_id, admission.work_kind,
             admission.stage_admission_id, admission.plan_operation_id, "completed",
+            _permit_token=admission._permit_token,
         )
         event = self._append_event(
             "work_admission_completed",
@@ -755,6 +758,7 @@ class ExecutionControl:
             run_id=self._run_id, admission_id=admission_id, work_id=work_id,
             work_kind=work_kind, stage_admission_id=stage_admission_id,
             plan_operation_id=plan_operation_id, admission_sequence=outcome.event_sequence,
+            _token=self._snapshot()[1].admissions[admission_id]._permit_token,
         )
         return WorkAdmissionResult(True, permit=permit, event_sequence=outcome.event_sequence)
 
@@ -796,6 +800,7 @@ class ExecutionControl:
             or admission.work_kind != permit.work_kind
             or admission.stage_admission_id != permit.stage_admission_id
             or admission.plan_operation_id != permit.plan_operation_id
+            or admission._permit_token is not permit._token
         ):
             return "invalid_permit"
         event_type = "plan_stage_admitted" if admission.work_kind == "stage" else "child_work_admitted"
