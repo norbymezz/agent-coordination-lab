@@ -43,7 +43,7 @@ executor.execute(
 )
 ```
 
-The Executor is composed with the run's `ExecutionRecord`, `ExecutionControl`, `EventStream`, root admission gate, `PlanValidator`/catalog access, `AuthorizationEvaluator`, `ConditionEvaluator`, `Availability`, `Dispatcher`, `VerificationEvaluator`, and implementation `Registry`. Exact constructor composition is an implementation detail to be fixed against the current public contracts before the orchestration is added.
+The Executor is composed with the run's `ExecutionRecord`, `ExecutionControl`, `EventStream`, root admission gate, plan validation/catalog access, `AuthorizationEvaluator`, `ConditionEvaluator`, `Availability`, `Dispatcher`, `VerificationEvaluator`, and implementation `Registry`. Exact constructor composition is an implementation detail to be fixed against the current public contracts before the orchestration is added.
 
 ## Sequential progression
 
@@ -68,8 +68,8 @@ A dispatch rejected before invocation start must not be verified as though effec
 - `ExecutionRecord` remains the authoritative lifecycle and result history.
 - `ExecutionControl` remains the authority for interruption and admission state.
 - `WorkAdmissionRunner` remains the narrow capability supplied to collaborators; collaborators do not receive either gate or `ExecutionControl`.
-- Executor owns sequential progression and the atomic boundary between prepared record/control transitions.
-- Coordinator retains policy for global terminal status and Follow-up duration.
+- Executor owns sequential progression, determines the plan-level `ExecutionStatus`, and closes the `ExecutionRecord` after normal execution or permitted Follow-up.
+- Coordinator maps the closed plan outcome to its separate administrative run result, owns Follow-up duration policy, and closes the EventStream during administrative finalization.
 
 Executor must preserve the existing `commit_prepared`, `begin_follow_up`, and `finalize_follow_up` behavior. E3 does not add automatic retries, parallelism, branches, loops, `$ref` resolution, forced cancellation of non-cooperative external calls, or multi-run coordination.
 
