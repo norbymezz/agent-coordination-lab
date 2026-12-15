@@ -467,6 +467,7 @@ class ExecutionControlTests(unittest.TestCase):
             stage_admission_id=result.permit.stage_admission_id,
             plan_operation_id=result.permit.plan_operation_id,
             admission_sequence=result.permit.admission_sequence + 1,
+            _token=object(),
         )
         rejected = self.control.complete_admission(forged)
         self.assertFalse(rejected.accepted)
