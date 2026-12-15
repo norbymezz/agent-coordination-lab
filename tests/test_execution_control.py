@@ -72,7 +72,7 @@ def _control_contract(event_type):
         elif event_type == "timeout_occurred":
             if metadata["request_id"] is not None or metadata["cause"] != "timeout" or metadata["timeout_scope"] not in {"plan", "operation"} or metadata["deadline"] is None:
                 return False
-        elif event_type == "follow_up_started":
+        elif event_type == "follow_up_scope_started":
             if any(metadata[key] is not None for key in ("request_id", "cause", "timeout_scope")) or metadata["deadline"] is None:
                 return False
         elif any(value is not None for value in metadata.values()):
