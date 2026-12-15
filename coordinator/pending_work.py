@@ -159,23 +159,27 @@ def detect_pending_work(
                 item for item in invocation_admissions.get(operation_id, ())
                 if item.admission_id in starts
             ]
-            if not matching:
+            if len(matching) != 1:
                 raise ValueError(
-                    "A running operation has no started invocation admission."
+                    "A running operation must have exactly one correlatable started invocation admission."
                 )
-            for admission in matching:
-                pending.append(
-                    PendingWorkItem(
-                        category="execution",
-                        plan_operation_id=operation_id,
-                        work_kind="invocation",
-                        admission_id=admission.admission_id,
-                        work_id=admission.work_id,
-                        stage_admission_id=admission.stage_admission_id,
-                        admission_status=admission.status,
-                        started_sequence=starts[admission.admission_id],
-                    )
+            admission = matching[0]
+            if admission.status != "started":
+                raise ValueError(
+                    "A running operation has an invocation admission that is not active."
                 )
+            pending.append(
+                PendingWorkItem(
+                    category="execution",
+                    plan_operation_id=operation_id,
+                    work_kind="invocation",
+                    admission_id=admission.admission_id,
+                    work_id=admission.work_id,
+                    stage_admission_id=admission.stage_admission_id,
+                    admission_status=admission.status,
+                    started_sequence=starts[admission.admission_id],
+                )
+            )
 
     verification_results = {
         item.plan_operation_id for item in record.verification_results
