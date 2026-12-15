@@ -250,8 +250,11 @@ def assess_availability(
     runtime_context: RuntimeContext,
     registry: Registry,
     timeout_seconds: float,
+    *,
+    work_runner: WorkAdmissionRunner | None = None,
 ) -> AvailabilityResult:
     """Functional façade for Availability.assess."""
     return Availability().assess(
-        operation, plan_operation_id, runtime_context, registry, timeout_seconds
+        operation, plan_operation_id, runtime_context, registry, timeout_seconds,
+        work_runner=work_runner,
     )
