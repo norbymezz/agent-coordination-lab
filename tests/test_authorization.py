@@ -146,6 +146,24 @@ class AuthorizationEvaluatorTests(unittest.TestCase):
         self.assertEqual(result.requirements[0].reason_code, "policy_data_missing")
         self.assertEqual(consent.calls, [])
 
+    def test_all_policy_checks_finish_before_any_consent_request(self):
+        requirements = (
+            AuthorizationRequirement("first", "First permission.", True),
+            AuthorizationRequirement("second", "Second permission.", False),
+        )
+        policy = Policy(requirements={
+            "second": PolicyDecision("prohibited", {"rule": "deny"})
+        })
+        consent = Consent()
+        result = AuthorizationEvaluator(policy, consent).evaluate(
+            make_request(requirements=requirements), 2.0
+        )
+
+        self.assertEqual(policy.requirement_calls, ["first", "second"])
+        self.assertEqual(consent.calls, [])
+        self.assertEqual(result.status, "denied")
+        self.assertEqual(result.requirements[0].consent_status, "not_requested")
+
     def test_explicit_consent_denial_denies_authorization(self):
         consent = Consent({"write_file": ConsentDecision("denied", "user_declined")})
         result = AuthorizationEvaluator(Policy(), consent).evaluate(make_request(), 2.0)
