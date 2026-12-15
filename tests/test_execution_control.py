@@ -222,7 +222,15 @@ class WorkAdmissionRunnerTests(unittest.TestCase):
         self.assertTrue(stage.accepted)
         self.stage_permit = stage.permit
         self.assertTrue(self.root_gate.start_stage(self.stage_permit).accepted)
-        self.runner = create_stage_work_runner(self.root_gate, self.stage_permit)
+        self.runner = create_stage_work_runner(
+            self.root_gate,
+            self.stage_permit,
+            allowed_work_kinds={"condition_evaluation", "availability_probe"},
+        )
+
+    def test_runner_capability_is_immutable(self):
+        with self.assertRaises(AttributeError):
+            self.runner._WorkAdmissionRunner__root_gate = None
 
     def test_runner_admits_starts_executes_and_completes_one_child(self):
         observed = self.runner.run(
@@ -268,8 +276,8 @@ class WorkAdmissionRunnerTests(unittest.TestCase):
         called = []
         with self.assertRaises(Exception):
             self.runner.run(
-                "invocation",
-                "operation-runner:invocation",
+                "condition_evaluation",
+                "operation-runner:condition-after-interruption",
                 lambda: called.append(True),
             )
         self.assertEqual(called, [])
