@@ -223,12 +223,12 @@ class Executor:
             ), timeout_seconds, work_runner=runner,
         )
         self._execution_record.record_stage_result("authorization", authorization, timestamp=self._clock())
-        if authorization.status != "authorized":
-            self._block_operation(plan_operation_id)
-            return "authorization_failed"
         if self._interruption_observed():
             self._block_operation(plan_operation_id)
             return self._status_from_control_or_rejection(None)
+        if authorization.status != "authorized":
+            self._block_operation(plan_operation_id)
+            return "authorization_failed"
 
         condition_definitions = tuple(
             (*definition.preconditions.environment, *definition.preconditions.resources,
@@ -254,24 +254,24 @@ class Executor:
             conditions=condition_definitions, evaluations=tuple(evaluations),
         )
         self._execution_record.record_stage_result("precondition", preconditions, timestamp=self._clock())
-        if preconditions.status != "satisfied":
-            self._block_operation(plan_operation_id)
-            return "precondition_failed"
         if self._interruption_observed():
             self._block_operation(plan_operation_id)
             return self._status_from_control_or_rejection(None)
+        if preconditions.status != "satisfied":
+            self._block_operation(plan_operation_id)
+            return "precondition_failed"
 
         availability = self._availability.assess(
             definition, plan_operation_id, runtime_context, self._registry,
             timeout_seconds, work_runner=runner,
         )
         self._execution_record.record_stage_result("availability", availability, timestamp=self._clock())
-        if availability.status != "available":
-            self._block_operation(plan_operation_id)
-            return "availability_failed"
         if self._interruption_observed():
             self._block_operation(plan_operation_id)
             return self._status_from_control_or_rejection(None)
+        if availability.status != "available":
+            self._block_operation(plan_operation_id)
+            return "availability_failed"
 
         dispatch = self._dispatcher.dispatch(
             definition, plan_operation_id, availability, operation.parameters,
@@ -414,5 +414,14 @@ class Executor:
         )
 
     def commit_prepared(self, *, record_transition, control_transition) -> CommitResult:
-        """Atomically commit prepared record and control transitions."""
+        """Atomically commit one prepared transition from each state owner."""
+        from coordinator.event_stream import PreparedTransition
+        if not isinstance(record_transition, PreparedTransition):
+            raise TypeError("record_transition must be a PreparedTransition.")
+        if not isinstance(control_transition, PreparedTransition):
+            raise TypeError("control_transition must be a PreparedTransition.")
+        if record_transition.state_cell is not self._execution_record._state_cell:
+            raise ValueError("record_transition does not target this Executor's ExecutionRecord.")
+        if control_transition.state_cell is not self._execution_control._state_cell:
+            raise ValueError("control_transition does not target this Executor's ExecutionControl.")
         return self._event_stream.commit(record_transition, control_transition)
