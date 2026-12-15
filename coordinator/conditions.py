@@ -57,6 +57,11 @@ class ConditionEvaluationRequest:
                 raise ValueError(f"{name} must be a non-empty string.")
         if not isinstance(self.condition, ConditionDefinition):
             raise TypeError("condition must be a ConditionDefinition.")
+        if (
+            not isinstance(self.condition.condition_id, str)
+            or not self.condition.condition_id.strip()
+        ):
+            raise ValueError("condition.condition_id must be non-empty.")
         parameters = freeze_runtime_value(self.resolved_parameters)
         if not isinstance(parameters, Mapping):
             raise TypeError("resolved_parameters must be a mapping.")
@@ -252,7 +257,11 @@ def aggregate_precondition_result(
     """Build an ordered aggregate, representing every unstarted condition explicitly."""
     condition_list = tuple(conditions)
     evaluation_list = tuple(evaluations)
+    if not all(isinstance(item, ConditionDefinition) for item in condition_list):
+        raise TypeError("conditions must contain ConditionDefinition values.")
     expected_ids = [condition.condition_id for condition in condition_list]
+    if any(not isinstance(item, str) or not item.strip() for item in expected_ids):
+        raise ValueError("Condition identifiers must be non-empty.")
     if len(expected_ids) != len(set(expected_ids)):
         raise ValueError("Condition identifiers must be unique within an operation.")
     received: dict[str, ConditionEvaluation] = {}
