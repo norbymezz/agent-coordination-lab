@@ -85,11 +85,18 @@ class VerificationEvaluatorTests(unittest.TestCase):
 
     def test_unknown_yields_not_verifiable(self):
         evidence = VerificationEvidence((
-            VerificationObservation("file_exists", "satisfied"),
+            VerificationObservation("file_exists", "satisfied", ("artifact.file_exists",)),
             VerificationObservation("content_matches", "unknown", (), "observation_unavailable"),
         ))
         result = VerificationEvaluator(Provider(evidence)).evaluate(make_request(), 2.0)
         self.assertEqual(result.status, "not_verifiable")
+
+    def test_conclusive_failure_wins_over_missing_other_criterion(self):
+        evidence = VerificationEvidence((
+            VerificationObservation("file_exists", "not_satisfied", ("artifact.file_exists",)),
+        ))
+        result = VerificationEvaluator(Provider(evidence)).evaluate(make_request(), 2.0)
+        self.assertEqual(result.status, "failed")
 
     def test_missing_criterion_yields_not_verifiable(self):
         evidence = VerificationEvidence((
