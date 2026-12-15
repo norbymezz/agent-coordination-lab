@@ -284,13 +284,17 @@ class _ExecutionControlDraft:
             return self._result(accepted=False, reason="follow_up_deadline_expired")
         if admission_id in self._admissions or any(a.work_id == work_id for a in self._admissions.values()):
             return self._result(accepted=False, reason="duplicate_work")
-        existing = [
+        operation_verifications = [
             item for item in self._admissions.values()
             if item.plan_operation_id == plan_operation_id
-            and item.work_kind == "verification" and item.status != "completed"
+            and item.work_kind == "verification"
         ]
-        if any(item.follow_up for item in existing):
+        # A follow-up verification is a one-shot obligation. Its completed
+        # admission remains authoritative even before the evaluator records
+        # the resulting verdict, so it must never be admitted a second time.
+        if any(item.follow_up for item in operation_verifications):
             return self._result(accepted=False, reason="follow_up_verification_already_admitted")
+        existing = [item for item in operation_verifications if item.status != "completed"]
         if any(item.status == "started" for item in existing):
             return self._result(accepted=False, reason="verification_already_started")
         for item in existing:
