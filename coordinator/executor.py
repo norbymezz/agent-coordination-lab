@@ -294,7 +294,7 @@ class Executor:
         operation_result = OperationResult(
             plan_operation_id=plan_operation_id, execution_status=response.status,
             data=response.data if hasattr(response.data, "items") else {},
-            evidence=response.evidence if hasattr(response.evidence, "items") else {},
+            evidence={"items": response.evidence},
             error=(str(response.error) if response.error is not None else None),
         )
         self._execution_record.update_operation_result(operation_result, timestamp=self._clock())
