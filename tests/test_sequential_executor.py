@@ -1,0 +1,190 @@
+"""End-to-end tests for sequential Executor orchestration."""
+
+import unittest
+from datetime import datetime, timezone
+
+from coordinator.authorization import (
+    AuthorizationRequirementResult, AuthorizationResult,
+)
+from coordinator.conditions import ConditionEvaluation
+from coordinator.event_stream import EventContract, EventStream
+from coordinator.execution_context import ExecutionContext
+from coordinator.execution_control import ExecutionControl
+from coordinator.execution_record import ExecutionRecord
+from coordinator.executor import Executor
+from coordinator.implementations.registry import ImplementationDefinition, Registry
+from coordinator.invocation import InvocationResponse
+from coordinator.plan import Plan, PlanOperation
+from coordinator.runtime_context import build_runtime_context
+from coordinator.verification import VerificationResult
+from coordinator.availability import ProbeResult
+
+
+BASE_TIME = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+_RECORD_EVENTS = (
+    "record_created", "plan_validation_completed", "execution_started",
+    "authorization_result_recorded", "precondition_result_recorded",
+    "availability_result_recorded", "operation_result_updated",
+    "verification_result_recorded", "execution_closed",
+)
+_CONTROL_EVENTS = (
+    "plan_stage_admitted", "child_work_admitted", "work_started",
+    "work_admission_completed", "control_closed", "timeout_occurred",
+)
+
+
+class _Authorization:
+    def evaluate(self, request, timeout_seconds, *, work_runner=None):
+        requirements = tuple(
+            AuthorizationRequirementResult(
+                requirement_id=item.requirement_id,
+                policy_status="permitted",
+                consent_status="approved" if item.consent_required else "not_required",
+                evidence={},
+            )
+            for item in request.requirements
+        )
+        return AuthorizationResult(
+            plan_operation_id=request.plan_operation_id,
+            operation_id=request.operation_id,
+            status="authorized",
+            policy_status="permitted",
+            policy_evidence={},
+            consent_status="approved" if requirements else "not_required",
+            requirements=requirements,
+        )
+
+
+class _Conditions:
+    def evaluate(self, request, timeout_seconds, *, work_runner=None):
+        return ConditionEvaluation(
+            plan_operation_id=request.plan_operation_id,
+            operation_id=request.operation_id,
+            condition_id=request.condition.condition_id,
+            status="satisfied",
+            evidence={"checked": True},
+        )
+
+
+class _Verification:
+    def evaluate(self, request, timeout_seconds, *, work_runner=None):
+        return VerificationResult(
+            plan_operation_id=request.plan_operation_id,
+            status="verified",
+            evidence=("independent-check:passed",),
+        )
+
+
+def _components(plan, invoker):
+    contracts = [
+        EventContract(name, 1, frozenset({"execution_record"}), lambda data: True)
+        for name in _RECORD_EVENTS
+    ] + [
+        EventContract(name, 1, frozenset({"execution_control"}), lambda data: True)
+        for name in _CONTROL_EVENTS
+    ]
+    stream = EventStream(run_id="run-sequential", contracts=contracts)
+    record = ExecutionRecord(
+        run_id="run-sequential", plan_id=plan.plan_id,
+        event_stream=stream, emitter=stream.register_emitter("execution_record"),
+        created_at=BASE_TIME,
+    )
+    control = ExecutionControl(
+        run_id="run-sequential", event_stream=stream,
+        emitter=stream.register_emitter("execution_control"),
+    )
+    registry = Registry([
+        ImplementationDefinition(
+            "fixed_http_agent_workflow", 1, invoker,
+            availability_probe=lambda view, timeout: ProbeResult("available"),
+        )
+    ])
+    executor = Executor(
+        execution_record=record, execution_control=control, event_stream=stream,
+        authorization_evaluator=_Authorization(),
+        condition_evaluator=_Conditions(),
+        verification_evaluator=_Verification(),
+        registry=registry,
+        clock=lambda: BASE_TIME,
+    )
+    return executor, record, control, stream
+
+
+class SequentialExecutorTests(unittest.TestCase):
+    def test_executes_in_plan_order_and_verifies_failed_invocation_before_progression(self):
+        calls = []
+
+        def invoker(request, timeout):
+            calls.append(request.plan_operation_id)
+            if request.plan_operation_id == "first":
+                return InvocationResponse(
+                    "failed", error={"code": "reported_failure"},
+                    evidence=("partial-effect-observed",),
+                )
+            return InvocationResponse(
+                "succeeded", data={"output_path": "second.pptx"},
+                evidence=("artifact-created",),
+            )
+
+        plan = Plan(
+            plan_id="plan-sequential",
+            operations=[
+                PlanOperation(
+                    "first", "create_slide_from_text",
+                    {"input_path": "first.txt", "output_path": "first.pptx"},
+                ),
+                PlanOperation(
+                    "second", "create_slide_from_text",
+                    {"input_path": "second.txt", "output_path": "second.pptx"},
+                ),
+            ],
+        )
+        executor, record, control, stream = _components(plan, invoker)
+
+        result = executor.execute(
+            plan=plan,
+            execution_context=ExecutionContext(),
+            runtime_context=build_runtime_context({}, {}),
+            timeout_seconds=30,
+        )
+
+        self.assertEqual(result.status, "success")
+        self.assertEqual(calls, ["first", "second"])
+        self.assertEqual(
+            [item.execution_status for item in result.operation_results],
+            ["failed", "succeeded"],
+        )
+        self.assertEqual(
+            [item.status for item in result.verification_results],
+            ["verified", "verified"],
+        )
+        self.assertEqual(control.state, "closed")
+        self.assertFalse(stream.snapshot().closed)
+
+    def test_environment_mismatch_is_rejected_before_record_mutation(self):
+        plan = Plan(
+            plan_id="plan-sequential",
+            operations=[
+                PlanOperation(
+                    "first", "create_slide_from_text",
+                    {"input_path": "first.txt", "output_path": "first.pptx"},
+                )
+            ],
+        )
+        executor, record, _, _ = _components(plan, lambda *_: InvocationResponse("succeeded"))
+
+        with self.assertRaisesRegex(ValueError, "must match"):
+            executor.execute(
+                plan=plan,
+                execution_context=ExecutionContext(environment={"os": "windows"}),
+                runtime_context=build_runtime_context({"os": "linux"}, {}),
+                timeout_seconds=30,
+            )
+
+        self.assertEqual(record.status, "pending")
+        self.assertEqual(record.events, record.events[:1])
+
+
+if __name__ == "__main__":
+    unittest.main()
