@@ -307,7 +307,6 @@ class Coordinator:
         except Exception:
             # Preserve the allocated run even when the clock itself failed.
             entry.finished_at = entry.created_at
-            entry.failure_code = "initialization_finalization_failed"
         record = entry.execution_record
         control = entry.execution_control
         stream = entry.event_stream
