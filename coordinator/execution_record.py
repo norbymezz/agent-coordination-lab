@@ -464,7 +464,18 @@ class _ExecutionRecordDraft:
         _validate_timestamp(when, "timestamp")
         self._ensure_not_before_creation(when)
         self._validation_result = ValidationResultSnapshot.from_result(result)
-        self._validated_plan = result.plan if result.valid else None
+        self._validated_plan = (
+            tuple(
+                ValidatedPlanOperation(
+                    id=operation.id,
+                    operation=operation.operation,
+                    parameters=operation.parameters,
+                )
+                for operation in result.plan.operations
+            )
+            if result.valid and result.plan is not None
+            else None
+        )
         self._validated_plan_signature = (
             self._plan_signature(result.plan) if result.valid and result.plan is not None else None
         )
@@ -489,8 +500,8 @@ class _ExecutionRecordDraft:
             raise RuntimeError("A successful validation result is required before start.")
         if plan.plan_id != self._plan_id:
             raise ValueError("The plan_id does not match this execution record.")
-        if plan is not self._validated_plan:
-            raise ValueError("start() requires the exact Plan instance that was validated.")
+        if self._validated_plan is None:
+            raise RuntimeError("A validated plan snapshot is required before start.")
         if self._plan_signature(plan) != self._validated_plan_signature:
             raise ValueError("The validated plan was modified before execution started.")
         if not plan.operations:
@@ -825,7 +836,6 @@ class ExecutionRecord:
             raise RuntimeError(
                 f"Unable to publish initial execution record: {result.rejection_reason}."
             )
-        self._validated_plan_ref: Plan | None = None
 
     @property
     def run_id(self) -> str:
@@ -912,7 +922,7 @@ class ExecutionRecord:
         draft._started_at = state.started_at
         draft._finished_at = state.finished_at
         draft._validation_result = state.validation_result
-        draft._validated_plan = self._validated_plan_ref
+        draft._validated_plan = state.validated_plan
         draft._validated_plan_signature = state.validated_plan_signature
         draft._operation_ids = dict(state.operation_ids)
         draft._authorization_results = list(state.authorization_results)
@@ -927,16 +937,7 @@ class ExecutionRecord:
 
     @staticmethod
     def _state_from_draft(draft: _ExecutionRecordDraft) -> ExecutionRecordState:
-        validated_plan = None
-        if draft._validated_plan is not None:
-            validated_plan = tuple(
-                ValidatedPlanOperation(
-                    id=operation.id,
-                    operation=operation.operation,
-                    parameters=operation.parameters,
-                )
-                for operation in draft._validated_plan.operations
-            )
+        validated_plan = draft._validated_plan
         return ExecutionRecordState(
             status=draft._status,
             created_at=draft._created_at,
@@ -965,8 +966,6 @@ class ExecutionRecord:
                 return "invalid_timestamp" if "timestamp" in message else "invalid_follow_up_window"
             if "plan_id" in message:
                 return "plan_id_mismatch"
-            if "exact plan" in message:
-                return "plan_identity_mismatch"
             if "modified" in message:
                 return "plan_content_modified"
             if "unknown plan_operation_id" in message:
@@ -1036,7 +1035,7 @@ class ExecutionRecord:
                 raise TypeError(f"ExecutionRecord preparation rejected: {code}.")
             if code in {
                 "invalid_value", "invalid_timestamp", "invalid_follow_up_window",
-                "plan_id_mismatch", "plan_identity_mismatch", "plan_content_modified",
+                "plan_id_mismatch", "plan_content_modified",
                 "unknown_plan_operation", "operation_id_mismatch", "invalid_stage",
                 "invalid_event_type",
             }:
@@ -1045,11 +1044,6 @@ class ExecutionRecord:
         result = self._event_stream.commit(preparation.transition)
         if not result.committed:
             raise RuntimeError(f"ExecutionRecord commit rejected: {result.rejection_reason}.")
-        # Keep the original validated Plan only as immutable binding metadata.
-        if preparation.transition.new_state.validation_result is not None:
-            if preparation.transition.new_state.validation_result.valid and self._validated_plan_ref is None:
-                # The exact Plan reference is captured by the successful validation façade.
-                pass
 
     def prepare_record_validation_result(self, result: ValidationResult, *, timestamp: datetime | None = None) -> PreparationResult:
         return self._prepare("record_validation_result", result, timestamp=timestamp)
@@ -1057,8 +1051,6 @@ class ExecutionRecord:
     def record_validation_result(self, result: ValidationResult, *, timestamp: datetime | None = None) -> None:
         preparation = self.prepare_record_validation_result(result, timestamp=timestamp)
         self._commit_preparation(preparation)
-        if result.valid and result.plan is not None:
-            self._validated_plan_ref = result.plan
 
     def prepare_start(self, plan: Plan, *, timestamp: datetime | None = None) -> PreparationResult:
         return self._prepare("start", plan, timestamp=timestamp)
