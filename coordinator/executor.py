@@ -619,10 +619,13 @@ class Executor:
             return CommitResult(False, rejection_reason="invalid_timestamp")
         pending = detect_pending_work(control_snapshot, record_view)
         expired = timestamp >= control_state.follow_up_deadline
-        status: ExecutionStatus = (
-            "cancelled" if control_state.interruption_cause == "cancellation"
-            else "timed_out"
-        )
+        status_by_cause: dict[str, ExecutionStatus] = {
+            "cancellation": "cancelled",
+            "timeout": "timed_out",
+        }
+        status = status_by_cause.get(control_state.interruption_cause)
+        if status is None:
+            return CommitResult(False, rejection_reason="interruption_cause_missing")
         if pending.items and not expired:
             return CommitResult(False, rejection_reason="follow_up_work_pending")
         resolutions = tuple(
@@ -704,10 +707,13 @@ class Executor:
             )
             for item in pending.items
         )
-        status: ExecutionStatus = (
-            "cancelled" if control_state.interruption_cause == "cancellation"
-            else "timed_out"
-        )
+        status_by_cause: dict[str, ExecutionStatus] = {
+            "cancellation": "cancelled",
+            "timeout": "timed_out",
+        }
+        status = status_by_cause.get(control_state.interruption_cause)
+        if status is None:
+            return CommitResult(False, rejection_reason="interruption_cause_missing")
         record_preparation = self._execution_record.prepare_finalize_interrupted(
             resolutions, status, timestamp=timestamp,
         )
