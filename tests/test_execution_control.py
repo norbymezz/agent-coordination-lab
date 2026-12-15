@@ -112,6 +112,12 @@ class WorkAdmissionGateTests(unittest.TestCase):
                 executor=True, _token=object(),
             )
 
+    def test_gate_capability_is_immutable_and_cannot_be_subclassed(self):
+        with self.assertRaises(AttributeError):
+            self.gate._WorkAdmissionGate__allowed_kinds = frozenset({"invocation"})
+        with self.assertRaises(TypeError):
+            type("ExtendedGate", (WorkAdmissionGate,), {})
+
     def test_executor_gate_admits_stages_and_scopes_child_capability(self):
         stage = self.gate.admit_stage(
             admission_id="stage-1", work_id="stage-work", plan_operation_id="operation-1",
