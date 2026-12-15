@@ -1,4 +1,4 @@
-"""Typed outcomes used when the bounded post-interruption window expires."""
+"""Typed outcomes used when post-interruption obligations are finalized."""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ _READINESS_KINDS = frozenset({
 
 @dataclass(frozen=True, slots=True)
 class FollowUpResolution:
-    """Immutable, correlated finalization of one unresolved follow-up obligation."""
+    """Immutable, correlated finalization of one unresolved interruption obligation."""
 
     category: FollowUpCategory
     plan_operation_id: str
