@@ -384,11 +384,8 @@ class Coordinator:
 
             started_at = self._clock()
             deadline = started_at + timedelta(seconds=self._follow_up_duration_seconds)
-            started = executor.begin_follow_up(started_at=started_at, deadline=deadline)
-            if not started.committed:
-                # Re-evaluate from the current canonical snapshot. A concurrent
-                # completion may have removed the last eligible obligation.
-                pending = executor.pending_work()
+            started = None
+            for _ in range(8):
                 eligible = executor.eligible_follow_up_verifications()
                 if not eligible:
                     finalized = executor.finalize_interrupted(timestamp=self._clock())
@@ -397,7 +394,13 @@ class Coordinator:
                     with self._lock:
                         self._finish_from_record(entry)
                     return
-                raise RuntimeError(started.rejection_reason or "follow_up_start_rejected")
+                started = executor.begin_follow_up(started_at=started_at, deadline=deadline)
+                if started.committed:
+                    break
+                if started.rejection_reason != "stale_state":
+                    raise RuntimeError(started.rejection_reason or "follow_up_start_rejected")
+            if started is None or not started.committed:
+                raise RuntimeError("follow_up_start_state_busy")
 
             monotonic_deadline = time.monotonic() + self._follow_up_duration_seconds
             pending = executor.process_follow_up_verifications()
