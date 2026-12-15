@@ -795,24 +795,14 @@ All collaborator result objects are immutable at their public contract boundary.
 
 #### Dependency composition and Executor interface
 
-The future application composition root constructs shared collaborators and a `Coordinator`; the Coordinator administers individual plan executions. The current `coordinator/main.py` remains the procedural CLI for the initial HTTP-agent experiment and is not yet an implementation of this general Coordinator contract. The logical Coordinator receives an execution request, assigns a `run_id`, creates the per-run `EventStream`, registers its immutable event contracts and source-bound emitters, creates the per-run `ExecutionRecord` and `ExecutionControl`, and supplies the run-specific dependencies to a new Executor. It retains responsibility for tracking the run and for definitive stream closure. It does not decide plan progression.
+The future application composition root constructs shared collaborators and a `Coordinator`; the Coordinator administers individual plan executions. The current `coordinator/main.py` remains the procedural CLI for the initial HTTP-agent experiment and is not yet an implementation of this general Coordinator contract. The logical Coordinator receives an execution request, assigns a `run_id`, creates the per-run `EventStream`, registers its immutable event contracts and source-bound emitters, creates the per-run `ExecutionRecord` and `ExecutionControl`, and supplies the run-specific dependencies to a new Executor. It retains logical ownership of the stream and the administrative decision to finalize. For ordinary completion it closes the stream after Executor has closed record/control state; for Follow-up it requests the existing Executor transaction that atomically closes record, control scope, and stream. It does not decide plan progression.
 
-The Executor receives its dependencies explicitly:
+The application composition root constructs the per-run Executor with its `ExecutionRecord`, `ExecutionControl`, `EventStream`, root admission gate, and injected sequential collaborators. The E3 execution call is:
 
 ```python
-executor = Executor(
-    validator=...,
-    authorization_evaluator=...,
-    condition_evaluator=...,
-    availability=...,
-    dispatcher=...,
-    verification_evaluator=...,
-    registry=...,
-    execution_control=...,
-)
-
 record = executor.execute(
     plan=plan,
+    execution_context=execution_context,
     runtime_context=runtime_context,
     timeout_seconds=60,
 )
@@ -833,7 +823,7 @@ The agreed logical public operations are:
 - `cancel_execution(run_id)`: requests cancellation for that run through its ExecutionControl, subject to the lifecycle rules below.
 - `get_execution(run_id)`: returns an immutable administrative view, including the run identifier, lifecycle state, administrative result when determined, creation/start/finalization timestamps, sanitized failure information when applicable, the immutable `ExecutionRecordView` when a record exists, and the canonical event history available for that run. It does not expose Executor, mutable ExecutionRecord or ExecutionControl objects, EventStream, or other mutable internals.
 - `get_active_executions()`: returns immutable views for runs in `created`, `starting`, `running`, or `finalizing`.
-- `retry_finalization(run_id)`: retries only the administrative closure of a run left in `finalizing`; it never restarts the Executor or plan.
+- `retry_finalization(run_id)`: retries only an incomplete administrative closure of a run left in `finalizing`; it never restarts the Executor or plan. If the Follow-up atomic close transaction has already closed EventStream, retry must not attempt a second close.
 
 An unknown `run_id` supplied to an operation requiring an existing run is rejected explicitly and does not mutate Coordinator state. Each run may be started at most once; repeated `execute` calls are rejected without changing the run. Repeated cancellation requests while one is pending do not create duplicate accepted-request events; the original request remains authoritative and the caller is told that cancellation is already pending. Rejected requests do not mutate execution state or canonical history.
 
@@ -859,7 +849,7 @@ The lifecycle is:
 2. **Start request:** `execute(run_id)` atomically changes `created` to `starting`. The start request is one-shot.
 3. **Start confirmation:** the Executor confirms that it has begun processing; the Coordinator changes `starting` to `running`. Plan validation may still be in progress. The ExecutionRecord enters its own `running` state only after successful validation.
 4. **Execute:** Executor owns all plan progression. Coordinator observes lifecycle and control outcomes but does not orchestrate operations.
-5. **Finalize:** after Executor has completed permitted follow-up and closed ExecutionRecord, Coordinator determines the administrative result and changes the run to `finalizing`. It then closes EventStream. Successful closure changes the lifecycle to `finished`.
+5. **Finalize:** Coordinator determines the administrative result and changes the run to `finalizing` after plan execution and any permitted Follow-up have reached a definitive outcome. For ordinary completion, Coordinator closes EventStream after Executor has closed record/control state. For Follow-up finalization, Executor's existing atomic transaction closes record, control scope, and EventStream together at Coordinator's request. Successful technical and administrative finalization changes the lifecycle to `finished`.
 6. **Retain:** finished runs remain queryable by `run_id` for the lifetime of the Coordinator process. No automatic in-memory eviction or `run_id` reuse occurs in the initial contract.
 
 The Coordinator's state transition and the corresponding start/cancel decision must be serialized so a start/cancel race has exactly one outcome. If cancellation takes effect before start is confirmed, the Executor must not begin plan processing. If start is confirmed first, cancellation is submitted to ExecutionControl and follows the established pending/acknowledgement semantics.
