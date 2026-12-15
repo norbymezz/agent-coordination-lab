@@ -92,6 +92,7 @@ def make_request(control=None, requirements=None):
             actor={"kind": "user"},
             resources={"output": "C:/output.pptx"},
             application={"name": "PowerPoint"},
+            environment={"platform": "windows"},
         ),
         control_view_provider=control,
     )
