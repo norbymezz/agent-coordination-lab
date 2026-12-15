@@ -823,10 +823,14 @@ class ExecutionControl:
         result = self._apply(p, o, n)
         return WorkAdmissionResult(result.accepted, result.reason, event_sequence=result.event_sequence)
 
-    def eligible_follow_up_operations(self) -> tuple[str, ...]:
-        """Return operations with an invocation admission sequenced before interruption."""
+    def pre_interruption_dispatch_operations(self) -> tuple[str, ...]:
+        """Return operation identities with invocation admissions before interruption.
+
+        This reports provenance only. Follow-up admission and deadline eligibility
+        are enforced by a later WorkAdmissionGate increment.
+        """
         snapshot, state, events = self._snapshot()
-        if state.state != "interrupted":
+        if state.state != "interrupted" or state.scope_closed:
             return ()
         interruption = next((
             event.sequence for event in events
