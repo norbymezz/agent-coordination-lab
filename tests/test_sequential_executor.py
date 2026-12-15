@@ -183,7 +183,7 @@ class SequentialExecutorTests(unittest.TestCase):
             )
 
         self.assertEqual(record.status, "pending")
-        self.assertEqual(record.events, record.events[:1])
+        self.assertEqual(len(record.events), 1)
 
 
 if __name__ == "__main__":
