@@ -316,6 +316,9 @@ class Executor:
             ),
         )
         if dispatch.response is None:
+            if self._interruption_observed():
+                self._block_operation(plan_operation_id)
+                return self._status_from_control_or_rejection(None)
             self._block_operation(plan_operation_id)
             return "execution_failed"
 
@@ -350,6 +353,10 @@ class Executor:
             ), self._remaining(deadline), work_runner=runner,
         )
         self._execution_record.record_verification_result(verification, timestamp=self._clock())
+        if self._interruption_observed():
+            return self._status_from_control_or_rejection(None)
+        if self._budget_expired(deadline):
+            return "timed_out"
         if verification.status == "verified":
             return None
         if verification.status == "failed":
