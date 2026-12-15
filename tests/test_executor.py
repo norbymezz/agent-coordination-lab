@@ -431,5 +431,72 @@ class ExecutorAtomicCommitTests(unittest.TestCase):
         self.assertEqual(record.status, "timed_out")
 
 
+class ExecutorInterruptedFinalizationTests(unittest.TestCase):
+    def test_readiness_only_pending_work_closes_without_follow_up_window(self):
+        executor, record, control, stream = _context()
+        now = datetime.now(timezone.utc)
+        stage = control.admit_stage(
+            admission_id="stage-ready", work_id="stage-ready-work", plan_operation_id="first",
+        )
+        readiness = control.admit_child_work(
+            admission_id="condition-ready", work_id="condition-ready-work",
+            work_kind="condition_evaluation", stage_admission_id=stage.permit.admission_id,
+            plan_operation_id="first",
+        )
+        self.assertTrue(control.start_work(readiness.permit).accepted)
+        self.assertTrue(control.request_cancel("cancel-ready").accepted)
+        self.assertTrue(control.acknowledge_cancel("cancel-ready").accepted)
+
+        result = executor.finalize_interrupted(timestamp=now + timedelta(seconds=2))
+
+        self.assertTrue(result.committed, result.rejection_reason)
+        self.assertEqual(record.status, "cancelled")
+        self.assertIsNone(record.follow_up_started_at)
+        self.assertIsNone(record.follow_up_deadline)
+        self.assertEqual(len(record.follow_up_resolutions), 1)
+        resolution = record.follow_up_resolutions[0]
+        self.assertEqual(
+            (resolution.category, resolution.status, resolution.reason),
+            ("readiness", "unknown", "interrupted_without_follow_up"),
+        )
+        self.assertFalse(stream.is_closed)
+        self.assertEqual(control.view().scope, "closed")
+        self.assertTrue(all(item.status == "completed" for item in control.admissions.values()))
+
+    def test_running_invocation_is_finalized_without_opening_follow_up(self):
+        executor, record, control, stream = _context()
+        now = datetime.now(timezone.utc)
+        record.update_operation_result(
+            OperationResult(plan_operation_id="first", execution_status="running"),
+            timestamp=now,
+        )
+        stage = control.admit_stage(
+            admission_id="stage-invoke", work_id="stage-invoke-work", plan_operation_id="first",
+        )
+        invocation = control.admit_child_work(
+            admission_id="invoke-running", work_id="invoke-running-work", work_kind="invocation",
+            stage_admission_id=stage.permit.admission_id, plan_operation_id="first,
+        )
+        self.assertTrue(control.start_work(invocation.permit).accepted)
+        self.assertTrue(control.request_cancel("cancel-running").accepted)
+        self.assertTrue(control.acknowledge_cancel("cancel-running").accepted)
+
+        result = executor.finalize_interrupted(timestamp=now + timedelta(seconds=2))
+
+        self.assertTrue(result.committed, result.rejection_reason)
+        self.assertEqual(record.status, "cancelled")
+        self.assertIsNone(record.follow_up_started_at)
+        self.assertEqual(
+            [(item.category, item.status, item.reason) for item in record.follow_up_resolutions],
+            [
+                ("execution", "indeterminate", "interrupted_without_follow_up"),
+                ("verification", "not_verifiable", "interrupted_without_follow_up"),
+            ],
+        )
+        self.assertEqual(record.operation_results[0].execution_status, "indeterminate")
+        self.assertEqual(record.verification_results[0].status, "not_verifiable")
+        self.assertFalse(stream.is_closed)
+
+
 if __name__ == "__main__":
     unittest.main()
