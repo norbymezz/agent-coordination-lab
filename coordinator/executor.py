@@ -243,6 +243,9 @@ class Executor:
     ) -> ExecutionStatus | None:
         operation_id = definition.operation_id
         plan_operation_id = operation.id
+        if self._interruption_observed():
+            self._block_operation(plan_operation_id)
+            return self._status_from_control_or_rejection(None)
         if self._budget_expired(deadline):
             self._block_operation(plan_operation_id)
             return "timed_out"
