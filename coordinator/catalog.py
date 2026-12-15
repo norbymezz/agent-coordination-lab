@@ -6,8 +6,8 @@ assess the runtime availability of implementations.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 import re
+from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Literal, Mapping
 
