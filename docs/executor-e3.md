@@ -4,7 +4,7 @@
 
 - Design: agreed.
 - ExecutionContext contract: implemented on the E3 branch; local tests have not yet been run.
-- Sequential plan orchestration: pending.
+- Sequential plan orchestration: implemented on this branch; local validation pending.
 - Existing atomic record/control commit and Follow-up behavior: retained; this increment does not replace them.
 
 ## Scope
@@ -43,7 +43,7 @@ executor.execute(
 )
 ```
 
-The Executor is composed with the run's `ExecutionRecord`, `ExecutionControl`, `EventStream`, root admission gate, plan validation/catalog access, `AuthorizationEvaluator`, `ConditionEvaluator`, `Availability`, `Dispatcher`, `VerificationEvaluator`, and implementation `Registry`. Exact constructor composition is an implementation detail to be fixed against the current public contracts before the orchestration is added.
+The Executor is composed with the run's `ExecutionRecord`, `ExecutionControl`, `EventStream`, root admission gate, `AuthorizationEvaluator`, `ConditionEvaluator`, `Availability`, `Dispatcher`, `VerificationEvaluator`, and implementation `Registry`. The existing atomic-only constructor remains compatible: sequential collaborators may be omitted when an instance is used only for atomic commit/follow-up operations, but `execute()` requires all sequential collaborators.
 
 ## Sequential progression
 
