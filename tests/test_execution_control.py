@@ -153,13 +153,13 @@ class WorkAdmissionGateTests(unittest.TestCase):
             admission_id="child-1", work_id="condition-work",
             work_kind="condition_evaluation",
         )
-        self.assertTrue(child_gate.start_child_work(child.permit).accepted)
+        self.assertTrue(self.gate.start_child_work(child.permit).accepted)
         self.assertEqual(self.control.admissions["stage-1"].status, "started")
         self.assertEqual(self.control.admissions["child-1"].status, "started")
         with self.assertRaises(PermissionError):
             child_gate.start_stage(stage.permit)
         with self.assertRaises(PermissionError):
-            self.gate.start_child_work(child.permit)
+            child_gate.start_child_work(child.permit)
 
     def test_stage_gate_cannot_expand_its_allowed_work_scope(self):
         stage = self.gate.admit_stage(
