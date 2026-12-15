@@ -262,7 +262,7 @@ class ExecutorAtomicCommitTests(unittest.TestCase):
         self.assertTrue(executor.begin_follow_up(started_at=started_at, deadline=deadline).committed)
 
         before = stream.snapshot()
-        result = executor.finalize_follow_up(status="timed_out", timestamp=deadline)
+        result = executor.finalize_follow_up(timestamp=deadline)
 
         self.assertTrue(result.committed, result.rejection_reason)
         self.assertTrue(stream.is_closed)
@@ -302,7 +302,7 @@ class ExecutorAtomicCommitTests(unittest.TestCase):
         deadline = started_at + timedelta(seconds=30)
         self.assertTrue(executor.begin_follow_up(started_at=started_at, deadline=deadline).committed)
 
-        result = executor.finalize_follow_up(status="timed_out", timestamp=deadline)
+        result = executor.finalize_follow_up(timestamp=deadline)
 
         self.assertTrue(result.committed, result.rejection_reason)
         self.assertEqual(len(record.follow_up_resolutions), 1)
@@ -328,7 +328,7 @@ class ExecutorAtomicCommitTests(unittest.TestCase):
         self.assertTrue(executor.begin_follow_up(started_at=started_at, deadline=deadline).committed)
         before = stream.snapshot()
 
-        result = executor.finalize_follow_up(status="timed_out", timestamp=deadline - timedelta(seconds=1))
+        result = executor.finalize_follow_up(timestamp=deadline - timedelta(seconds=1))
 
         self.assertFalse(result.committed)
         self.assertEqual(result.rejection_reason, "follow_up_work_pending")
@@ -355,7 +355,7 @@ class ExecutorAtomicCommitTests(unittest.TestCase):
         record.record_verification_result(VerificationResult(plan_operation_id="first", status="verified"))
         self.assertTrue(control.complete_admission(invocation.permit).accepted)
         self.assertTrue(control.complete_admission(stage.permit).accepted)
-        result = executor.finalize_follow_up(status="timed_out", timestamp=started_at + timedelta(seconds=1))
+        result = executor.finalize_follow_up(timestamp=started_at + timedelta(seconds=1))
 
         self.assertTrue(result.committed, result.rejection_reason)
         self.assertTrue(stream.is_closed)
@@ -396,7 +396,7 @@ class ExecutorAtomicCommitTests(unittest.TestCase):
 
         before = stream.snapshot()
         with patch.object(control, "prepare_finalize_follow_up", side_effect=complete_during_preparation):
-            result = executor.finalize_follow_up(status="timed_out", timestamp=deadline)
+            result = executor.finalize_follow_up(timestamp=deadline)
 
         self.assertFalse(result.committed)
         self.assertEqual(result.rejection_reason, "stale_state")
@@ -404,7 +404,7 @@ class ExecutorAtomicCommitTests(unittest.TestCase):
         self.assertNotEqual(before.states["execution_record"], stream.snapshot().states["execution_record"])
         self.assertEqual(record.operation_results[0].execution_status, "succeeded")
         self.assertNotEqual(before.states["execution_control"], stream.snapshot().states["execution_control"])
-        retry = executor.finalize_follow_up(status="timed_out", timestamp=deadline)
+        retry = executor.finalize_follow_up(timestamp=deadline)
         self.assertTrue(retry.committed, retry.rejection_reason)
         self.assertTrue(stream.is_closed)
 
@@ -421,10 +421,10 @@ class ExecutorAtomicCommitTests(unittest.TestCase):
         started_at = record.started_at + timedelta(seconds=5)
         deadline = started_at + timedelta(seconds=30)
         self.assertTrue(executor.begin_follow_up(started_at=started_at, deadline=deadline).committed)
-        first = executor.finalize_follow_up(status="timed_out", timestamp=deadline)
+        first = executor.finalize_follow_up(timestamp=deadline)
         self.assertTrue(first.committed)
 
-        second = executor.finalize_follow_up(status="timed_out", timestamp=deadline)
+        second = executor.finalize_follow_up(timestamp=deadline)
 
         self.assertFalse(second.committed)
         self.assertEqual(second.rejection_reason, "stream_closed")
