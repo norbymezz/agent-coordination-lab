@@ -784,13 +784,71 @@ class ExecutionControl:
                                       work_kind=work_kind, stage_admission_id=stage_admission_id,
                                       plan_operation_id=plan_operation_id)
 
+    def _permit_validation_reason(self, permit: WorkPermit) -> str | None:
+        if not isinstance(permit, WorkPermit):
+            raise TypeError("permit must be a WorkPermit.")
+        if permit.run_id != self._run_id:
+            return "wrong_run"
+        snapshot, state, _ = self._snapshot()
+        admission = state.admissions.get(permit.admission_id)
+        if admission is None or (
+            admission.work_id != permit.work_id
+            or admission.work_kind != permit.work_kind
+            or admission.stage_admission_id != permit.stage_admission_id
+            or admission.plan_operation_id != permit.plan_operation_id
+        ):
+            return "invalid_permit"
+        event_type = "plan_stage_admitted" if admission.work_kind == "stage" else "child_work_admitted"
+        canonical = next((
+            event for event in snapshot.events
+            if event.source == "execution_control"
+            and event.event_type == event_type
+            and event.data.get("payload", {}).get("admission_id") == permit.admission_id
+        ), None)
+        if canonical is None or canonical.sequence != permit.admission_sequence:
+            return "invalid_permit"
+        return None
+
     def prepare_admission_completion(self, permit: WorkPermit) -> PreparationResult:
+        reason = self._permit_validation_reason(permit)
+        if reason is not None:
+            return PreparationResult(rejection_reason=reason)
         return self._prepare("complete_admission", permit)[0]
 
     def complete_admission(self, permit: WorkPermit) -> WorkAdmissionResult:
+        reason = self._permit_validation_reason(permit)
+        if reason is not None:
+            return WorkAdmissionResult(False, reason)
         p, o, n = self._prepare("complete_admission", permit)
         result = self._apply(p, o, n)
         return WorkAdmissionResult(result.accepted, result.reason, event_sequence=result.event_sequence)
+
+    def eligible_follow_up_operations(self) -> tuple[str, ...]:
+        """Return operations with an invocation admission sequenced before interruption."""
+        snapshot, state, events = self._snapshot()
+        if state.state != "interrupted":
+            return ()
+        interruption = next((
+            event.sequence for event in events
+            if event.event_type == "interruption_acknowledged"
+            or (event.event_type == "timeout_occurred"
+                and event.data.get("effective") == "True")
+        ), None)
+        if interruption is None:
+            return ()
+        admitted = []
+        for admission in state.admissions.values():
+            if admission.work_kind != "invocation":
+                continue
+            canonical = next((
+                event for event in snapshot.events
+                if event.source == "execution_control"
+                and event.event_type == "child_work_admitted"
+                and event.data.get("payload", {}).get("admission_id") == admission.admission_id
+            ), None)
+            if canonical is not None and canonical.sequence < interruption:
+                admitted.append((canonical.sequence, admission.plan_operation_id))
+        return tuple(dict.fromkeys(operation_id for _, operation_id in sorted(admitted)))
 
     def prepare_request_cancel(self, request_id: str) -> PreparationResult:
         return self._prepare("request_cancel", request_id)[0]
