@@ -15,6 +15,11 @@ from coordinator.catalog import (
 )
 from coordinator.execution_control import ExecutionControlView
 from coordinator.runtime_context import freeze_runtime_value
+from coordinator.work_admission import (
+    WorkAdmissionRejected,
+    WorkAdmissionRunner,
+    execute_child_work,
+)
 
 PolicyStatus = Literal["permitted", "prohibited", "unknown"]
 ConsentStatus = Literal[
@@ -304,7 +309,8 @@ class AuthorizationEvaluator:
         self._consent_provider = consent_provider
 
     def evaluate(
-        self, request: AuthorizationRequest, timeout_seconds: float
+        self, request: AuthorizationRequest, timeout_seconds: float, *,
+        work_runner: WorkAdmissionRunner | None = None,
     ) -> AuthorizationResult:
         if not isinstance(request, AuthorizationRequest):
             raise TypeError("request must be an AuthorizationRequest.")
@@ -323,7 +329,7 @@ class AuthorizationEvaluator:
                 else control_reason
             )
         else:
-            operation_decision = self._evaluate_operation_policy(request, deadline)
+            operation_decision = self._evaluate_operation_policy(request, deadline, work_runner)
 
         requirement_policy_results: list[
             tuple[AuthorizationRequirement, PolicyDecision]
@@ -334,7 +340,7 @@ class AuthorizationEvaluator:
                 policy = _unknown_policy(control_reason)
             else:
                 policy = self._evaluate_requirement_policy(
-                    request, requirement, deadline
+                    request, requirement, deadline, work_runner
                 )
             requirement_policy_results.append((requirement, policy))
 
@@ -371,7 +377,7 @@ class AuthorizationEvaluator:
                     consent_reason = "consent_provider_unavailable"
                 else:
                     decision = self._request_consent(
-                        request, requirement, deadline
+                        request, requirement, deadline, work_runner
                     )
                     consent_status = decision.status
                     consent_reason = decision.reason_code
@@ -401,18 +407,25 @@ class AuthorizationEvaluator:
         )
 
     def _evaluate_operation_policy(
-        self, request: AuthorizationRequest, deadline: float
+        self, request: AuthorizationRequest, deadline: float,
+        work_runner: WorkAdmissionRunner | None = None,
     ) -> PolicyDecision:
         remaining = _remaining(deadline)
         if remaining <= 0:
             return _unknown_policy("authorization_timeout")
         try:
-            decision = self._policy_provider.evaluate_operation_policy(request, remaining)
+            decision = execute_child_work(
+                work_runner, "authorization_evaluation",
+                f"{request.plan_operation_id}:authorization:operation-policy",
+                lambda: self._policy_provider.evaluate_operation_policy(request, remaining),
+            )
             if not isinstance(decision, PolicyDecision):
                 return _unknown_policy("malformed_operation_policy_result")
             if _remaining(deadline) < 0 and decision.status != "prohibited":
                 return _unknown_policy("authorization_timeout")
             return decision
+        except WorkAdmissionRejected as exc:
+            return _unknown_policy(f"work_admission_{exc.reason}")
         except TimeoutError:
             return _unknown_policy("operation_policy_timeout")
         except Exception:
@@ -423,19 +436,26 @@ class AuthorizationEvaluator:
         request: AuthorizationRequest,
         requirement: AuthorizationRequirement,
         deadline: float,
+        work_runner: WorkAdmissionRunner | None = None,
     ) -> PolicyDecision:
         remaining = _remaining(deadline)
         if remaining <= 0:
             return _unknown_policy("authorization_timeout")
         try:
-            decision = self._policy_provider.evaluate_requirement_policy(
-                request, requirement, remaining
+            decision = execute_child_work(
+                work_runner, "authorization_evaluation",
+                f"{request.plan_operation_id}:authorization:requirement:{requirement.requirement_id}",
+                lambda: self._policy_provider.evaluate_requirement_policy(
+                    request, requirement, remaining
+                ),
             )
             if not isinstance(decision, PolicyDecision):
                 return _unknown_policy("malformed_requirement_policy_result")
             if _remaining(deadline) < 0 and decision.status != "prohibited":
                 return _unknown_policy("authorization_timeout")
             return decision
+        except WorkAdmissionRejected as exc:
+            return _unknown_policy(f"work_admission_{exc.reason}")
         except TimeoutError:
             return _unknown_policy("requirement_policy_timeout")
         except Exception:
@@ -446,19 +466,26 @@ class AuthorizationEvaluator:
         request: AuthorizationRequest,
         requirement: AuthorizationRequirement,
         deadline: float,
+        work_runner: WorkAdmissionRunner | None = None,
     ) -> ConsentDecision:
         remaining = _remaining(deadline)
         if remaining <= 0:
             return ConsentDecision("unknown", "authorization_timeout")
         try:
-            decision = self._consent_provider.request_consent(
-                request, requirement, remaining
+            decision = execute_child_work(
+                work_runner, "consent",
+                f"{request.plan_operation_id}:authorization:consent:{requirement.requirement_id}",
+                lambda: self._consent_provider.request_consent(
+                    request, requirement, remaining
+                ),
             )
             if not isinstance(decision, ConsentDecision):
                 return ConsentDecision("unknown", "malformed_consent_result")
             if _remaining(deadline) < 0:
                 return ConsentDecision("unknown", "consent_timeout")
             return decision
+        except WorkAdmissionRejected as exc:
+            return ConsentDecision("unknown", f"work_admission_{exc.reason}")
         except TimeoutError:
             return ConsentDecision("unknown", "consent_timeout")
         except Exception:
