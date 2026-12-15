@@ -100,7 +100,7 @@ class VerificationEvaluatorTests(unittest.TestCase):
 
     def test_missing_criterion_yields_not_verifiable(self):
         evidence = VerificationEvidence((
-            VerificationObservation("file_exists", "satisfied"),
+            VerificationObservation("file_exists", "satisfied", ("artifact.file_exists",)),
         ))
         result = VerificationEvaluator(Provider(evidence)).evaluate(make_request(), 2.0)
         self.assertEqual(result.status, "not_verifiable")
@@ -109,7 +109,7 @@ class VerificationEvaluatorTests(unittest.TestCase):
     def test_unexpected_criterion_invalidates_response(self):
         evidence = VerificationEvidence((
             VerificationObservation("file_exists", "satisfied"),
-            VerificationObservation("unexpected", "satisfied"),
+            VerificationObservation("unexpected", "satisfied", ("artifact.unexpected",)),
         ))
         result = VerificationEvaluator(Provider(evidence)).evaluate(make_request(), 2.0)
         self.assertEqual(result.status, "not_verifiable")
@@ -186,8 +186,8 @@ class VerificationEvaluatorTests(unittest.TestCase):
     def test_duplicate_provider_observations_are_rejected(self):
         with self.assertRaisesRegex(ValueError, "unique"):
             VerificationEvidence((
-                VerificationObservation("file_exists", "satisfied"),
-                VerificationObservation("file_exists", "satisfied"),
+                VerificationObservation("file_exists", "satisfied", ("artifact.one",)),
+                VerificationObservation("file_exists", "satisfied", ("artifact.two",)),
             ))
 
 
