@@ -82,6 +82,8 @@ class Dispatcher:
         runtime_context: RuntimeContext,
         registry: Registry,
         timeout_seconds: float,
+        *,
+        work_runner: WorkAdmissionRunner | None = None,
     ) -> DispatchResult:
         if not isinstance(operation, OperationDefinition):
             raise TypeError("operation must be an OperationDefinition.")
@@ -150,7 +152,11 @@ class Dispatcher:
             implementation_config=normalized,
         )
         try:
-            response = selected.invoker(request, budget)
+            response = execute_child_work(
+                work_runner, "invocation",
+                f"{plan_operation_id}:invocation:{operation.operation_id}",
+                lambda: selected.invoker(request, budget),
+            )
             if not isinstance(response, InvocationResponse):
                 raise TypeError("Invoker returned an invalid response type.")
             response = InvocationResponse(
@@ -161,6 +167,12 @@ class Dispatcher:
                     sanitize_value(response.error, sensitive)
                     if response.error is not None else None
                 ),
+            )
+        except WorkAdmissionRejected as exc:
+            return DispatchResult(
+                plan_operation_id, operation.operation_id, "failed",
+                implementation_id=selected.implementation_id,
+                reason=f"work_admission_{exc.reason}",
             )
         except Exception as exc:
             code = "invocation_timeout" if isinstance(exc, TimeoutError) else "invocation_error"
