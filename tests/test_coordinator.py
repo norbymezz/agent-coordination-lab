@@ -89,3 +89,142 @@ class CoordinatorWorkflowTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+# General multi-run Coordinator composition tests.
+from datetime import datetime, timezone
+
+from coordinator.coordinator import Coordinator
+from coordinator.execution_context import ExecutionContext
+from coordinator.implementations.registry import Registry
+from coordinator.plan import Plan
+from coordinator.runtime_context import build_runtime_context
+
+
+_COORDINATOR_BASE_TIME = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+
+class _CoordinatorAuthorization:
+    def evaluate(self, *args, **kwargs):
+        raise AssertionError("Evaluator must not run during run creation.")
+
+
+class _CoordinatorConditions:
+    def evaluate(self, *args, **kwargs):
+        raise AssertionError("Evaluator must not run during run creation.")
+
+
+class _CoordinatorVerification:
+    def evaluate(self, *args, **kwargs):
+        raise AssertionError("Evaluator must not run during run creation.")
+
+
+def _multi_run_coordinator(*, run_ids=None, clock=None):
+    identifiers = iter(run_ids or ("run-1", "run-2", "run-3"))
+    return Coordinator(
+        authorization_evaluator=_CoordinatorAuthorization(),
+        condition_evaluator=_CoordinatorConditions(),
+        verification_evaluator=_CoordinatorVerification(),
+        registry=Registry([]),
+        follow_up_duration_seconds=5,
+        max_workers=2,
+        clock=clock or (lambda: _COORDINATOR_BASE_TIME),
+        run_id_factory=lambda: next(identifiers),
+    )
+
+
+def _create_coordinated_run(coordinator, plan_id="plan-1"):
+    return coordinator.create_execution(
+        plan=Plan(plan_id=plan_id, operations=[]),
+        execution_context=ExecutionContext(),
+        runtime_context=build_runtime_context({}, {}),
+        timeout_seconds=30,
+    )
+
+
+class GeneralCoordinatorCompositionTests(unittest.TestCase):
+    def test_create_execution_builds_isolated_pending_run_components(self):
+        coordinator = _multi_run_coordinator()
+        run_id = _create_coordinated_run(coordinator)
+        view = coordinator.get_execution(run_id)
+        entry = coordinator._runs[run_id]
+
+        self.assertEqual(run_id, "run-1")
+        self.assertEqual(view.lifecycle, "created")
+        self.assertIsNone(view.result)
+        self.assertEqual(view.execution.status, "pending")
+        self.assertEqual(view.execution.run_id, run_id)
+        self.assertEqual([event.event_type for event in view.events], ["record_created"])
+        self.assertIs(entry.executor._event_stream, entry.event_stream)
+        self.assertIs(entry.executor._execution_record, entry.execution_record)
+        self.assertIs(entry.executor._execution_control, entry.execution_control)
+        self.assertFalse(entry.event_stream.is_closed)
+
+    def test_each_run_has_distinct_state_and_event_stream(self):
+        coordinator = _multi_run_coordinator()
+        first = _create_coordinated_run(coordinator, "plan-a")
+        second = _create_coordinated_run(coordinator, "plan-b")
+        first_entry = coordinator._runs[first]
+        second_entry = coordinator._runs[second]
+
+        self.assertNotEqual(first, second)
+        self.assertIsNot(first_entry.event_stream, second_entry.event_stream)
+        self.assertIsNot(first_entry.execution_record, second_entry.execution_record)
+        self.assertIsNot(first_entry.execution_control, second_entry.execution_control)
+        self.assertIsNot(first_entry.executor, second_entry.executor)
+        self.assertEqual(first_entry.event_stream.run_id, first)
+        self.assertEqual(second_entry.event_stream.run_id, second)
+
+    def test_get_active_executions_returns_immutable_views(self):
+        coordinator = _multi_run_coordinator()
+        first = _create_coordinated_run(coordinator, "plan-a")
+        second = _create_coordinated_run(coordinator, "plan-b")
+        active = coordinator.get_active_executions()
+
+        self.assertEqual({item.run_id for item in active}, {first, second})
+        with self.assertRaises(AttributeError):
+            active.append(None)
+        with self.assertRaises((AttributeError, TypeError)):
+            active[0].events[0].event_type = "changed"
+
+    def test_duplicate_run_identifier_is_rejected_without_replacing_existing_run(self):
+        coordinator = _multi_run_coordinator(run_ids=("same-id", "same-id"))
+        first = _create_coordinated_run(coordinator)
+        with self.assertRaisesRegex(ValueError, "duplicate identifier"):
+            _create_coordinated_run(coordinator, "plan-second")
+
+        self.assertEqual(coordinator.get_execution(first).execution.plan_id, "plan-1")
+        self.assertEqual(len(coordinator._runs), 1)
+
+    def test_initialization_failure_is_retained_and_queryable(self):
+        calls = 0
+
+        def failing_clock():
+            nonlocal calls
+            calls += 1
+            if calls > 1:
+                raise RuntimeError("internal clock detail")
+            return _COORDINATOR_BASE_TIME
+
+        coordinator = _multi_run_coordinator(clock=failing_clock)
+        run_id = _create_coordinated_run(coordinator)
+        view = coordinator.get_execution(run_id)
+
+        self.assertEqual(view.lifecycle, "finished")
+        self.assertEqual(view.result, "initialization_failed")
+        self.assertEqual(view.failure_code, "run_initialization_failed")
+        self.assertEqual(len(coordinator._runs), 1)
+
+    def test_constructor_rejects_invalid_follow_up_duration_and_worker_count(self):
+        kwargs = dict(
+            authorization_evaluator=_CoordinatorAuthorization(),
+            condition_evaluator=_CoordinatorConditions(),
+            verification_evaluator=_CoordinatorVerification(),
+            registry=Registry([]),
+            follow_up_duration_seconds=5,
+        )
+        with self.assertRaises(ValueError):
+            Coordinator(**{**kwargs, "follow_up_duration_seconds": 0})
+        with self.assertRaises(ValueError):
+            Coordinator(**kwargs, max_workers=0)
