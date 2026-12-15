@@ -595,6 +595,25 @@ class ExecutionControlState:
         object.__setattr__(self, "admissions", MappingProxyType(admissions))
 
 
+@dataclass(frozen=True, slots=True)
+class ExecutionControlSnapshot:
+    """Coherent immutable control state and event history for one run."""
+
+    run_id: str
+    state: ExecutionControlState
+    events: tuple[ControlEvent, ...]
+
+    def __post_init__(self) -> None:
+        _validate_non_empty(self.run_id, "run_id")
+        if not isinstance(self.state, ExecutionControlState):
+            raise TypeError("state must be an ExecutionControlState.")
+        if not isinstance(self.events, tuple) or any(
+            not isinstance(event, ControlEvent) or event.run_id != self.run_id
+            for event in self.events
+        ):
+            raise TypeError("events must be a tuple of ControlEvent values for this run.")
+
+
 class ExecutionControl:
     """Per-run interruption control backed exclusively by EventStream state/history."""
 
@@ -688,6 +707,16 @@ class ExecutionControl:
     @property
     def events(self) -> tuple[ControlEvent, ...]:
         return self._project_events(self._snapshot()[2])
+
+    def snapshot(self) -> ExecutionControlSnapshot:
+        """Return admissions and their canonical event history from one stream snapshot."""
+        _, state, events = self._snapshot()
+        return ExecutionControlSnapshot(
+            run_id=self._run_id,
+            state=state,
+            events=self._project_events(events),
+        )
+
 
     def _draft(self, state: ExecutionControlState) -> _ExecutionControlDraft:
         draft = object.__new__(_ExecutionControlDraft)
