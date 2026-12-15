@@ -318,8 +318,12 @@ class Coordinator:
             entry = self._require_run(run_id)
             if entry.lifecycle != "starting":
                 return
+            try:
+                entry.started_at = self._clock()
+            except Exception:
+                self._finalize_pre_executor_failure(entry)
+                return
             entry.lifecycle = "running"
-            entry.started_at = self._clock()
             executor = entry.executor
         try:
             executor.execute(plan=entry.plan, execution_context=entry.execution_context,
