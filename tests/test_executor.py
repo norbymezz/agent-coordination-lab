@@ -20,6 +20,7 @@ _RECORD_PAYLOADS = {
     "plan_validation_completed": {"valid", "error_count"},
     "execution_started": {"operation_count"},
     "operation_result_updated": {"execution_status"},
+    "follow_up_started": {"deadline"},
 }
 
 
@@ -39,6 +40,7 @@ def _record_contract(event_type):
 
 
 _CONTROL_METADATA = {"request_id", "cause", "timeout_scope", "deadline"}
+_CONTROL_EVENT_TYPES = ("cancellation_requested", "interruption_acknowledged", "timeout_occurred", "plan_stage_admitted", "child_work_admitted", "work_started", "follow_up_started")
 
 
 def _control_contract(event_type):
@@ -49,22 +51,28 @@ def _control_contract(event_type):
         if set(metadata) != _CONTROL_METADATA or not isinstance(payload, Mapping):
             return False
         if event_type == "cancellation_requested":
-            return (
-                isinstance(metadata["request_id"], str)
-                and metadata["request_id"]
-                and all(metadata[key] is None for key in ("cause", "timeout_scope", "deadline"))
-                and not payload
-            )
-        return False
+            return (isinstance(metadata["request_id"], str) and metadata["request_id"]
+                    and all(metadata[key] is None for key in ("cause", "timeout_scope", "deadline")) and not payload)
+        expected = {
+            "interruption_acknowledged": set(), "timeout_occurred": {"effective"},
+            "plan_stage_admitted": {"admission_id", "work_id", "plan_operation_id"},
+            "child_work_admitted": {"admission_id", "work_id", "work_kind", "stage_admission_id", "plan_operation_id"},
+            "work_started": {"admission_id", "work_id", "work_kind"}, "follow_up_started": {"started_at"},
+        }[event_type]
+        if event_type == "interruption_acknowledged":
+            if not metadata["request_id"] or metadata["cause"] != "cancellation": return False
+        elif event_type == "timeout_occurred":
+            if metadata["request_id"] is not None or metadata["cause"] != "timeout" or metadata["timeout_scope"] != "plan" or metadata["deadline"] is None: return False
+        elif event_type == "follow_up_started":
+            if any(metadata[key] is not None for key in ("request_id", "cause", "timeout_scope")) or metadata["deadline"] is None: return False
+        elif event_type not in {"plan_stage_admitted", "child_work_admitted", "work_started"}: return False
+        return set(payload) == expected and all(isinstance(value, str) for value in payload.values())
 
     return EventContract(event_type, 1, frozenset({"execution_control"}), validate)
 
 
 def _context(run_id="run-executor"):
-    contracts = [
-        *(_record_contract(name) for name in _RECORD_PAYLOADS),
-        _control_contract("cancellation_requested"),
-    ]
+    contracts = [*(_record_contract(name) for name in _RECORD_PAYLOADS), *(_control_contract(name) for name in _CONTROL_EVENT_TYPES)]
     stream = EventStream(run_id=run_id, contracts=contracts)
     record_emitter = stream.register_emitter("execution_record")
     control_emitter = stream.register_emitter("execution_control")
@@ -169,6 +177,41 @@ class ExecutorAtomicCommitTests(unittest.TestCase):
         self.assertEqual(control.state, "active")
         self.assertEqual(record.operation_results[0].execution_status, "not_started")
         self.assertEqual(record.operation_results[1].execution_status, "running")
+
+    def test_begin_follow_up_commits_record_and_control_together(self):
+        executor, record, control, stream = _context()
+        record.update_operation_result(OperationResult(plan_operation_id="first", execution_status="running"))
+        stage = control.admit_stage(admission_id="stage-1", work_id="stage-work", plan_operation_id="first")
+        invocation = control.admit_child_work(admission_id="invoke-1", work_id="invoke-work", work_kind="invocation", stage_admission_id=stage.permit.admission_id, plan_operation_id="first")
+        self.assertTrue(control.start_work(invocation.permit).accepted)
+        self.assertTrue(control.acknowledge_timeout(scope="plan", deadline=BASE_TIME + timedelta(minutes=1)).accepted)
+        started_at = BASE_TIME + timedelta(seconds=5)
+        deadline = started_at + timedelta(seconds=30)
+        before = stream.snapshot()
+        result = executor.begin_follow_up(started_at=started_at, deadline=deadline)
+        self.assertTrue(result.committed)
+        self.assertEqual([event.event_type for event in result.events], ["follow_up_started", "follow_up_started"])
+        after = stream.snapshot()
+        self.assertIsNot(before.states["execution_record"], after.states["execution_record"])
+        self.assertIsNot(before.states["execution_control"], after.states["execution_control"])
+        self.assertEqual(after.states["execution_record"].follow_up_started_at, started_at)
+        self.assertEqual(after.states["execution_record"].follow_up_deadline, deadline)
+        self.assertEqual(after.states["execution_control"].follow_up_started_at, started_at)
+        self.assertEqual(after.states["execution_control"].follow_up_deadline, deadline)
+        self.assertEqual(control.view().scope, "post_interruption_follow_up")
+
+    def test_begin_follow_up_rejects_empty_pending_work_without_mutation(self):
+        executor, record, control, stream = _context()
+        control.acknowledge_timeout(scope="plan", deadline=BASE_TIME + timedelta(minutes=1))
+        before = stream.snapshot()
+        result = executor.begin_follow_up(started_at=BASE_TIME + timedelta(seconds=5), deadline=BASE_TIME + timedelta(seconds=35))
+        self.assertFalse(result.committed)
+        self.assertEqual(result.rejection_reason, "no_pending_work")
+        after = stream.snapshot()
+        self.assertIs(before.states["execution_record"], after.states["execution_record"])
+        self.assertIs(before.states["execution_control"], after.states["execution_control"])
+        self.assertEqual(before.events, after.events)
+        self.assertEqual(control.view().scope, "interrupted")
 
     def test_executor_rejects_components_from_different_streams(self):
         executor, record, control, stream = _context()

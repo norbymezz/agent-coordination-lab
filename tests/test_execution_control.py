@@ -44,6 +44,7 @@ _CONTROL_EVENT_TYPES = (
     "interruption_acknowledged", "timeout_occurred",
     "cancellation_no_longer_applicable", "control_closed",
     "plan_stage_admitted", "child_work_admitted", "work_started", "work_admission_completed",
+    "follow_up_started",
 )
 
 
@@ -71,6 +72,9 @@ def _control_contract(event_type):
         elif event_type == "timeout_occurred":
             if metadata["request_id"] is not None or metadata["cause"] != "timeout" or metadata["timeout_scope"] not in {"plan", "operation"} or metadata["deadline"] is None:
                 return False
+        elif event_type == "follow_up_started":
+            if any(metadata[key] is not None for key in ("request_id", "cause", "timeout_scope")) or metadata["deadline"] is None:
+                return False
         elif any(value is not None for value in metadata.values()):
             return False
         if not isinstance(payload, Mapping):
@@ -85,6 +89,7 @@ def _control_contract(event_type):
             },
             "work_started": {"admission_id", "work_id", "work_kind"},
             "work_admission_completed": {"admission_id", "work_id"},
+            "follow_up_started": {"started_at"},
         }.get(event_type, set())
         return set(payload) == expected and all(isinstance(v, str) for v in payload.values())
 
@@ -242,7 +247,7 @@ class ExecutionControlTests(unittest.TestCase):
         self.assertEqual(view.state, "interrupted")
         self.assertEqual(view.interruption_cause, "cancellation")
         self.assertEqual(view.interruption_sequence, 2)
-        self.assertEqual(view.scope, "post_interruption_follow_up")
+        self.assertEqual(view.scope, "interrupted")
         withdrawal = self.control.withdraw_cancel("request-1")
         self.assertFalse(withdrawal.accepted)
         self.assertEqual(withdrawal.reason, "already_acknowledged")

@@ -15,7 +15,7 @@ from coordinator.event_stream import (
 ControlState = Literal["active", "cancellation_pending", "interrupted", "closed"]
 InterruptionCause = Literal["cancellation", "timeout"]
 TimeoutScope = Literal["plan", "operation"]
-WorkScope = Literal["plan_execution", "post_interruption_follow_up", "closed"]
+WorkScope = Literal["plan_execution", "interrupted", "post_interruption_follow_up", "closed"]
 
 
 def _utc_now() -> datetime:
@@ -190,6 +190,8 @@ class _ExecutionControlDraft:
         self._request_status: dict[str, str] = {}
         self._admissions: dict[str, WorkAdmission] = {}
         self._events: list[ControlEvent] = []
+        self._follow_up_started_at: datetime | None = None
+        self._follow_up_deadline: datetime | None = None
         self._scope_closed = False
 
     @property
@@ -438,6 +440,21 @@ class _ExecutionControlDraft:
             event_sequence=event.sequence,
         )
 
+    def start_follow_up(self, *, started_at: datetime, deadline: datetime) -> ControlResult:
+        if self._scope_closed or self._state == "closed":
+            return self._result(accepted=False, reason="already_closed")
+        if self._state != "interrupted":
+            return self._result(accepted=False, reason="interruption_not_acknowledged")
+        _validate_timestamp(started_at, "follow_up_started_at")
+        _validate_timestamp(deadline, "follow_up_deadline")
+        if deadline <= started_at:
+            raise ValueError("follow-up deadline must be later than its start.")
+        if self._follow_up_started_at is not None:
+            return self._result(accepted=False, reason="follow_up_already_started")
+        self._follow_up_started_at, self._follow_up_deadline = started_at, deadline
+        event = self._append_event("follow_up_started", deadline=deadline, data={"started_at": started_at.isoformat()})
+        return self._result(accepted=True, event_sequence=event.sequence)
+
     def close(self) -> ControlResult:
         if self._scope_closed or self._state == "closed":
             return self._result(accepted=False, idempotent=True, reason="already_closed")
@@ -471,7 +488,7 @@ class _ExecutionControlDraft:
         if self._scope_closed or self._state == "closed":
             scope: WorkScope = "closed"
         elif self._state == "interrupted":
-            scope = "post_interruption_follow_up"
+            scope = "post_interruption_follow_up" if self._follow_up_started_at is not None else "interrupted"
         else:
             scope = "plan_execution"
         return ExecutionControlView(
@@ -561,6 +578,8 @@ class ExecutionControlState:
     interruption_deadline: datetime | None = None
     timeout_scope: TimeoutScope | None = None
     admissions: Mapping[str, WorkAdmission] = field(default_factory=dict)
+    follow_up_started_at: datetime | None = None
+    follow_up_deadline: datetime | None = None
 
     def __post_init__(self) -> None:
         if self.state not in {"active", "cancellation_pending", "interrupted", "closed"}:
@@ -575,6 +594,15 @@ class ExecutionControlState:
             _validate_timestamp(self.interruption_deadline, "interruption_deadline")
         if self.timeout_scope not in {None, "plan", "operation"}:
             raise ValueError("Unsupported timeout scope.")
+        if (self.follow_up_started_at is None) != (self.follow_up_deadline is None):
+            raise ValueError("Follow-up start and deadline must be set together.")
+        if self.follow_up_started_at is not None:
+            _validate_timestamp(self.follow_up_started_at, "follow_up_started_at")
+            _validate_timestamp(self.follow_up_deadline, "follow_up_deadline")
+            if self.follow_up_deadline <= self.follow_up_started_at:
+                raise ValueError("Follow-up deadline must be later than its start.")
+            if self.interruption_cause is None:
+                raise ValueError("Follow-up requires an acknowledged interruption.")
         if not isinstance(self.request_status, Mapping):
             raise TypeError("request_status must be a mapping.")
         copied = dict(self.request_status)
@@ -620,7 +648,7 @@ class ExecutionControl:
     _EVENT_TYPES = frozenset({
         "cancellation_requested", "cancellation_withdrawn",
         "interruption_acknowledged", "timeout_occurred",
-        "cancellation_no_longer_applicable", "control_closed",
+        "cancellation_no_longer_applicable", "control_closed", "follow_up_started",
         "plan_stage_admitted", "child_work_admitted", "work_started", "work_admission_completed",
     })
 
@@ -660,8 +688,8 @@ class ExecutionControl:
     def state(self) -> ControlState:
         return self._state_cell.read().state
 
-    def _snapshot(self):
-        snapshot = self._event_stream.snapshot()
+    def _snapshot(self, stream_snapshot=None):
+        snapshot = stream_snapshot or self._event_stream.snapshot()
         if snapshot.run_id != self._run_id:
             raise RuntimeError("ExecutionControl snapshot belongs to another run.")
         state = snapshot.states.get("execution_control")
@@ -708,9 +736,9 @@ class ExecutionControl:
     def events(self) -> tuple[ControlEvent, ...]:
         return self._project_events(self._snapshot()[2])
 
-    def snapshot(self) -> ExecutionControlSnapshot:
-        """Return admissions and their canonical event history from one stream snapshot."""
-        _, state, events = self._snapshot()
+    def snapshot(self, stream_snapshot=None) -> ExecutionControlSnapshot:
+        """Return admissions and canonical events from one supplied or fresh stream snapshot."""
+        _, state, events = self._snapshot(stream_snapshot)
         return ExecutionControlSnapshot(
             run_id=self._run_id,
             state=state,
@@ -729,6 +757,8 @@ class ExecutionControl:
         draft._request_status = dict(state.request_status)
         draft._admissions = dict(state.admissions)
         draft._events = []
+        draft._follow_up_started_at = state.follow_up_started_at
+        draft._follow_up_deadline = state.follow_up_deadline
         draft._scope_closed = state.scope_closed
         return draft
 
@@ -751,6 +781,8 @@ class ExecutionControl:
             interruption_deadline=interruption_deadline,
             timeout_scope=timeout_scope,
             admissions=draft._admissions,
+            follow_up_started_at=draft._follow_up_started_at,
+            follow_up_deadline=draft._follow_up_deadline,
         )
 
     @staticmethod
@@ -823,6 +855,9 @@ class ExecutionControl:
             _token=self._snapshot()[1].admissions[admission_id]._permit_token,
         )
         return WorkAdmissionResult(True, permit=permit, event_sequence=outcome.event_sequence)
+
+    def prepare_start_follow_up(self, *, started_at: datetime, deadline: datetime) -> PreparationResult:
+        return self._prepare("start_follow_up", started_at=started_at, deadline=deadline)[0]
 
     def prepare_stage_admission(self, *, admission_id: str, work_id: str,
                                 plan_operation_id: str) -> PreparationResult:

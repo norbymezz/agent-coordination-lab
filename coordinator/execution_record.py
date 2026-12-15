@@ -12,7 +12,7 @@ from typing import Any, Literal
 from coordinator.plan import Plan
 from coordinator.validator import ValidationIssue, ValidationResult
 from coordinator.event_stream import (
-    EventEmitter, EventSpecification, EventStream, PreparationResult, PreparedTransition,
+    EventEmitter, EventSpecification, EventStream, EventStreamSnapshot, PreparationResult, PreparedTransition,
 )
 
 ExecutionStatus = Literal[
@@ -1153,8 +1153,12 @@ class ExecutionRecord:
     def is_closed(self) -> bool:
         return self._current().finished_at is not None
 
-    def view(self) -> ExecutionRecordView:
-        snapshot = self._event_stream.snapshot()
+    def view(self, stream_snapshot: EventStreamSnapshot | None = None) -> ExecutionRecordView:
+        snapshot = stream_snapshot or self._event_stream.snapshot()
+        if not isinstance(snapshot, EventStreamSnapshot):
+            raise TypeError("stream_snapshot must be an EventStreamSnapshot.")
+        if snapshot.run_id != self._run_id:
+            raise ValueError("EventStream snapshot belongs to another execution run.")
         state = snapshot.states.get("execution_record")
         if not isinstance(state, ExecutionRecordState):
             raise RuntimeError("ExecutionRecord StateCell is missing from EventStream snapshot.")
