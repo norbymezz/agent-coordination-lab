@@ -180,8 +180,8 @@ class ExecutionRecordTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             record.start(other_plan)
         same_id_different_instance = Plan(plan_id=plan.plan_id, operations=plan.operations)
-        with self.assertRaises(ValueError):
-            record.start(same_id_different_instance)
+        record.start(same_id_different_instance)
+        self.assertEqual(record.status, "running")
 
         mutated_plan = valid_plan()
         mutated_record = new_record(
@@ -193,6 +193,24 @@ class ExecutionRecordTests(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             mutated_record.start(mutated_plan)
+
+    def test_prepared_validation_commit_retains_plan_snapshot_for_equivalent_instance(self) -> None:
+        plan = valid_plan()
+        record = new_record(run_id="run-prepared-validation", plan_id=plan.plan_id, created_at=BASE_TIME)
+
+        preparation = record.prepare_record_validation_result(validate_plan(plan))
+        self.assertIsNotNone(preparation.transition)
+        committed = record.event_stream.commit(preparation.transition)
+        self.assertTrue(committed.committed)
+        self.assertIsNotNone(record.state.validated_plan)
+
+        equivalent_plan = Plan(plan_id=plan.plan_id, operations=list(plan.operations))
+        record.start(equivalent_plan, timestamp=BASE_TIME + timedelta(seconds=1))
+        self.assertEqual(record.status, "running")
+        self.assertEqual(
+            [item.plan_operation_id for item in record.operation_results],
+            [operation.id for operation in plan.operations],
+        )
 
     def test_unknown_operation_result_is_rejected(self) -> None:
         record, _ = started_record()
