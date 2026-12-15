@@ -231,6 +231,9 @@ class Executor:
     ) -> ExecutionStatus | None:
         operation_id = definition.operation_id
         plan_operation_id = operation.id
+        if self._budget_expired(deadline):
+            self._block_operation(plan_operation_id)
+            return "timed_out"
         authorization = self._authorization_evaluator.evaluate(
             AuthorizationRequest(
                 plan_operation_id=plan_operation_id, operation_id=operation_id,
