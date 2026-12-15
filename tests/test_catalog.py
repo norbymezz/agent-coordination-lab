@@ -14,6 +14,7 @@ from coordinator.catalog import (
     ParameterDefinition,
     Preconditions,
     ResultSchema,
+    VerificationCriterion,
     VerificationDefinition,
 )
 
@@ -120,8 +121,13 @@ class CatalogModelTests(unittest.TestCase):
                 ImplementationReference("powerpoint_agent_http")
             ],
             verification=VerificationDefinition(
-                criteria=["The presentation contains the expected slide."],
-                evidence=["Independent inspection of the saved PPTX file."],
+                criteria=(
+                    VerificationCriterion(
+                        "slide_content_matches",
+                        "The presentation contains the expected slide.",
+                    ),
+                ),
+                evidence=("Independent inspection of the saved PPTX file.",),
                 scope="The saved presentation artifact.",
             ),
         )
