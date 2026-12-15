@@ -475,7 +475,7 @@ class ExecutorInterruptedFinalizationTests(unittest.TestCase):
         )
         invocation = control.admit_child_work(
             admission_id="invoke-running", work_id="invoke-running-work", work_kind="invocation",
-            stage_admission_id=stage.permit.admission_id, plan_operation_id="first,
+            stage_admission_id=stage.permit.admission_id, plan_operation_id="first",
         )
         self.assertTrue(control.start_work(invocation.permit).accepted)
         self.assertTrue(control.request_cancel("cancel-running").accepted)
