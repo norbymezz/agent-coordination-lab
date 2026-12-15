@@ -111,14 +111,14 @@ class WorkAdmissionGate:
         return self.__control.start_work(permit)
 
     def start_child_work(self, permit: WorkPermit) -> WorkAdmissionResult:
-        if self.__executor or self.__stage_permit is None:
-            raise PermissionError("The Executor gate does not start child work.")
+        if not self.__executor:
+            raise PermissionError("Only the Executor gate can start child work.")
         if (
             not isinstance(permit, WorkPermit)
-            or permit.work_kind not in self.__allowed_kinds
-            or permit.stage_admission_id != self.__stage_permit.admission_id
+            or permit.work_kind not in _ALLOWED_CHILD_KINDS
+            or permit.stage_admission_id is None
         ):
-            raise ValueError("permit does not belong to this stage-scoped gate.")
+            raise ValueError("permit must identify admitted child work.")
         return self.__control.start_work(permit)
 
     def complete_stage(self, permit: WorkPermit) -> WorkAdmissionResult:
