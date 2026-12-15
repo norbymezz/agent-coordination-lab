@@ -203,9 +203,12 @@ def dispatch_operation(
     runtime_context: RuntimeContext,
     registry: Registry,
     timeout_seconds: float,
+    *,
+    work_runner: WorkAdmissionRunner | None = None,
 ) -> DispatchResult:
     """Functional façade for Dispatcher.dispatch."""
     return Dispatcher().dispatch(
         operation, plan_operation_id, availability, parameters,
         runtime_context, registry, timeout_seconds,
+        work_runner=work_runner,
     )
