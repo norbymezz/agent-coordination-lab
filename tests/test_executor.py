@@ -463,6 +463,29 @@ class ExecutorInterruptedFinalizationTests(unittest.TestCase):
         self.assertEqual(control.view().scope, "closed")
         self.assertTrue(all(item.status == "completed" for item in control.admissions.values()))
 
+    def test_no_window_finalization_derives_timed_out_from_control_cause(self):
+        executor, record, control, stream = _context()
+        now = datetime.now(timezone.utc)
+        stage = control.admit_stage(
+            admission_id="stage-timeout", work_id="stage-timeout-work", plan_operation_id="first",
+        )
+        readiness = control.admit_child_work(
+            admission_id="condition-timeout", work_id="condition-timeout-work",
+            work_kind="condition_evaluation", stage_admission_id=stage.permit.admission_id,
+            plan_operation_id="first",
+        )
+        self.assertTrue(control.start_work(readiness.permit).accepted)
+        self.assertTrue(control.acknowledge_timeout(
+            scope="plan", deadline=now + timedelta(seconds=1),
+        ).accepted)
+
+        result = executor.finalize_interrupted(timestamp=now + timedelta(seconds=2))
+
+        self.assertTrue(result.committed, result.rejection_reason)
+        self.assertEqual(record.status, "timed_out")
+        self.assertIsNone(record.follow_up_started_at)
+        self.assertFalse(stream.is_closed)
+
     def test_running_invocation_is_finalized_without_opening_follow_up(self):
         executor, record, control, stream = _context()
         now = datetime.now(timezone.utc)
