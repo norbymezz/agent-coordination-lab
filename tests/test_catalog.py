@@ -134,7 +134,7 @@ class CatalogModelTests(unittest.TestCase):
             definition.authorization_requirements[0].requirement_id,
             "write_output_path",
         )
-        self.assertFalse(definition.authorization_requirements[0].consent_required)
+        self.assertTrue(definition.authorization_requirements[0].consent_required)
         self.assertEqual(len(definition.parameters), 2)
         self.assertEqual(definition.required_capabilities[0], "content_extraction")
         self.assertEqual(definition.implementations[0].implementation_id,
