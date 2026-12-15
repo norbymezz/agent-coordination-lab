@@ -54,7 +54,7 @@ def control_snapshot(admissions=(), started=(), run_id="run-1"):
     )
     return ExecutionControlSnapshot(
         run_id=run_id,
-        state=ExecutionControlState(admissions=ledger),
+        state=ExecutionControlState(state="interrupted", admissions=ledger),
         events=events,
     )
 
@@ -188,6 +188,15 @@ class PendingWorkDetectionTests(unittest.TestCase):
         self.assertEqual(pending.verification[0].admission_id, "verify-adm")
         self.assertEqual(pending.verification[0].admission_status, "admitted")
 
+    def test_detection_requires_acknowledged_interruption(self):
+        active = ExecutionControlSnapshot(
+            run_id="run-1",
+            state=ExecutionControlState(),
+            events=(),
+        )
+        with self.assertRaisesRegex(ValueError, "interruption acknowledgement"):
+            detect_pending_work(active, record_view())
+
     def test_snapshots_from_different_runs_are_rejected(self):
         with self.assertRaisesRegex(ValueError, "different runs"):
             detect_pending_work(control_snapshot(run_id="run-a"), record_view(run_id="run-b"))
@@ -207,7 +216,7 @@ class PendingWorkDetectionTests(unittest.TestCase):
         )
         control = ExecutionControlSnapshot(
             run_id="run-1",
-            state=ExecutionControlState(admissions={"auth-adm": started}),
+            state=ExecutionControlState(state="interrupted", admissions={"auth-adm": started}),
             events=(malformed,),
         )
         with self.assertRaisesRegex(ValueError, "does not match"):
