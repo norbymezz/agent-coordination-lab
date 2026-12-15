@@ -183,6 +183,7 @@ class OperationCatalogTests(unittest.TestCase):
             definition.implementations[0].implementation_id,
             "fixed_http_agent_workflow",
         )
+        self.assertTrue(definition.authorization_requirements[0].consent_required)
 
 
     def test_catalog_identifiers_are_non_empty_and_unique(self) -> None:
