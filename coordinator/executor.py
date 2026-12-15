@@ -114,11 +114,27 @@ class Executor:
             raise RuntimeError("Sequential execution collaborators were not configured.")
 
         validation = validate_plan(plan)
-        self._execution_record.record_validation_result(validation, timestamp=self._clock())
         if not validation.valid:
-            self._close_control_after_validation_failure()
+            record_preparation = self._execution_record.prepare_record_validation_result(
+                validation, timestamp=self._clock(),
+            )
+            control_preparation = self._execution_control.prepare_close()
+            if record_preparation.transition is None:
+                raise RuntimeError(
+                    f"Unable to record plan validation: {record_preparation.rejection_reason}."
+                )
+            if control_preparation.transition is None:
+                raise RuntimeError(
+                    f"Unable to close ExecutionControl: {control_preparation.rejection_reason}."
+                )
+            result = self.commit_prepared(
+                record_transition=record_preparation.transition,
+                control_transition=control_preparation.transition,
+            )
+            if not result.committed:
+                raise RuntimeError(f"Validation-failure commit rejected: {result.rejection_reason}.")
             return self._execution_record.view()
-
+        self._execution_record.record_validation_result(validation, timestamp=self._clock())
         self._execution_record.start(plan, timestamp=self._clock())
         deadline = time.monotonic() + float(timeout_seconds)
         terminal_status: ExecutionStatus = "success"
@@ -367,14 +383,6 @@ class Executor:
         if reason and any(token in reason for token in ("interrupted", "cancellation")):
             return "cancelled"
         return "execution_failed"
-
-    def _close_control_after_validation_failure(self) -> None:
-        preparation = self._execution_control.prepare_close()
-        if preparation.transition is None:
-            raise RuntimeError(f"Unable to close ExecutionControl: {preparation.rejection_reason}.")
-        result = self._event_stream.commit(preparation.transition)
-        if not result.committed:
-            raise RuntimeError(f"Unable to close ExecutionControl: {result.rejection_reason}.")
 
     def _close_execution(self, status: ExecutionStatus) -> CommitResult:
         record_preparation = self._execution_record.prepare_close(status, timestamp=self._clock())
