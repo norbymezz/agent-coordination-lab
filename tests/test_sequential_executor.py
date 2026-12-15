@@ -95,6 +95,7 @@ class _FollowUpProvider:
     def __init__(self, control_holder):
         self.control_holder = control_holder
         self.calls = []
+        self.requests = []
 
     def verify(self, request, timeout_seconds):
         active = [
@@ -104,6 +105,7 @@ class _FollowUpProvider:
         if len(active) != 1 or active[0].status != "started":
             raise AssertionError("Provider must run only after Follow-up admission starts.")
         self.calls.append(request.plan_operation_id)
+        self.requests.append(request)
         return VerificationEvidence(tuple(
             VerificationObservation(
                 criterion_id=item.criterion_id,
@@ -295,6 +297,14 @@ class SequentialExecutorTests(unittest.TestCase):
         self.assertTrue(pending.is_empty)
         self.assertEqual(invocations, ["first"])
         self.assertEqual(provider.calls, ["first"])
+        self.assertEqual(
+            provider.requests[0].context.observations,
+            {"source": "original-observation"},
+        )
+        self.assertEqual(
+            provider.requests[0].context.evidence_sources,
+            {"artifact": "original-source"},
+        )
         self.assertEqual(len(record.verification_results), 1)
         self.assertEqual(record.verification_results[0].status, "verified")
         follow_up_admissions = [
