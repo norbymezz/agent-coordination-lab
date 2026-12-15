@@ -3,8 +3,8 @@
 ## Status
 
 - Design: agreed.
-- ExecutionContext contract: implemented on the E3 branch; local tests have not yet been run.
-- Sequential plan orchestration: implemented on this branch; local validation pending.
+- ExecutionContext contract: implemented and locally validated.
+- Sequential plan orchestration: implemented and locally validated; the user confirmed 353 passing tests.
 - Existing atomic record/control commit and Follow-up behavior: retained; this increment does not replace them.
 
 ## Scope
@@ -61,7 +61,7 @@ For each operation in plan order:
 
 An invocation response of `failed` may still represent partial external effects. It must therefore be verified when dispatch began. If independent verification confirms the expected postconditions, the plan may continue. A verification result of `failed` or `not_verifiable` stops progression.
 
-A dispatch rejected before invocation start must not be verified as though effects had occurred. A result arriving after interruption may be recorded as evidence, but it must not reopen plan progression. If acknowledgement leaves unresolved work (for example, a dispatched operation whose verification has not started), `execute()` returns with the record still running and the control scope interrupted. The Coordinator then decides whether to call the preserved `begin_follow_up()` API and sets the follow-up duration. If no unresolved work remains, Executor closes the record and control scope with the interruption outcome. E3 does not choose the follow-up window or implement multi-run Coordinator policy.
+A dispatch rejected before invocation start must not be verified as though effects had occurred. A result arriving after interruption may be recorded as evidence, but it must not reopen plan progression. If acknowledgement leaves unresolved work (for example, a dispatched operation whose verification has not started), `execute()` returns with the record still running and the control scope interrupted. The Coordinator then decides whether to call the preserved `begin_follow_up()` API and sets the follow-up duration. If no unresolved work remains, Executor closes the record and control scope with the interruption outcome. E3 does not orchestrate Follow-up verification or choose the follow-up window; those responsibilities are specified in [Follow-up E4](follow-up-e4.md).
 
 ## State ownership and closure
 
@@ -69,7 +69,7 @@ A dispatch rejected before invocation start must not be verified as though effec
 - `ExecutionControl` remains the authority for interruption and admission state.
 - `WorkAdmissionRunner` remains the narrow capability supplied to collaborators; collaborators do not receive either gate or `ExecutionControl`.
 - Executor owns sequential progression and the plan-level `ExecutionStatus`. It closes the `ExecutionRecord` after normal execution; when interruption leaves unresolved work, it leaves the record open for Coordinator-owned Follow-up administration.
-- Coordinator maps the closed plan outcome to its separate administrative run result, owns Follow-up duration policy, and closes the EventStream during administrative finalization.
+- Coordinator maps the closed plan outcome to its separate administrative run result and owns Follow-up duration policy. For ordinary completion, it closes the EventStream during administrative finalization after Executor has closed the record/control state. For Follow-up, the existing `finalize_follow_up()` transaction atomically closes record, control scope, and EventStream when Coordinator requests finalization.
 
 Executor must preserve the existing `commit_prepared`, `begin_follow_up`, and `finalize_follow_up` behavior. E3 does not add automatic retries, parallelism, branches, loops, `$ref` resolution, forced cancellation of non-cooperative external calls, or multi-run coordination.
 
@@ -77,6 +77,6 @@ Executor must preserve the existing `commit_prepared`, `begin_follow_up`, and `f
 
 The E3 timeout is a cooperative budget. It can prevent later stages from starting and can constrain the timeout passed to providers, but it cannot forcibly stop a synchronous external call that ignores its timeout contract.
 
-## Validation required
+## Validation
 
-After orchestration is implemented, run the complete test suite and `compileall` locally. E3 is not verified until those commands pass and the sequential behavior, interruption boundaries, invocation/verification distinction, and atomic lifecycle are covered by tests.
+E3 was locally validated on the `feat/sequential-executor-e3` branch: `python -m compileall coordinator tests` completed successfully and the user confirmed **353 tests passed**. `git diff --check` reported no errors and the working tree was clean. Follow-up orchestration remains outside E3 and is specified separately in [Follow-up E4](follow-up-e4.md).
