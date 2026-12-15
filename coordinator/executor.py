@@ -44,9 +44,10 @@ class Executor:
     def __init__(
         self, *, execution_record: ExecutionRecord,
         execution_control: ExecutionControl, event_stream: EventStream,
-        authorization_evaluator: AuthorizationEvaluator,
-        condition_evaluator: ConditionEvaluator,
-        verification_evaluator: VerificationEvaluator, registry: Registry,
+        authorization_evaluator: AuthorizationEvaluator | None = None,
+        condition_evaluator: ConditionEvaluator | None = None,
+        verification_evaluator: VerificationEvaluator | None = None,
+        registry: Registry | None = None,
         availability: Availability | None = None, dispatcher: Dispatcher | None = None,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
@@ -60,13 +61,13 @@ class Executor:
             raise ValueError("ExecutionRecord and ExecutionControl must belong to the supplied EventStream.")
         if execution_record.run_id != execution_control.run_id or execution_record.run_id != event_stream.run_id:
             raise ValueError("Executor components must belong to the same run.")
-        if not callable(getattr(authorization_evaluator, "evaluate", None)):
+        if authorization_evaluator is not None and not callable(getattr(authorization_evaluator, "evaluate", None)):
             raise TypeError("authorization_evaluator must implement evaluate().")
-        if not callable(getattr(condition_evaluator, "evaluate", None)):
+        if condition_evaluator is not None and not callable(getattr(condition_evaluator, "evaluate", None)):
             raise TypeError("condition_evaluator must implement evaluate().")
-        if not callable(getattr(verification_evaluator, "evaluate", None)):
+        if verification_evaluator is not None and not callable(getattr(verification_evaluator, "evaluate", None)):
             raise TypeError("verification_evaluator must implement evaluate().")
-        if not isinstance(registry, Registry):
+        if registry is not None and not isinstance(registry, Registry):
             raise TypeError("registry must be a Registry.")
         if clock is not None and not callable(clock):
             raise TypeError("clock must be callable.")
@@ -106,6 +107,11 @@ class Executor:
             raise ValueError("plan_id does not match the Executor's ExecutionRecord.")
         if self._execution_record.status != "pending":
             raise RuntimeError("Executor.execute() is one-shot and requires a pending record.")
+        if any(item is None for item in (
+            self._authorization_evaluator, self._condition_evaluator,
+            self._verification_evaluator, self._registry,
+        )):
+            raise RuntimeError("Sequential execution collaborators were not configured.")
 
         validation = validate_plan(plan)
         self._execution_record.record_validation_result(validation, timestamp=self._clock())
@@ -337,7 +343,9 @@ class Executor:
             return "cancelled"
         if reason and "timeout" in reason:
             return "timed_out"
-        return "cancelled"
+        if reason and any(token in reason for token in ("interrupted", "cancellation")):
+            return "cancelled"
+        return "execution_failed"
 
     def _close_control_after_validation_failure(self) -> None:
         preparation = self._execution_control.prepare_close()
