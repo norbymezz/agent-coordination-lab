@@ -19,6 +19,11 @@ from coordinator.runtime_context import (
     build_runtime_context_view,
 )
 from coordinator.sanitization import sanitize_text, sensitive_configuration_values
+from coordinator.work_admission import (
+    WorkAdmissionRejected,
+    WorkAdmissionRunner,
+    execute_child_work,
+)
 
 
 AvailabilityStatus = Literal["available", "unavailable", "unknown"]
@@ -132,6 +137,8 @@ class Availability:
         runtime_context: RuntimeContext,
         registry: Registry,
         timeout_seconds: float,
+        *,
+        work_runner: WorkAdmissionRunner | None = None,
     ) -> AvailabilityResult:
         if not isinstance(operation, OperationDefinition):
             raise TypeError("operation must be an OperationDefinition.")
@@ -193,7 +200,11 @@ class Availability:
                 runtime_context, implementation_id, normalized
             )
             try:
-                probe_result = definition.availability_probe(view, remaining)
+                probe_result = execute_child_work(
+                    work_runner, "availability_probe",
+                    f"{plan_operation_id}:availability:{implementation_id}",
+                    lambda: definition.availability_probe(view, remaining),
+                )
                 if not isinstance(probe_result, ProbeResult):
                     raise TypeError("Probe returned an invalid result type.")
                 evidence = tuple(
@@ -205,6 +216,11 @@ class Availability:
                 )
                 assessments.append(CandidateAvailability(
                     implementation_id, probe_result.status, evidence, reason
+                ))
+            except WorkAdmissionRejected as exc:
+                assessments.append(CandidateAvailability(
+                    implementation_id, "unknown",
+                    reason=f"work_admission_{exc.reason}",
                 ))
             except TimeoutError:
                 assessments.append(CandidateAvailability(
