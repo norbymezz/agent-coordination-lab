@@ -76,7 +76,16 @@ class _Verification:
         )
 
 
-def _components(plan, invoker):
+class _FailingVerification:
+    def evaluate(self, request, timeout_seconds, *, work_runner=None):
+        return VerificationResult(
+            plan_operation_id=request.plan_operation_id,
+            status="failed",
+            evidence=("independent-check:failed",),
+        )
+
+
+def _components(plan, invoker, verification=None):
     contracts = [
         EventContract(name, 1, frozenset({"execution_record"}), lambda data: True)
         for name in _RECORD_EVENTS
@@ -104,7 +113,7 @@ def _components(plan, invoker):
         execution_record=record, execution_control=control, event_stream=stream,
         authorization_evaluator=_Authorization(),
         condition_evaluator=_Conditions(),
-        verification_evaluator=_Verification(),
+        verification_evaluator=verification or _Verification(),
         registry=registry,
         clock=lambda: BASE_TIME,
     )
@@ -161,6 +170,46 @@ class SequentialExecutorTests(unittest.TestCase):
         )
         self.assertEqual(control.state, "closed")
         self.assertFalse(stream.snapshot().closed)
+
+    def test_failed_verification_stops_later_operations(self):
+        calls = []
+        plan = Plan(
+            plan_id="plan-sequential",
+            operations=[
+                PlanOperation(
+                    "first", "create_slide_from_text",
+                    {"input_path": "first.txt", "output_path": "first.pptx"},
+                ),
+                PlanOperation(
+                    "second", "create_slide_from_text",
+                    {"input_path": "second.txt", "output_path": "second.pptx"},
+                ),
+            ],
+        )
+        executor, _, _, _ = _components(
+            plan,
+            lambda request, timeout: calls.append(request.plan_operation_id)
+            or InvocationResponse("succeeded"),
+            verification=_FailingVerification(),
+        )
+
+        result = executor.execute(
+            plan=plan,
+            execution_context=ExecutionContext(),
+            runtime_context=build_runtime_context({}, {}),
+            timeout_seconds=30,
+        )
+
+        self.assertEqual(result.status, "verification_failed")
+        self.assertEqual(calls, ["first"])
+        self.assertEqual(
+            [item.execution_status for item in result.operation_results],
+            ["succeeded", "not_started"],
+        )
+        self.assertEqual(
+            [item.status for item in result.verification_results],
+            ["failed"],
+        )
 
     def test_validation_failure_closes_record_and_control_in_one_commit(self):
         plan = Plan(plan_id="plan-sequential", operations=[])
