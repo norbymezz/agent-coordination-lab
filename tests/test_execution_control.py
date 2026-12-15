@@ -497,6 +497,34 @@ class ExecutionControlTests(unittest.TestCase):
         self.assertIs(before.states["execution_control"], after.states["execution_control"])
         self.assertEqual(before.events, after.events)
 
+    def test_stage_admission_loses_atomically_to_prior_cancellation_commit(self):
+        prepared = self.control.prepare_stage_admission(
+            admission_id="stage-1", work_id="stage-work", plan_operation_id="operation-1",
+        )
+        self.assertTrue(self.control.request_cancel("request-1").accepted)
+        rejected = self.control.event_stream.commit(prepared.transition)
+        self.assertFalse(rejected.committed)
+        self.assertEqual(rejected.rejection_reason, "stale_state")
+        self.assertEqual(self.control.state, "cancellation_pending")
+        self.assertEqual(self.control.admissions, {})
+        self.assertEqual([event.event_type for event in self.control.events], ["cancellation_requested"])
+
+    def test_child_admission_loses_atomically_to_interruption_acknowledgement(self):
+        stage = self.control.admit_stage(
+            admission_id="stage-1", work_id="stage-work", plan_operation_id="operation-1",
+        )
+        prepared = self.control.prepare_child_work_admission(
+            admission_id="child-1", work_id="child-work", work_kind="invocation",
+            stage_admission_id=stage.permit.admission_id, plan_operation_id="operation-1",
+        )
+        self.control.request_cancel("request-1")
+        self.control.acknowledge_cancel("request-1")
+        rejected = self.control.event_stream.commit(prepared.transition)
+        self.assertFalse(rejected.committed)
+        self.assertEqual(rejected.rejection_reason, "stale_state")
+        self.assertNotIn("child-1", self.control.admissions)
+        self.assertEqual(self.control.state, "interrupted")
+
     def test_prepared_admission_is_pure_and_stale_commit_is_rejected(self):
         prepared = self.control.prepare_stage_admission(
             admission_id="stage-1", work_id="stage-work", plan_operation_id="operation-1",
