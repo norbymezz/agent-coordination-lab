@@ -75,7 +75,7 @@ class WorkAdmissionGate:
         if self.__control.state not in {"active", "cancellation_pending"}:
             raise ValueError("A stage gate cannot be issued after interruption or closure.")
         admission = self.__control.admissions[permit.admission_id]
-        if admission.work_kind != "stage" or admission.status != "admitted":
+        if admission.work_kind != "stage" or admission.status not in {"admitted", "started"}:
             raise ValueError("permit must identify an active plan-stage admission.")
         kinds = frozenset(allowed_work_kinds)
         if not kinds or not kinds.issubset(_ALLOWED_CHILD_KINDS):
@@ -102,6 +102,24 @@ class WorkAdmissionGate:
             stage_admission_id=self.__stage_permit.admission_id,
             plan_operation_id=self.__stage_permit.plan_operation_id,
         )
+
+    def start_stage(self, permit: WorkPermit) -> WorkAdmissionResult:
+        if not self.__executor:
+            raise PermissionError("A stage-scoped gate cannot start a plan stage.")
+        if not isinstance(permit, WorkPermit) or permit.work_kind != "stage":
+            raise ValueError("permit must identify a plan-stage admission.")
+        return self.__control.start_work(permit)
+
+    def start_child_work(self, permit: WorkPermit) -> WorkAdmissionResult:
+        if self.__executor or self.__stage_permit is None:
+            raise PermissionError("The Executor gate does not start child work.")
+        if (
+            not isinstance(permit, WorkPermit)
+            or permit.work_kind not in self.__allowed_kinds
+            or permit.stage_admission_id != self.__stage_permit.admission_id
+        ):
+            raise ValueError("permit does not belong to this stage-scoped gate.")
+        return self.__control.start_work(permit)
 
     def complete_stage(self, permit: WorkPermit) -> WorkAdmissionResult:
         if not self.__executor:
