@@ -141,6 +141,26 @@ class WorkAdmissionGateTests(unittest.TestCase):
                 admission_id="child-2", work_id="other-child", work_kind="invocation",
             )
 
+    def test_gates_start_only_work_within_their_capability(self):
+        stage = self.gate.admit_stage(
+            admission_id="stage-1", work_id="stage-work", plan_operation_id="operation-1",
+        )
+        self.assertTrue(self.gate.start_stage(stage.permit).accepted)
+        child_gate = self.gate.scope_stage(
+            stage.permit, allowed_work_kinds={"condition_evaluation"},
+        )
+        child = child_gate.admit_child_work(
+            admission_id="child-1", work_id="condition-work",
+            work_kind="condition_evaluation",
+        )
+        self.assertTrue(child_gate.start_child_work(child.permit).accepted)
+        self.assertEqual(self.control.admissions["stage-1"].status, "started")
+        self.assertEqual(self.control.admissions["child-1"].status, "started")
+        with self.assertRaises(PermissionError):
+            child_gate.start_stage(stage.permit)
+        with self.assertRaises(PermissionError):
+            self.gate.start_child_work(child.permit)
+
     def test_stage_gate_cannot_expand_its_allowed_work_scope(self):
         stage = self.gate.admit_stage(
             admission_id="stage-1", work_id="stage-work", plan_operation_id="operation-1",
