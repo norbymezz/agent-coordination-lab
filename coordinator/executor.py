@@ -471,6 +471,21 @@ class Executor:
             self._execution_record.view(snapshot),
         )
 
+    def eligible_follow_up_verifications(self):
+        """Return terminal verification obligations from one coherent snapshot."""
+        pending = self.pending_work()
+        snapshot = self._event_stream.snapshot()
+        record_view = self._execution_record.view(snapshot)
+        terminal = {
+            item.plan_operation_id
+            for item in record_view.operation_results
+            if item.execution_status in {"succeeded", "failed", "indeterminate"}
+        }
+        return tuple(
+            item for item in pending.verification
+            if item.plan_operation_id in terminal
+        )
+
     def process_follow_up_verifications(self):
         """Process currently eligible verification obligations without resuming the plan."""
         from coordinator.pending_work import detect_pending_work
@@ -574,10 +589,8 @@ class Executor:
             self._execution_record.view(final_snapshot),
         )
 
-    def finalize_follow_up(
-        self, *, status: ExecutionStatus, timestamp: datetime,
-    ) -> CommitResult:
-        """Resolve expired obligations (if any) and atomically close record, control, and stream."""
+    def finalize_follow_up(self, *, timestamp: datetime) -> CommitResult:
+        """Resolve Follow-up obligations and atomically close record, control, and stream."""
         from coordinator.follow_up import FollowUpResolution
         from coordinator.pending_work import detect_pending_work
         snapshot = self._event_stream.snapshot()
@@ -603,6 +616,10 @@ class Executor:
             return CommitResult(False, rejection_reason="invalid_timestamp")
         pending = detect_pending_work(control_snapshot, record_view)
         expired = timestamp >= control_state.follow_up_deadline
+        status: ExecutionStatus = (
+            "cancelled" if control_state.interruption_cause == "cancellation"
+            else "timed_out"
+        )
         if pending.items and not expired:
             return CommitResult(False, rejection_reason="follow_up_work_pending")
         resolutions = tuple(
@@ -618,6 +635,7 @@ class Executor:
                 finalized_at=timestamp,
                 admission_id=item.admission_id,
                 work_id=item.work_id,
+                reason="follow_up_deadline_expired",
             )
             for item in pending.items
         )
@@ -639,6 +657,75 @@ class Executor:
         ):
             return CommitResult(False, rejection_reason="stale_state")
         return self._event_stream.commit_and_close(record_transition, control_transition)
+
+    def finalize_interrupted(self, *, timestamp: datetime) -> CommitResult:
+        """Resolve pending obligations and close record/control without Follow-up scope."""
+        from coordinator.follow_up import FollowUpResolution
+        from coordinator.pending_work import detect_pending_work
+
+        snapshot = self._event_stream.snapshot()
+        if snapshot.closed:
+            return CommitResult(False, rejection_reason="stream_closed")
+        control_snapshot = self._execution_control.snapshot(snapshot)
+        record_view = self._execution_record.view(snapshot)
+        control_state = control_snapshot.state
+        if (
+            control_state.state != "interrupted"
+            or control_state.scope_closed
+            or control_state.follow_up_started_at is not None
+            or control_state.follow_up_deadline is not None
+        ):
+            return CommitResult(False, rejection_reason="interrupted_without_follow_up_not_applicable")
+        if record_view.finished_at is not None:
+            return CommitResult(False, rejection_reason="execution_record_closed")
+        if not isinstance(timestamp, datetime) or timestamp.tzinfo is None or timestamp.utcoffset() is None:
+            return CommitResult(False, rejection_reason="invalid_timestamp")
+        if record_view.started_at is not None and timestamp < record_view.started_at:
+            return CommitResult(False, rejection_reason="invalid_timestamp")
+
+        pending = detect_pending_work(control_snapshot, record_view)
+        resolutions = tuple(
+            FollowUpResolution(
+                category=item.category,
+                plan_operation_id=item.plan_operation_id,
+                work_kind=item.work_kind,
+                status={
+                    "readiness": "unknown",
+                    "execution": "indeterminate",
+                    "verification": "not_verifiable",
+                }[item.category],
+                finalized_at=timestamp,
+                admission_id=item.admission_id,
+                work_id=item.work_id,
+                reason="interrupted_without_follow_up",
+            )
+            for item in pending.items
+        )
+        status: ExecutionStatus = (
+            "cancelled" if control_state.interruption_cause == "cancellation"
+            else "timed_out"
+        )
+        record_preparation = self._execution_record.prepare_finalize_interrupted(
+            resolutions, status, timestamp=timestamp,
+        )
+        control_preparation = self._execution_control.prepare_finalize_interrupted(
+            timestamp=timestamp,
+        )
+        if record_preparation.transition is None:
+            return CommitResult(False, rejection_reason=record_preparation.rejection_reason)
+        if control_preparation.transition is None:
+            return CommitResult(False, rejection_reason=control_preparation.rejection_reason)
+        record_transition = record_preparation.transition
+        control_transition = control_preparation.transition
+        if (
+            record_transition.expected_state is not snapshot.states.get("execution_record")
+            or control_transition.expected_state is not snapshot.states.get("execution_control")
+        ):
+            return CommitResult(False, rejection_reason="stale_state")
+        return self.commit_prepared(
+            record_transition=record_transition,
+            control_transition=control_transition,
+        )
 
     def commit_prepared(self, *, record_transition, control_transition) -> CommitResult:
         """Atomically commit one prepared transition from each state owner."""
