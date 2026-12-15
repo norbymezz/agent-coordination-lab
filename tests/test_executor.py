@@ -185,7 +185,7 @@ class ExecutorAtomicCommitTests(unittest.TestCase):
         invocation = control.admit_child_work(admission_id="invoke-1", work_id="invoke-work", work_kind="invocation", stage_admission_id=stage.permit.admission_id, plan_operation_id="first")
         self.assertTrue(control.start_work(invocation.permit).accepted)
         self.assertTrue(control.acknowledge_timeout(scope="plan", deadline=BASE_TIME + timedelta(minutes=1)).accepted)
-        started_at = BASE_TIME + timedelta(seconds=5)
+        started_at = record.started_at + timedelta(seconds=5)
         deadline = started_at + timedelta(seconds=30)
         before = stream.snapshot()
         result = executor.begin_follow_up(started_at=started_at, deadline=deadline)
