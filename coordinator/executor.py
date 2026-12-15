@@ -473,9 +473,12 @@ class Executor:
 
     def eligible_follow_up_verifications(self):
         """Return terminal verification obligations from one coherent snapshot."""
-        pending = self.pending_work()
+        from coordinator.pending_work import detect_pending_work
+
         snapshot = self._event_stream.snapshot()
+        control_snapshot = self._execution_control.snapshot(snapshot)
         record_view = self._execution_record.view(snapshot)
+        pending = detect_pending_work(control_snapshot, record_view)
         terminal = {
             item.plan_operation_id
             for item in record_view.operation_results
