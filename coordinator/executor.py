@@ -20,6 +20,10 @@ from coordinator.conditions import (
 from coordinator.dispatcher import Dispatcher
 from coordinator.event_stream import CommitResult, EventStream
 from coordinator.execution_context import ExecutionContext
+from coordinator.follow_up_admission import (
+    create_follow_up_admission_gate,
+    create_follow_up_verification_runner,
+)
 from coordinator.execution_control import ExecutionControl
 from coordinator.execution_record import (
     ExecutionRecord, ExecutionStatus, OperationResult,
@@ -82,6 +86,7 @@ class Executor:
         self._registry = registry
         self._clock = clock or (lambda: datetime.now(timezone.utc))
         self._root_gate: WorkAdmissionGate = create_executor_admission_gate(execution_control)
+        self._follow_up_inputs: tuple[Plan, ExecutionContext, RuntimeContext] | None = None
 
     def view(self):
         """Expose the read-only control view required by evaluator requests."""
@@ -134,6 +139,7 @@ class Executor:
             if not result.committed:
                 raise RuntimeError(f"Validation-failure commit rejected: {result.rejection_reason}.")
             return self._execution_record.view()
+        self._follow_up_inputs = (plan, execution_context, runtime_context)
         self._execution_record.record_validation_result(validation, timestamp=self._clock())
         self._execution_record.start(plan, timestamp=self._clock())
         deadline = time.monotonic() + float(timeout_seconds)
@@ -454,6 +460,118 @@ class Executor:
         return self.commit_prepared(
             record_transition=record_transition,
             control_transition=control_transition,
+        )
+
+    def pending_work(self):
+        """Return pending obligations derived from one coherent run snapshot."""
+        from coordinator.pending_work import detect_pending_work
+        snapshot = self._event_stream.snapshot()
+        return detect_pending_work(
+            self._execution_control.snapshot(snapshot),
+            self._execution_record.view(snapshot),
+        )
+
+    def process_follow_up_verifications(self):
+        """Process currently eligible verification obligations without resuming the plan."""
+        from coordinator.pending_work import detect_pending_work
+
+        if self._follow_up_inputs is None:
+            raise RuntimeError("The original validated execution inputs are unavailable.")
+        if self._verification_evaluator is None:
+            raise RuntimeError("VerificationEvaluator was not configured.")
+
+        plan, execution_context, _runtime_context = self._follow_up_inputs
+        plan_operations = {item.id: item for item in plan.operations}
+        gate = create_follow_up_admission_gate(
+            self._execution_control, self._execution_record,
+        )
+
+        # Re-read the authoritative snapshot before each obligation. This avoids
+        # acting on an obligation resolved by another committed transition.
+        initial_snapshot = self._event_stream.snapshot()
+        initial_control = self._execution_control.snapshot(initial_snapshot)
+        initial_record = self._execution_record.view(initial_snapshot)
+        if (
+            initial_control.state.state != "interrupted"
+            or initial_control.state.scope_closed
+            or initial_control.state.follow_up_started_at is None
+            or initial_control.state.follow_up_deadline is None
+            or initial_record.follow_up_started_at != initial_control.state.follow_up_started_at
+            or initial_record.follow_up_deadline != initial_control.state.follow_up_deadline
+        ):
+            raise RuntimeError("An active, matching Follow-up window is required.")
+
+        pending = detect_pending_work(initial_control, initial_record)
+        for item in pending.verification:
+            snapshot = self._event_stream.snapshot()
+            control_snapshot = self._execution_control.snapshot(snapshot)
+            record_view = self._execution_record.view(snapshot)
+            current = detect_pending_work(control_snapshot, record_view)
+            if not any(
+                candidate.category == "verification"
+                and candidate.plan_operation_id == item.plan_operation_id
+                for candidate in current.items
+            ):
+                continue
+
+            operation_result = next(
+                (
+                    result for result in record_view.operation_results
+                    if result.plan_operation_id == item.plan_operation_id
+                ),
+                None,
+            )
+            if operation_result is None or operation_result.execution_status not in {
+                "succeeded", "failed", "indeterminate",
+            }:
+                # A still-running invocation is not eligible for verification.
+                # A later Coordinator pass may revisit it after its outcome is recorded.
+                continue
+
+            plan_operation = plan_operations.get(item.plan_operation_id)
+            if plan_operation is None:
+                raise RuntimeError("Pending verification does not belong to the original plan.")
+            definition = get_operation_definition(plan_operation.operation)
+            if definition is None:
+                raise RuntimeError("The original validated operation is no longer in the catalog.")
+
+            now = self._clock()
+            remaining = (control_snapshot.state.follow_up_deadline - now).total_seconds()
+            if remaining <= 0:
+                break
+
+            runner = create_follow_up_verification_runner(
+                gate, plan_operation_id=item.plan_operation_id,
+            )
+            verification = self._verification_evaluator.evaluate(
+                VerificationRequest(
+                    plan_operation_id=item.plan_operation_id,
+                    operation_id=definition.operation_id,
+                    resolved_parameters=plan_operation.parameters,
+                    verification=definition.verification,
+                    effects=VerificationEffectsView(
+                        state_changes=tuple(definition.effects.state_changes),
+                        resource_changes=tuple(definition.effects.resource_changes),
+                        external_effects=tuple(definition.effects.external_effects),
+                    ),
+                    operation_result=operation_result,
+                    context=VerificationContextView(
+                        observations=execution_context.observations,
+                        evidence_sources=execution_context.evidence_sources,
+                    ),
+                    control_view_provider=self,
+                ),
+                remaining,
+                work_runner=runner,
+            )
+            self._execution_record.record_verification_result(
+                verification, timestamp=self._clock(),
+            )
+
+        final_snapshot = self._event_stream.snapshot()
+        return detect_pending_work(
+            self._execution_control.snapshot(final_snapshot),
+            self._execution_record.view(final_snapshot),
         )
 
     def finalize_follow_up(
