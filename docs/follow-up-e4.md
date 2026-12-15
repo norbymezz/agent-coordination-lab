@@ -4,7 +4,10 @@
 
 - Conceptual scope: approved for this increment.
 - Existing interruption, pending-work, follow-up admission, deadline, and atomic-finalization primitives: implemented and retained from earlier increments.
+- Restricted `FollowUpVerificationRunner`: implemented; it uses `FollowUpAdmissionGate` to admit, effectively start, invoke, and complete one verification callback.
+- `VerificationEvaluator`: accepts the shared narrow runner protocol, so normal and Follow-up work use the same evaluator without exposing admission gates to providers.
 - Coordinator integration and end-to-end lifecycle: design specified here; implementation pending.
+- The new runner tests are added but have not yet been executed locally.
 - Local verification of the E3 branch: completed by the user with 353 passing tests.
 
 ## Purpose
@@ -93,7 +96,7 @@ For normal completion or interruption with no pending obligations, Executor clos
 
 ## Verification execution boundary
 
-The existing VerificationEvaluator accepts an Executor-owned WorkAdmissionRunner for normal execution. Follow-up uses a different capability with narrower authority. E4 must provide a restricted verification-work adapter or an equivalent explicitly typed contract so the evaluator can execute one verification callback through FollowUpAdmissionGate without exposing the gate or ExecutionControl to the provider.
+The existing VerificationEvaluator accepts a narrow `VerificationWorkRunner` protocol. Normal execution supplies the Executor-owned `WorkAdmissionRunner`; Follow-up supplies the operation-bound `FollowUpVerificationRunner`, implemented in `coordinator/follow_up_admission.py`. The adapter executes one callback through `FollowUpAdmissionGate` without exposing the gate or ExecutionControl to the provider.
 
 The adapter must enforce this sequence:
 
@@ -103,7 +106,7 @@ The adapter must enforce this sequence:
 4. Complete the same permit on every callback exit path.
 5. Translate admission, start, completion, timeout, and provider failures into the existing fail-closed verification result contract.
 
-No ordinary WorkAdmissionRunner or normal stage gate may be reused to bypass the follow-up restrictions.
+No ordinary stage gate may be reused to bypass the follow-up restrictions. The ordinary `WorkAdmissionRunner` remains valid only for plan-execution scope; Follow-up uses its dedicated adapter.
 
 ## Administrative result
 
