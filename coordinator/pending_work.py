@@ -85,6 +85,10 @@ def detect_pending_work(
         raise TypeError("record must be an ExecutionRecordView.")
     if control.run_id != record.run_id:
         raise ValueError("Control and execution record snapshots belong to different runs.")
+    if control.state.state != "interrupted":
+        raise ValueError("Pending work can only be detected after interruption acknowledgement.")
+    if control.state.scope_closed or record.finished_at is not None:
+        return PendingWorkSnapshot(run_id=control.run_id, items=())
 
     admissions = control.state.admissions
     starts: dict[str, int] = {}
