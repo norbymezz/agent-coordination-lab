@@ -376,11 +376,17 @@ class Coordinator:
             eligible = executor.eligible_follow_up_verifications()
             if not eligible:
                 finalized = executor.finalize_interrupted(timestamp=self._clock())
-                if not finalized.committed:
+                if finalized.committed:
+                    with self._lock:
+                        self._finish_from_record(entry)
+                    return
+                if finalized.rejection_reason != "eligible_verification_pending":
                     raise RuntimeError(finalized.rejection_reason or "interrupted_finalization_rejected")
-                with self._lock:
-                    self._finish_from_record(entry)
-                return
+                # The Executor's fresh snapshot found a newly eligible outcome;
+                # re-enter the Follow-up decision from that authoritative state.
+                eligible = executor.eligible_follow_up_verifications()
+                if not eligible:
+                    raise RuntimeError("follow_up_eligibility_changed")
 
             started_at = self._clock()
             deadline = started_at + timedelta(seconds=self._follow_up_duration_seconds)
@@ -389,11 +395,13 @@ class Coordinator:
                 eligible = executor.eligible_follow_up_verifications()
                 if not eligible:
                     finalized = executor.finalize_interrupted(timestamp=self._clock())
-                    if not finalized.committed:
-                        raise RuntimeError(finalized.rejection_reason or "interrupted_finalization_rejected")
-                    with self._lock:
-                        self._finish_from_record(entry)
-                    return
+                    if finalized.committed:
+                        with self._lock:
+                            self._finish_from_record(entry)
+                        return
+                    if finalized.rejection_reason == "eligible_verification_pending":
+                        continue
+                    raise RuntimeError(finalized.rejection_reason or "interrupted_finalization_rejected")
                 started = executor.begin_follow_up(started_at=started_at, deadline=deadline)
                 if started.committed:
                     break
