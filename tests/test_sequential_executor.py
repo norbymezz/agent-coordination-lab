@@ -92,13 +92,13 @@ class _FailingVerification:
 
 
 class _FollowUpProvider:
-    def __init__(self, control):
-        self.control = control
+    def __init__(self, control_holder):
+        self.control_holder = control_holder
         self.calls = []
 
     def verify(self, request, timeout_seconds):
         active = [
-            item for item in self.control.admissions.values()
+            item for item in self.control_holder["control"].admissions.values()
             if item.follow_up and item.plan_operation_id == request.plan_operation_id
         ]
         if len(active) != 1 or active[0].status != "started":
@@ -114,7 +114,7 @@ class _FollowUpProvider:
         ))
 
 
-def _components(plan, invoker, verification=None):
+def _components(plan, invoker, verification=None, verification_provider=None):
     contracts = [
         EventContract(name, 1, frozenset({"execution_record"}), lambda data: True)
         for name in _RECORD_EVENTS
@@ -143,7 +143,10 @@ def _components(plan, invoker, verification=None):
         execution_record=record, execution_control=control, event_stream=stream,
         authorization_evaluator=_Authorization(),
         condition_evaluator=_Conditions(),
-        verification_evaluator=verification or _Verification(),
+        verification_evaluator=(
+            VerificationEvaluator(verification_provider)
+            if verification_provider is not None else verification or _Verification()
+        ),
         registry=registry,
         clock=lambda: BASE_TIME,
     )
@@ -263,12 +266,11 @@ class SequentialExecutorTests(unittest.TestCase):
 
         # Construct the run first so the provider can assert the effective
         # Follow-up admission state at the exact provider-call boundary.
+        provider = _FollowUpProvider(control_holder)
         executor, record, control, _ = _components(
-            plan, invoker, verification=_Verification(),
+            plan, invoker, verification_provider=provider,
         )
         control_holder["control"] = control
-        provider = _FollowUpProvider(control)
-        executor._verification_evaluator = VerificationEvaluator(provider)
 
         result = executor.execute(
             plan=plan,
