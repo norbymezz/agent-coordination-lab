@@ -330,11 +330,15 @@ class Coordinator:
                              runtime_context=entry.runtime_context, timeout_seconds=entry.timeout_seconds)
         except Exception:
             with self._lock:
-                if entry.execution_record is not None and entry.execution_record.state.finished_at is None:
-                    status = "initialization_failed" if entry.execution_record.status == "pending" else "execution_failed"
-                    self._close_failed_run(entry, status, "executor_execution_failed")
-                else:
+                if entry.execution_record is not None and entry.execution_record.status == "pending":
+                    self._finalize_pre_executor_failure(entry)
+                elif entry.execution_record is not None and entry.execution_record.state.finished_at is not None:
                     self._finish_from_record(entry)
+                else:
+                    # Executor owns technical record mutation. Preserve the open
+                    # record for diagnosis rather than rewriting its status here.
+                    entry.lifecycle = "finalizing"
+                    entry.failure_code = "executor_execution_failed"
             return
         with self._lock:
             self._finish_from_record(entry)
