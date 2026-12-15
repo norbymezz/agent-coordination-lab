@@ -3,8 +3,12 @@
 import unittest
 from datetime import datetime, timedelta, timezone
 
-from coordinator.follow_up_admission import create_follow_up_admission_gate
+from coordinator.follow_up_admission import (
+    create_follow_up_admission_gate,
+    create_follow_up_verification_runner,
+)
 from coordinator.execution_record import OperationResult
+from coordinator.work_admission import WorkAdmissionRejected
 from tests.test_executor import _context
 
 
@@ -158,6 +162,72 @@ class FollowUpAdmissionGateTests(unittest.TestCase):
         )
         self.assertFalse(rejected.accepted)
         self.assertEqual(rejected.reason, "operation_not_dispatched_before_interruption")
+
+
+    def test_follow_up_runner_starts_before_callback_and_completes_admission(self):
+        self._finish_execution()
+        runner = create_follow_up_verification_runner(
+            self.gate, plan_operation_id="first",
+        )
+        observed = []
+
+        def callback():
+            active = [
+                item for item in self.control.admissions.values()
+                if item.follow_up
+            ]
+            self.assertEqual(len(active), 1)
+            self.assertEqual(active[0].status, "started")
+            observed.append(active[0].work_id)
+            return "verified-evidence"
+
+        result = runner.run("verification", "verify-work", callback)
+        self.assertEqual(result, "verified-evidence")
+        self.assertEqual(observed, ["verify-work"])
+        completed = [
+            item for item in self.control.admissions.values()
+            if item.follow_up
+        ]
+        self.assertEqual(completed[0].status, "completed")
+
+    def test_follow_up_runner_completes_admission_when_callback_raises(self):
+        self._finish_execution()
+        runner = create_follow_up_verification_runner(
+            self.gate, plan_operation_id="first",
+        )
+
+        def callback():
+            raise RuntimeError("provider failed")
+
+        with self.assertRaisesRegex(RuntimeError, "provider failed"):
+            runner.run("verification", "verify-work", callback)
+        completed = [
+            item for item in self.control.admissions.values()
+            if item.follow_up
+        ]
+        self.assertEqual(len(completed), 1)
+        self.assertEqual(completed[0].status, "completed")
+
+    def test_follow_up_runner_cannot_run_non_verification_work(self):
+        self._finish_execution()
+        runner = create_follow_up_verification_runner(
+            self.gate, plan_operation_id="first",
+        )
+        called = []
+        with self.assertRaisesRegex(WorkAdmissionRejected, "not_permitted"):
+            runner.run("invocation", "new-invocation", lambda: called.append(True))
+        self.assertEqual(called, [])
+
+    def test_follow_up_runner_rejects_duplicate_verification(self):
+        self._finish_execution()
+        runner = create_follow_up_verification_runner(
+            self.gate, plan_operation_id="first",
+        )
+        self.assertEqual(runner.run("verification", "verify-work", lambda: "ok"), "ok")
+        called = []
+        with self.assertRaises(WorkAdmissionRejected):
+            runner.run("verification", "verify-work-2", lambda: called.append(True))
+        self.assertEqual(called, [])
 
 
 if __name__ == "__main__":
