@@ -157,6 +157,31 @@ class PendingWorkDetectionTests(unittest.TestCase):
                 record_view(operations=(operation,)),
             )
 
+    def test_ambiguous_started_invocations_are_rejected(self):
+        first = admission("invoke-a", "invoke-work-a", "invocation")
+        second = admission("invoke-b", "invoke-work-b", "invocation")
+        operation = OperationResult("op-1", execution_status="running")
+        with self.assertRaisesRegex(ValueError, "exactly one correlatable"):
+            detect_pending_work(
+                control_snapshot((first, second), (first, second)),
+                record_view(operations=(operation,)),
+            )
+
+    def test_closed_control_scope_returns_no_pending_work(self):
+        closed = ExecutionControlSnapshot(
+            run_id="run-1",
+            state=ExecutionControlState(
+                state="interrupted",
+                scope_closed=True,
+            ),
+            events=(),
+        )
+        pending = detect_pending_work(
+            closed,
+            record_view(operations=(OperationResult("op-1", execution_status="succeeded"),)),
+        )
+        self.assertTrue(pending.is_empty)
+
     def test_terminal_dispatch_remains_verification_pending_without_verdict(self):
         operation = OperationResult("op-1", execution_status="indeterminate")
         pending = detect_pending_work(
