@@ -223,11 +223,16 @@ def _validate_reason_code(value: str | None) -> None:
         raise ValueError("reason_code must be a non-empty trimmed string or None.")
 
 
-def _control_interrupted(request: AuthorizationRequest) -> bool:
-    view = request.control_view_provider.view()
+def _control_block_reason(request: AuthorizationRequest) -> str | None:
+    try:
+        view = request.control_view_provider.view()
+    except Exception:
+        return "control_view_unavailable"
     if not isinstance(view, ExecutionControlView):
-        raise TypeError("Control view provider returned an invalid view.")
-    return view.state == "interrupted" or view.scope != "plan_execution"
+        return "control_view_unavailable"
+    if view.state == "interrupted" or view.scope != "plan_execution":
+        return "interrupted_before_requirement_evaluation"
+    return None
 
 
 def _remaining(deadline: float) -> float:
@@ -269,23 +274,30 @@ class AuthorizationEvaluator:
 
         deadline = time.monotonic() + float(timeout_seconds)
         operation_decision = _unknown_policy("policy_evaluation_not_completed")
-        if _control_interrupted(request):
-            operation_decision = _unknown_policy("interrupted_before_policy_evaluation")
+        control_reason = _control_block_reason(request)
+        if control_reason is not None:
+            operation_decision = _unknown_policy(
+                "interrupted_before_policy_evaluation"
+                if control_reason.startswith("interrupted")
+                else control_reason
+            )
         else:
             operation_decision = self._evaluate_operation_policy(request, deadline)
 
         requirement_results: list[AuthorizationRequirementResult] = []
         for requirement in request.requirements:
-            if _control_interrupted(request):
+            control_reason = _control_block_reason(request)
+            if control_reason is not None:
                 requirement_results.append(
                     AuthorizationRequirementResult(
                         requirement_id=requirement.requirement_id,
                         policy_status="unknown",
                         consent_status=(
-                            "unknown" if requirement.consent_required else "not_required"
+                            "not_requested" if requirement.consent_required
+                            else "not_required"
                         ),
                         evidence={},
-                        reason_code="interrupted_before_requirement_evaluation",
+                        reason_code=control_reason,
                     )
                 )
                 continue
@@ -301,7 +313,7 @@ class AuthorizationEvaluator:
             ):
                 consent_status = "not_requested"
                 consent_reason = "consent_not_requested_policy_not_permitted"
-            elif _control_interrupted(request):
+            elif _control_block_reason(request) is not None:
                 consent_status = "unknown"
                 consent_reason = "interrupted_before_consent_request"
             elif self._consent_provider is None:
