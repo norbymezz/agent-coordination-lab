@@ -452,7 +452,7 @@ class _ExecutionControlDraft:
         if self._follow_up_started_at is not None:
             return self._result(accepted=False, reason="follow_up_already_started")
         self._follow_up_started_at, self._follow_up_deadline = started_at, deadline
-        event = self._append_event("follow_up_started", deadline=deadline, data={"started_at": started_at.isoformat()})
+        event = self._append_event("follow_up_scope_started", deadline=deadline, data={"started_at": started_at.isoformat()})
         return self._result(accepted=True, event_sequence=event.sequence)
 
     def close(self) -> ControlResult:
@@ -648,7 +648,7 @@ class ExecutionControl:
     _EVENT_TYPES = frozenset({
         "cancellation_requested", "cancellation_withdrawn",
         "interruption_acknowledged", "timeout_occurred",
-        "cancellation_no_longer_applicable", "control_closed", "follow_up_started",
+        "cancellation_no_longer_applicable", "control_closed", "follow_up_scope_started",
         "plan_stage_admitted", "child_work_admitted", "work_started", "work_admission_completed",
     })
 

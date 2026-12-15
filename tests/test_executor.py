@@ -40,7 +40,7 @@ def _record_contract(event_type):
 
 
 _CONTROL_METADATA = {"request_id", "cause", "timeout_scope", "deadline"}
-_CONTROL_EVENT_TYPES = ("cancellation_requested", "interruption_acknowledged", "timeout_occurred", "plan_stage_admitted", "child_work_admitted", "work_started", "follow_up_started")
+_CONTROL_EVENT_TYPES = ("cancellation_requested", "interruption_acknowledged", "timeout_occurred", "plan_stage_admitted", "child_work_admitted", "work_started", "follow_up_scope_started")
 
 
 def _control_contract(event_type):
@@ -57,13 +57,13 @@ def _control_contract(event_type):
             "interruption_acknowledged": set(), "timeout_occurred": {"effective"},
             "plan_stage_admitted": {"admission_id", "work_id", "plan_operation_id"},
             "child_work_admitted": {"admission_id", "work_id", "work_kind", "stage_admission_id", "plan_operation_id"},
-            "work_started": {"admission_id", "work_id", "work_kind"}, "follow_up_started": {"started_at"},
+            "work_started": {"admission_id", "work_id", "work_kind"}, "follow_up_scope_started": {"started_at"},
         }[event_type]
         if event_type == "interruption_acknowledged":
             if not metadata["request_id"] or metadata["cause"] != "cancellation": return False
         elif event_type == "timeout_occurred":
             if metadata["request_id"] is not None or metadata["cause"] != "timeout" or metadata["timeout_scope"] != "plan" or metadata["deadline"] is None: return False
-        elif event_type == "follow_up_started":
+        elif event_type == "follow_up_scope_started":
             if any(metadata[key] is not None for key in ("request_id", "cause", "timeout_scope")) or metadata["deadline"] is None: return False
         elif event_type not in {"plan_stage_admitted", "child_work_admitted", "work_started"}: return False
         return set(payload) == expected and all(isinstance(value, str) for value in payload.values())
@@ -190,7 +190,7 @@ class ExecutorAtomicCommitTests(unittest.TestCase):
         before = stream.snapshot()
         result = executor.begin_follow_up(started_at=started_at, deadline=deadline)
         self.assertTrue(result.committed)
-        self.assertEqual([event.event_type for event in result.events], ["follow_up_started", "follow_up_started"])
+        self.assertEqual([event.event_type for event in result.events], ["follow_up_started", "follow_up_scope_started"])
         after = stream.snapshot()
         self.assertIsNot(before.states["execution_record"], after.states["execution_record"])
         self.assertIsNot(before.states["execution_control"], after.states["execution_control"])

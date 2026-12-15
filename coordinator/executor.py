@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from coordinator.event_stream import CommitResult, EventStream, PreparedTransition
 from coordinator.execution_control import ExecutionControl
 from coordinator.execution_record import ExecutionRecord
@@ -40,17 +42,22 @@ class Executor:
         self._execution_control = execution_control
         self._event_stream = event_stream
 
-    def begin_follow_up(self, *, started_at, deadline) -> CommitResult:
+    def begin_follow_up(self, *, started_at: datetime, deadline: datetime) -> CommitResult:
         """Atomically start follow-up only when pending work exists in one coherent snapshot."""
         snapshot = self._event_stream.snapshot()
         pending = detect_pending_work(self._execution_control.snapshot(snapshot), self._execution_record.view(snapshot))
         if pending.is_empty:
             return CommitResult(False, rejection_reason="no_pending_work")
-        record_preparation = self._execution_record.prepare_set_follow_up_window(started_at=started_at, deadline=deadline)
-        control_preparation = self._execution_control.prepare_start_follow_up(started_at=started_at, deadline=deadline)
-        record_transition, control_transition = record_preparation.transition, control_preparation.transition
+        record_preparation = self._execution_record.prepare_set_follow_up_window(
+            started_at=started_at, deadline=deadline,
+        )
+        record_transition = record_preparation.transition
         if record_transition is None:
             return CommitResult(False, rejection_reason=record_preparation.rejection_reason)
+        control_preparation = self._execution_control.prepare_start_follow_up(
+            started_at=started_at, deadline=deadline,
+        )
+        control_transition = control_preparation.transition
         if control_transition is None:
             return CommitResult(False, rejection_reason=control_preparation.rejection_reason)
         if (record_transition.expected_state is not snapshot.states.get("execution_record")
