@@ -275,7 +275,7 @@ class WorkAdmissionRunnerTests(unittest.TestCase):
         self.assertEqual(called, [])
 
     def test_runner_does_not_allow_unlisted_work_kind(self):
-        with self.assertRaises(ValueError):
+        with self.assertRaises(PermissionError):
             self.runner.run("unknown_kind", "operation-runner:unknown", lambda: None)
 
 
