@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import threading
+from concurrent.futures import Future, ThreadPoolExecutor
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -91,6 +92,8 @@ class _RunEntry:
     started_at: datetime | None = None
     finished_at: datetime | None = None
     failure_code: str | None = None
+    future: Future | None = None
+    cancel_request_id: str | None = None
 
 
 # Event names are fixed by the ExecutionRecord and ExecutionControl contracts.
@@ -132,9 +135,8 @@ _CONTROL_EVENT_TYPES = (
 class Coordinator:
     """Create and retain isolated per-run execution components.
 
-    This first increment establishes run composition and read-only lookup.
-    Asynchronous start, cancellation, Follow-up policy, and finalization are
-    introduced in subsequent increments.
+    Run administration is serialized under a short-lived lock. Executor work
+    and collaborator calls always run outside that lock.
     """
 
     def __init__(
@@ -183,6 +185,7 @@ class Coordinator:
         self._lock = threading.RLock()
         self._runs: dict[str, _RunEntry] = {}
         self._shutdown = False
+        self._pool = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="agent-run")
 
     def create_execution(
         self,
@@ -276,6 +279,159 @@ class Coordinator:
             except Exception:
                 self._retain_initialization_failure(entry)
         return run_id
+
+    def execute(self, run_id: str) -> CoordinatorActionResult:
+        """Request one asynchronous start; the worker must win start arbitration."""
+        with self._lock:
+            entry = self._require_run(run_id)
+            if self._shutdown:
+                return CoordinatorActionResult(False, "coordinator_shutting_down")
+            if entry.lifecycle != "created":
+                return CoordinatorActionResult(False, "execution_already_started_or_finished")
+            entry.start_requested_at = self._clock()
+            entry.lifecycle = "starting"
+            try:
+                entry.future = self._pool.submit(self._run_entry, run_id)
+            except Exception:
+                self._finalize_pre_executor_failure(entry)
+                return CoordinatorActionResult(False, "worker_submission_failed")
+            return CoordinatorActionResult(True)
+
+    def cancel_execution(self, run_id: str) -> CoordinatorActionResult:
+        """Cancel before start or request cooperative interruption after start."""
+        with self._lock:
+            entry = self._require_run(run_id)
+            if entry.lifecycle in {"created", "starting"}:
+                self._finalize_pre_start_cancellation(entry)
+                return CoordinatorActionResult(entry.lifecycle == "finished", entry.failure_code)
+            if entry.lifecycle == "running":
+                request_id = entry.cancel_request_id or f"coordinator-cancel-{entry.run_id}"
+                result = entry.execution_control.request_cancel(request_id)
+                if result.accepted:
+                    entry.cancel_request_id = request_id
+                    return CoordinatorActionResult(True)
+                return CoordinatorActionResult(False, result.reason or "cancellation_rejected")
+            return CoordinatorActionResult(False, "execution_not_cancellable")
+
+    def _run_entry(self, run_id: str) -> None:
+        with self._lock:
+            entry = self._require_run(run_id)
+            if entry.lifecycle != "starting":
+                return
+            entry.lifecycle = "running"
+            entry.started_at = self._clock()
+            executor = entry.executor
+        try:
+            executor.execute(plan=entry.plan, execution_context=entry.execution_context,
+                             runtime_context=entry.runtime_context, timeout_seconds=entry.timeout_seconds)
+        except Exception:
+            with self._lock:
+                if entry.execution_record is not None and entry.execution_record.state.finished_at is None:
+                    status = "initialization_failed" if entry.execution_record.status == "pending" else "execution_failed"
+                    self._close_failed_run(entry, status, "executor_execution_failed")
+                else:
+                    self._finish_from_record(entry)
+            return
+        with self._lock:
+            self._finish_from_record(entry)
+
+    def _finish_from_record(self, entry: _RunEntry) -> None:
+        record, stream = entry.execution_record, entry.event_stream
+        if record is None or stream is None:
+            self._finalize_pre_executor_failure(entry)
+            return
+        view = record.view()
+        if view.finished_at is None:
+            entry.lifecycle = "finalizing"
+            entry.failure_code = "interrupted_execution_requires_follow_up"
+            return
+        try:
+            if not stream.is_closed:
+                stream.close()
+            entry.result = "succeeded" if view.status == "success" else ("cancelled" if view.status == "cancelled" else "failed")
+            entry.finished_at = self._clock()
+            entry.lifecycle = "finished"
+            entry.failure_code = None
+        except Exception:
+            entry.lifecycle = "finalizing"
+            entry.failure_code = "event_stream_finalization_failed"
+
+    def _finalize_pre_start_cancellation(self, entry: _RunEntry) -> None:
+        control, record, stream = entry.execution_control, entry.execution_record, entry.event_stream
+        if control is None or record is None or stream is None:
+            self._finalize_pre_executor_failure(entry)
+            return
+        request_id = f"coordinator-cancel-{entry.run_id}"
+        try:
+            requested = control.request_cancel(request_id)
+            if not requested.accepted and control.view().state != "cancellation_pending":
+                raise RuntimeError("pre-start cancellation request rejected")
+            acknowledged = control.acknowledge_cancel(request_id)
+            if not acknowledged.accepted and control.view().state != "interrupted":
+                raise RuntimeError("pre-start cancellation acknowledgement rejected")
+            timestamp = self._clock()
+            rp = record.prepare_close("cancelled", timestamp=timestamp)
+            cp = control.prepare_close()
+            if rp.transition is None or cp.transition is None:
+                raise RuntimeError("pre-start cancellation close preparation rejected")
+            committed = stream.commit_and_close(rp.transition, cp.transition)
+            if not committed.committed:
+                raise RuntimeError("pre-start cancellation transaction rejected")
+            entry.result, entry.finished_at, entry.lifecycle = "cancelled", timestamp, "finished"
+        except Exception:
+            entry.lifecycle = "finalizing"
+            entry.failure_code = "pre_start_cancellation_finalization_failed"
+
+    def _finalize_pre_executor_failure(self, entry: _RunEntry) -> None:
+        self._close_failed_run(entry, "initialization_failed", "worker_initialization_failed")
+
+    def _close_failed_run(self, entry: _RunEntry, status: str, failure_code: str) -> None:
+        record, control, stream = entry.execution_record, entry.execution_control, entry.event_stream
+        if record is None or control is None or stream is None:
+            entry.result, entry.failure_code = "initialization_failed", failure_code
+            entry.finished_at, entry.lifecycle = self._clock(), "finished"
+            return
+        try:
+            timestamp = self._clock()
+            rp, cp = record.prepare_close(status, timestamp=timestamp), control.prepare_close()
+            if rp.transition is None or cp.transition is None:
+                raise RuntimeError("failure close preparation rejected")
+            committed = stream.commit_and_close(rp.transition, cp.transition)
+            if not committed.committed:
+                raise RuntimeError("failure close transaction rejected")
+            entry.result = "initialization_failed" if status == "initialization_failed" else "failed"
+            entry.failure_code, entry.finished_at, entry.lifecycle = failure_code, timestamp, "finished"
+        except Exception:
+            entry.lifecycle = "finalizing"
+            entry.failure_code = "failure_finalization_failed"
+
+    def retry_finalization(self, run_id: str) -> CoordinatorActionResult:
+        with self._lock:
+            entry = self._require_run(run_id)
+            if entry.lifecycle != "finalizing":
+                return CoordinatorActionResult(False, "run_not_finalizing")
+            stream = entry.event_stream
+            if stream is None:
+                entry.result, entry.finished_at, entry.lifecycle = "initialization_failed", self._clock(), "finished"
+                return CoordinatorActionResult(True)
+            if not stream.is_closed:
+                if entry.execution_record is not None and entry.execution_record.state.finished_at is None:
+                    return CoordinatorActionResult(False, "technical_execution_not_finalized")
+                stream.close()
+            status = entry.execution_record.status if entry.execution_record is not None else None
+            entry.result = "initialization_failed" if entry.failure_code and "initialization" in entry.failure_code else ("cancelled" if status == "cancelled" else "succeeded" if status == "success" else "failed")
+            entry.finished_at, entry.failure_code, entry.lifecycle = self._clock(), None, "finished"
+            return CoordinatorActionResult(True)
+
+    def shutdown(self, *, wait: bool = True) -> None:
+        """Stop accepting starts without cancelling or rewriting active runs."""
+        if not isinstance(wait, bool):
+            raise TypeError("wait must be a bool.")
+        with self._lock:
+            if self._shutdown:
+                return
+            self._shutdown = True
+        self._pool.shutdown(wait=wait, cancel_futures=False)
 
     def get_execution(self, run_id: str) -> CoordinatorExecutionView:
         """Return an immutable administrative and technical snapshot."""
