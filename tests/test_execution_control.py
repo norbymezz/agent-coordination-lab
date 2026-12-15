@@ -7,7 +7,11 @@ from datetime import datetime, timedelta, timezone
 
 from coordinator.execution_control import ExecutionControl, WorkPermit
 from coordinator.event_stream import EventContract, EventStream
-from coordinator.work_admission import WorkAdmissionGate, create_executor_admission_gate
+from coordinator.work_admission import (
+    WorkAdmissionGate,
+    create_executor_admission_gate,
+    create_stage_work_runner,
+)
 
 BASE_TIME = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
@@ -202,6 +206,77 @@ class WorkAdmissionGateTests(unittest.TestCase):
         self.control.acknowledge_cancel("request-1")
         with self.assertRaises(ValueError):
             self.gate.scope_stage(stage.permit, allowed_work_kinds={"invocation"})
+
+
+
+
+class WorkAdmissionRunnerTests(unittest.TestCase):
+    def setUp(self):
+        self.control = new_control(run_id="runner-run", clock=FakeClock())
+        self.root_gate = create_executor_admission_gate(self.control)
+        stage = self.root_gate.admit_stage(
+            admission_id="stage-runner",
+            work_id="stage-work-runner",
+            plan_operation_id="operation-runner",
+        )
+        self.assertTrue(stage.accepted)
+        self.stage_permit = stage.permit
+        self.assertTrue(self.root_gate.start_stage(self.stage_permit).accepted)
+        self.runner = create_stage_work_runner(self.root_gate, self.stage_permit)
+
+    def test_runner_admits_starts_executes_and_completes_one_child(self):
+        observed = self.runner.run(
+            "condition_evaluation",
+            "operation-runner:condition:input_exists",
+            lambda: self.control.admissions[
+                next(
+                    key for key, item in self.control.admissions.items()
+                    if item.work_kind == "condition_evaluation"
+                )
+            ].status,
+        )
+        self.assertEqual(observed, "started")
+        child = next(
+            item for item in self.control.admissions.values()
+            if item.work_kind == "condition_evaluation"
+        )
+        self.assertEqual(child.status, "completed")
+        self.assertEqual(
+            [event.event_type for event in self.control.events[-3:]],
+            ["child_work_admitted", "work_started", "work_admission_completed"],
+        )
+
+    def test_runner_completes_admission_when_callback_raises(self):
+        def fail():
+            raise RuntimeError("provider failed")
+
+        with self.assertRaisesRegex(RuntimeError, "provider failed"):
+            self.runner.run(
+                "availability_probe",
+                "operation-runner:availability:implementation-a",
+                fail,
+            )
+        child = next(
+            item for item in self.control.admissions.values()
+            if item.work_kind == "availability_probe"
+        )
+        self.assertEqual(child.status, "completed")
+
+    def test_runner_rejects_new_child_after_interruption(self):
+        self.control.request_cancel("cancel-runner")
+        self.control.acknowledge_cancel("cancel-runner")
+        called = []
+        with self.assertRaises(Exception):
+            self.runner.run(
+                "invocation",
+                "operation-runner:invocation",
+                lambda: called.append(True),
+            )
+        self.assertEqual(called, [])
+
+    def test_runner_does_not_allow_unlisted_work_kind(self):
+        with self.assertRaises(ValueError):
+            self.runner.run("unknown_kind", "operation-runner:unknown", lambda: None)
 
 
 class ExecutionControlTests(unittest.TestCase):
