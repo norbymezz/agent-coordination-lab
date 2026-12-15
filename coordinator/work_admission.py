@@ -63,6 +63,8 @@ class WorkAdmissionGate:
             raise PermissionError("A stage-scoped gate cannot create another gate.")
         if self.__control._permit_validation_reason(permit) is not None:
             raise ValueError("permit is not valid for this execution.")
+        if self.__control.state not in {"active", "cancellation_pending"}:
+            raise ValueError("A stage gate cannot be issued after interruption or closure.")
         admission = self.__control.admissions[permit.admission_id]
         if admission.work_kind != "stage" or admission.status != "admitted":
             raise ValueError("permit must identify an active plan-stage admission.")
@@ -104,7 +106,7 @@ class WorkAdmissionGate:
             raise PermissionError("The Executor gate does not complete child work.")
         if (
             not isinstance(permit, WorkPermit)
-            or permit.work_kind == "stage"
+            or permit.work_kind not in self.__allowed_kinds
             or permit.stage_admission_id != self.__stage_permit.admission_id
         ):
             raise ValueError("permit does not belong to this stage-scoped gate.")
