@@ -195,5 +195,45 @@ class DispatcherTests(unittest.TestCase):
             )
 
 
+    def test_invocation_start_callback_runs_after_selection_and_before_invoker(self):
+        operation = self._operation(["candidate"])
+        calls = []
+
+        def invoker(request, timeout):
+            calls.append("invoker")
+            return InvocationResponse("succeeded")
+
+        result = Dispatcher().dispatch(
+            operation, "plan-op",
+            self._availability(operation, {"candidate": "available"}),
+            {}, self.context,
+            Registry([ImplementationDefinition("candidate", 1, invoker)]),
+            5,
+            on_invocation_started=lambda: calls.append("started"),
+        )
+
+        self.assertEqual(result.status, "succeeded")
+        self.assertEqual(calls, ["started", "invoker"])
+
+    def test_invocation_start_callback_is_not_called_when_configuration_blocks_dispatch(self):
+        operation = self._operation(["candidate"])
+        calls = []
+        definition = ImplementationDefinition(
+            "candidate", 1,
+            lambda *_: InvocationResponse("succeeded"),
+            {"endpoint": ConfigFieldDefinition("string", required=True)},
+        )
+
+        result = Dispatcher().dispatch(
+            operation, "plan-op",
+            self._availability(operation, {"candidate": "available"}),
+            {}, self.context, Registry([definition]), 5,
+            on_invocation_started=lambda: calls.append("started"),
+        )
+
+        self.assertEqual(result.status, "failed")
+        self.assertIsNone(result.response)
+        self.assertEqual(calls, [])
+
 if __name__ == "__main__":
     unittest.main()
