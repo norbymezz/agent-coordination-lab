@@ -42,7 +42,12 @@ class WorkAdmissionRunner:
     the child's effective start.
     """
 
-    __slots__ = ("__root_gate", "__stage_gate")
+    __slots__ = ("__root_gate", "__stage_gate", "__sealed")
+
+    def __setattr__(self, name, value):
+        if getattr(self, "_WorkAdmissionRunner__sealed", False):
+            raise AttributeError("WorkAdmissionRunner capabilities are immutable.")
+        object.__setattr__(self, name, value)
 
     def __init__(
         self,
@@ -55,6 +60,7 @@ class WorkAdmissionRunner:
             raise TypeError("stage_gate must be a stage-scoped admission gate.")
         self.__root_gate = root_gate
         self.__stage_gate = stage_gate
+        self.__sealed = True
 
     def run(
         self,
@@ -250,14 +256,19 @@ def execute_child_work(
 def create_stage_work_runner(
     root_gate: WorkAdmissionGate,
     stage_permit: WorkPermit,
+    *,
+    allowed_work_kinds: Iterable[WorkKind],
 ) -> WorkAdmissionRunner:
     """Create the scoped child-work runner for one admitted plan stage."""
     if not isinstance(root_gate, WorkAdmissionGate) or not root_gate.is_executor_gate:
         raise TypeError("root_gate must be an Executor admission gate.")
     if not isinstance(stage_permit, WorkPermit) or stage_permit.work_kind != "stage":
         raise TypeError("stage_permit must identify a plan-stage admission.")
+    kinds = frozenset(allowed_work_kinds)
+    if not kinds or not kinds.issubset(_ALLOWED_CHILD_KINDS):
+        raise ValueError("allowed_work_kinds must be a non-empty subset of child work kinds.")
     stage_gate = root_gate.scope_stage(
         stage_permit,
-        allowed_work_kinds=_ALLOWED_CHILD_KINDS,
+        allowed_work_kinds=kinds,
     )
     return WorkAdmissionRunner(root_gate, stage_gate)
