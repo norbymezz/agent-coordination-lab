@@ -142,7 +142,7 @@ class FollowUpAdmissionGateTests(unittest.TestCase):
 
     def test_admission_is_rejected_after_atomic_follow_up_closure(self):
         self._finish_execution()
-        result = self.executor.finalize_follow_up(status="timed_out", timestamp=self.deadline)
+        result = self.executor.finalize_follow_up(timestamp=self.deadline)
         self.assertTrue(result.committed, result.rejection_reason)
         rejected = self.gate.admit_verification(
             admission_id="verify-after-close", work_id="verify-after-close-work",
