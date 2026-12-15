@@ -294,7 +294,6 @@ class Coordinator:
 
     def _retain_initialization_failure(self, entry: _RunEntry) -> None:
         entry.failure_code = "run_initialization_failed"
-        entry.result = "initialization_failed"
         try:
             finished_at = self._clock()
             if (
@@ -303,17 +302,18 @@ class Coordinator:
                 or finished_at.utcoffset() is None
             ):
                 raise ValueError("Coordinator clock returned an invalid timestamp.")
-            entry.finished_at = finished_at
         except Exception:
             # Preserve the allocated run even when the clock itself failed.
-            entry.finished_at = entry.created_at
+            finished_at = entry.created_at
+
         record = entry.execution_record
         control = entry.execution_control
         stream = entry.event_stream
+        finalized = False
         if record is not None and control is not None and stream is not None:
             try:
                 record_preparation = record.prepare_close(
-                    "initialization_failed", timestamp=entry.finished_at
+                    "initialization_failed", timestamp=finished_at
                 )
                 control_preparation = control.prepare_close()
                 if (
@@ -326,15 +326,25 @@ class Coordinator:
                     )
                     if committed.committed:
                         stream.close()
-                    else:
-                        entry.failure_code = "initialization_finalization_failed"
-                else:
-                    entry.failure_code = "initialization_finalization_failed"
+                        finalized = True
             except Exception:
-                entry.failure_code = "initialization_finalization_failed"
+                finalized = False
         elif stream is not None:
             stream.close()
-        entry.lifecycle = "finished" if stream is None or stream.is_closed else "finalizing"
+            finalized = stream.is_closed
+        else:
+            # No technical run resources were created; retain the administrative
+            # initialization failure without fabricating an ExecutionRecord.
+            finalized = True
+
+        if finalized:
+            entry.result = "initialization_failed"
+            entry.finished_at = finished_at
+            entry.lifecycle = "finished"
+        else:
+            entry.failure_code = "initialization_finalization_failed"
+            entry.finished_at = None
+            entry.lifecycle = "finalizing"
 
     def _require_run(self, run_id: str) -> _RunEntry:
         if not isinstance(run_id, str) or not run_id:
