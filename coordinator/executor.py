@@ -168,6 +168,18 @@ class Executor:
                 terminal_status = "timed_out"
                 break
 
+        if terminal_status in {"cancelled", "timed_out"}:
+            from coordinator.pending_work import detect_pending_work
+            snapshot = self._event_stream.snapshot()
+            control_snapshot = self._execution_control.snapshot(snapshot)
+            record_view = self._execution_record.view(snapshot)
+            if control_snapshot.state.state == "interrupted":
+                pending = detect_pending_work(control_snapshot, record_view)
+                if not pending.is_empty:
+                    # Coordinator owns the follow-up window. Keep the record and
+                    # control scope open so it can admit eligible verification.
+                    return record_view
+
         self._close_execution(terminal_status)
         return self._execution_record.view()
 
