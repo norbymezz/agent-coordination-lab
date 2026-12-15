@@ -134,12 +134,28 @@ class CatalogModelTests(unittest.TestCase):
             definition.authorization_requirements[0].requirement_id,
             "write_output_path",
         )
+        self.assertFalse(definition.authorization_requirements[0].consent_required)
         self.assertEqual(len(definition.parameters), 2)
         self.assertEqual(definition.required_capabilities[0], "content_extraction")
         self.assertEqual(definition.implementations[0].implementation_id,
                          "powerpoint_agent_http")
         self.assertEqual(definition.verification.scope,
                          "The saved presentation artifact.")
+
+
+    def test_consent_requirement_is_explicit_and_type_checked(self) -> None:
+        requirement = AuthorizationRequirement(
+            requirement_id="write_file",
+            description="Create a persistent file.",
+            consent_required=True,
+        )
+        self.assertTrue(requirement.consent_required)
+        with self.assertRaises(TypeError):
+            AuthorizationRequirement(
+                requirement_id="write_file",
+                description="Create a persistent file.",
+                consent_required="yes",  # type: ignore[arg-type]
+            )
 
     def test_data_type_alias_lists_the_admitted_primitive_types(self) -> None:
         admitted: tuple[DataType, ...] = (
