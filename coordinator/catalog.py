@@ -97,13 +97,42 @@ class ImplementationReference:
     implementation_id: str
 
 
+@dataclass(frozen=True, slots=True)
+class VerificationCriterion:
+    """One independently assessable criterion with a stable identifier."""
+
+    criterion_id: str
+    description: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.criterion_id, str) or not self.criterion_id.strip():
+            raise ValueError("criterion_id must be a non-empty string.")
+        if not isinstance(self.description, str) or not self.description.strip():
+            raise ValueError("criterion description must be a non-empty string.")
+
+
 @dataclass(frozen=True)
 class VerificationDefinition:
     """Declarative criteria, evidence, and scope for verifying an operation."""
 
-    criteria: list[str]
-    evidence: list[str]
+    criteria: tuple[VerificationCriterion, ...]
+    evidence: tuple[str, ...]
     scope: str
+
+    def __post_init__(self) -> None:
+        criteria = tuple(self.criteria)
+        if not all(isinstance(item, VerificationCriterion) for item in criteria):
+            raise TypeError("criteria must contain VerificationCriterion values.")
+        identifiers = [item.criterion_id for item in criteria]
+        if len(identifiers) != len(set(identifiers)):
+            raise ValueError("Verification criterion identifiers must be unique.")
+        evidence = tuple(self.evidence)
+        if not all(isinstance(item, str) and item.strip() for item in evidence):
+            raise ValueError("evidence must contain non-empty strings.")
+        if not isinstance(self.scope, str) or not self.scope.strip():
+            raise ValueError("scope must be a non-empty string.")
+        object.__setattr__(self, "criteria", criteria)
+        object.__setattr__(self, "evidence", evidence)
 
 
 @dataclass(frozen=True)
@@ -236,16 +265,28 @@ OPERATION_CATALOG: Mapping[str, OperationDefinition] = MappingProxyType(
                 ImplementationReference("fixed_http_agent_workflow")
             ],
             verification=VerificationDefinition(
-                criteria=[
-                    "The output file exists and is non-empty.",
-                    "The PowerPoint package has valid ZIP integrity and required OOXML structure.",
-                    "The presentation contains exactly one slide.",
-                    "The slide title and body match the content extracted from the source file.",
-                ],
-                evidence=[
+                criteria=(
+                    VerificationCriterion(
+                        "output_file_non_empty",
+                        "The output file exists and is non-empty.",
+                    ),
+                    VerificationCriterion(
+                        "pptx_package_integrity",
+                        "The PowerPoint package has valid ZIP integrity and required OOXML structure.",
+                    ),
+                    VerificationCriterion(
+                        "single_slide",
+                        "The presentation contains exactly one slide.",
+                    ),
+                    VerificationCriterion(
+                        "slide_content_matches",
+                        "The slide title and body match the content extracted from the source file.",
+                    ),
+                ),
+                evidence=(
                     "The saved .pptx artifact.",
                     "The independent Verification Agent result and its individual checks.",
-                ],
+                ),
                 scope=(
                     "Verifies the saved artifact's package structure, slide count, title, "
                     "and body text. Does not verify visual rendering, layout fidelity, "
