@@ -461,6 +461,60 @@ class GeneralCoordinatorExecutionTests(unittest.TestCase):
         self.assertEqual(view.events[-1].event_type, "control_closed")
         pool.shutdown()
 
+    def test_follow_up_deadline_finalizes_unresolved_readiness_without_success_mapping(self):
+        coordinator = _multi_run_coordinator()
+        coordinator._follow_up_duration_seconds = 0.02
+        pool = _replace_pool_with_deferred(coordinator)
+        plan = _valid_coordinated_plan()
+        run_id = coordinator.create_execution(
+            plan=plan, execution_context=ExecutionContext(),
+            runtime_context=build_runtime_context({}, {}), timeout_seconds=30,
+        )
+        entry = coordinator._runs[run_id]
+        executor, record, control = entry.executor, entry.execution_record, entry.execution_control
+        executor._verification_evaluator = _SuccessfulFollowUpVerifier()
+
+        def interrupted_execution(**kwargs):
+            record.record_validation_result(validate_plan(plan))
+            record.start(plan)
+            stage = control.admit_stage(
+                admission_id="stage-pending", work_id="stage-pending-work", plan_operation_id="first",
+            )
+            readiness = control.admit_child_work(
+                admission_id="condition-pending", work_id="condition-pending-work",
+                work_kind="condition_evaluation", stage_admission_id=stage.permit.admission_id,
+                plan_operation_id="first",
+            )
+            invocation = control.admit_child_work(
+                admission_id="invoke-terminal", work_id="invoke-terminal-work",
+                work_kind="invocation", stage_admission_id=stage.permit.admission_id,
+                plan_operation_id="first",
+            )
+            control.start_work(readiness.permit)
+            control.start_work(invocation.permit)
+            record.update_operation_result(OperationResult("first", "running"))
+            record.update_operation_result(OperationResult("first", "succeeded"))
+            control.complete_admission(invocation.permit)
+            control.request_cancel("cancel-deadline")
+            control.acknowledge_cancel("cancel-deadline")
+            executor._follow_up_inputs = (plan, entry.execution_context, entry.runtime_context)
+
+        executor.execute = interrupted_execution
+        self.assertTrue(coordinator.execute(run_id).accepted)
+        pool.callback()
+        view = coordinator.get_execution(run_id)
+
+        self.assertEqual(view.lifecycle, "finished")
+        self.assertEqual(view.result, "cancelled")
+        self.assertEqual(view.execution.status, "cancelled")
+        self.assertEqual(view.execution.verification_results[0].status, "verified")
+        self.assertEqual(
+            [(item.category, item.status, item.reason) for item in view.execution.follow_up_resolutions],
+            [("readiness", "unknown", "follow_up_deadline_expired")],
+        )
+        self.assertTrue(entry.event_stream.is_closed)
+        pool.shutdown()
+
     def test_worker_submission_failure_is_retained_as_initialization_failure(self):
         coordinator = _multi_run_coordinator()
         run_id = _create_coordinated_run(coordinator)
