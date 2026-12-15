@@ -12,6 +12,11 @@ from typing import Literal, Protocol
 from coordinator.catalog import ConditionDefinition
 from coordinator.execution_control import ExecutionControlView
 from coordinator.runtime_context import freeze_runtime_value
+from coordinator.work_admission import (
+    WorkAdmissionRejected,
+    WorkAdmissionRunner,
+    execute_child_work,
+)
 
 ConditionStatus = Literal["satisfied", "not_satisfied", "unknown"]
 PreconditionStatus = Literal["satisfied", "not_satisfied", "unknown"]
@@ -195,7 +200,8 @@ class ConditionEvaluator:
         self._checkers = MappingProxyType(copied)
 
     def evaluate(
-        self, request: ConditionEvaluationRequest, timeout_seconds: float
+        self, request: ConditionEvaluationRequest, timeout_seconds: float, *,
+        work_runner: WorkAdmissionRunner | None = None,
     ) -> ConditionEvaluation:
         if not isinstance(request, ConditionEvaluationRequest):
             raise TypeError("request must be a ConditionEvaluationRequest.")
@@ -214,7 +220,11 @@ class ConditionEvaluator:
 
         started = time.monotonic()
         try:
-            result = checker.evaluate(request, float(timeout_seconds))
+            result = execute_child_work(
+                work_runner, "condition_evaluation",
+                f"{request.plan_operation_id}:condition:{condition_id}",
+                lambda: checker.evaluate(request, float(timeout_seconds)),
+            )
             if not isinstance(result, ConditionCheckResult):
                 return self._unknown(request, "malformed_condition_result")
             if time.monotonic() - started > timeout_seconds and result.status != "not_satisfied":
@@ -227,6 +237,8 @@ class ConditionEvaluator:
                 evidence=result.evidence,
                 reason_code=result.reason_code,
             )
+        except WorkAdmissionRejected as exc:
+            return self._unknown(request, f"work_admission_{exc.reason}")
         except TimeoutError:
             return self._unknown(request, "condition_evaluation_timeout")
         except Exception:
