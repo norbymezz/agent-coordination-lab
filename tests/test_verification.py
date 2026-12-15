@@ -108,7 +108,7 @@ class VerificationEvaluatorTests(unittest.TestCase):
 
     def test_unexpected_criterion_invalidates_response(self):
         evidence = VerificationEvidence((
-            VerificationObservation("file_exists", "satisfied"),
+            VerificationObservation("file_exists", "satisfied", ("artifact.file_exists",)),
             VerificationObservation("unexpected", "satisfied", ("artifact.unexpected",)),
         ))
         result = VerificationEvaluator(Provider(evidence)).evaluate(make_request(), 2.0)
