@@ -549,6 +549,28 @@ class _ExecutionControlDraft:
             )
         return self.close()
 
+    def finalize_interrupted(self, *, timestamp: datetime) -> ControlResult:
+        """Resolve outstanding admissions without opening a Follow-up window."""
+        _validate_timestamp(timestamp, "timestamp")
+        if self._scope_closed or self._state == "closed":
+            return self._result(accepted=False, idempotent=True, reason="already_closed")
+        if self._state != "interrupted" or self._follow_up_started_at is not None:
+            return self._result(accepted=False, reason="interrupted_without_follow_up_not_applicable")
+        for admission in tuple(self._admissions.values()):
+            if admission.status == "completed":
+                continue
+            self._admissions[admission.admission_id] = WorkAdmission(
+                admission.admission_id, admission.work_id, admission.work_kind,
+                admission.stage_admission_id, admission.plan_operation_id, "completed",
+                admission.follow_up, _permit_token=admission._permit_token,
+            )
+            self._append_event(
+                "work_admission_finalized",
+                data={"admission_id": admission.admission_id, "work_id": admission.work_id,
+                      "reason": "interrupted_without_follow_up"},
+            )
+        return self.close()
+
     def close(self) -> ControlResult:
         if self._scope_closed or self._state == "closed":
             return self._result(accepted=False, idempotent=True, reason="already_closed")
@@ -955,6 +977,9 @@ class ExecutionControl:
 
     def prepare_finalize_follow_up(self, *, timestamp: datetime) -> PreparationResult:
         return self._prepare("finalize_follow_up", timestamp=timestamp)[0]
+
+    def prepare_finalize_interrupted(self, *, timestamp: datetime) -> PreparationResult:
+        return self._prepare("finalize_interrupted", timestamp=timestamp)[0]
 
     def prepare_start_follow_up(self, *, started_at: datetime, deadline: datetime) -> PreparationResult:
         return self._prepare("start_follow_up", started_at=started_at, deadline=deadline)[0]
