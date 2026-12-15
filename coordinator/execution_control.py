@@ -875,10 +875,10 @@ class ExecutionControl:
         return WorkAdmissionResult(result.accepted, result.reason, event_sequence=result.event_sequence)
 
     def pre_interruption_dispatch_operations(self) -> tuple[str, ...]:
-        """Return operations whose invocation work actually started before interruption.
+        """Return operation identities with invocation admissions before interruption.
 
-        ExecutionRecord remains authoritative for whether dispatch began and could
-        have produced effects. This method supplies the control-event provenance.
+        This reports admission provenance only. ExecutionRecord remains authoritative
+        for whether dispatch began and could have produced effects.
         """
         snapshot, state, events = self._snapshot()
         if state.state != "interrupted" or state.scope_closed:
@@ -895,14 +895,14 @@ class ExecutionControl:
         for admission in state.admissions.values():
             if admission.work_kind != "invocation":
                 continue
-            started = next((
+            canonical = next((
                 event for event in snapshot.events
                 if event.source == "execution_control"
-                and event.event_type == "work_started"
+                and event.event_type == "child_work_admitted"
                 and event.data.get("payload", {}).get("admission_id") == admission.admission_id
             ), None)
-            if started is not None and started.sequence < interruption:
-                admitted.append((started.sequence, admission.plan_operation_id))
+            if canonical is not None and canonical.sequence < interruption:
+                admitted.append((canonical.sequence, admission.plan_operation_id))
         return tuple(dict.fromkeys(operation_id for _, operation_id in sorted(admitted)))
 
     def prepare_request_cancel(self, request_id: str) -> PreparationResult:
