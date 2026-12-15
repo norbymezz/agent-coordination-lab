@@ -292,6 +292,32 @@ class GeneralCoordinatorExecutionTests(unittest.TestCase):
         self.assertFalse(coordinator.execute(run_id).accepted)
         pool.shutdown()
 
+
+    def test_runs_execute_and_finalize_independently(self):
+        coordinator = _multi_run_coordinator()
+        pool = _DeferredCoordinatorPool()
+        coordinator._pool.shutdown()
+        coordinator._pool = pool
+        first = _create_coordinated_run(coordinator, "plan-first")
+        second = _create_coordinated_run(coordinator, "plan-second")
+
+        self.assertTrue(coordinator.execute(first).accepted)
+        first_worker = pool.callback
+        self.assertTrue(coordinator.execute(second).accepted)
+        second_worker = pool.callback
+        first_worker()
+        first_view = coordinator.get_execution(first)
+        second_view = coordinator.get_execution(second)
+
+        self.assertEqual(first_view.lifecycle, "finished")
+        self.assertEqual(second_view.lifecycle, "starting")
+        second_worker()
+        second_view = coordinator.get_execution(second)
+        self.assertEqual(second_view.lifecycle, "finished")
+        self.assertNotEqual(first_view.run_id, second_view.run_id)
+        self.assertIsNot(coordinator._runs[first].event_stream, coordinator._runs[second].event_stream)
+        pool.shutdown()
+
     def test_worker_submission_failure_is_retained_as_initialization_failure(self):
         coordinator = _multi_run_coordinator()
         run_id = _create_coordinated_run(coordinator)
