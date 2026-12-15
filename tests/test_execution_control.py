@@ -428,6 +428,47 @@ class ExecutionControlTests(unittest.TestCase):
         self.assertTrue(completed.accepted)
         self.assertTrue(self.control.complete_admission(stage.permit).accepted)
 
+    def test_follow_up_eligibility_uses_canonical_invocation_admission_order(self):
+        stage = self.control.admit_stage(
+            admission_id="stage-1", work_id="stage-work", plan_operation_id="operation-1",
+        )
+        self.control.admit_child_work(
+            admission_id="check-1", work_id="check-work", work_kind="condition_evaluation",
+            stage_admission_id=stage.permit.admission_id, plan_operation_id="operation-1",
+        )
+        self.control.admit_child_work(
+            admission_id="invoke-1", work_id="invoke-work", work_kind="invocation",
+            stage_admission_id=stage.permit.admission_id, plan_operation_id="operation-1",
+        )
+        self.assertEqual(self.control.eligible_follow_up_operations(), ())
+        self.control.request_cancel("request-1")
+        self.control.acknowledge_cancel("request-1")
+        self.assertEqual(self.control.eligible_follow_up_operations(), ("operation-1",))
+
+    def test_follow_up_eligibility_excludes_invocation_admitted_after_interruption(self):
+        self.control.acknowledge_timeout(
+            scope="plan", deadline=BASE_TIME + timedelta(minutes=1),
+        )
+        self.assertEqual(self.control.eligible_follow_up_operations(), ())
+
+    def test_permit_must_match_canonical_admission_sequence(self):
+        result = self.control.admit_stage(
+            admission_id="stage-1", work_id="stage-work", plan_operation_id="operation-1",
+        )
+        forged = WorkPermit(
+            run_id=result.permit.run_id,
+            admission_id=result.permit.admission_id,
+            work_id=result.permit.work_id,
+            work_kind=result.permit.work_kind,
+            stage_admission_id=result.permit.stage_admission_id,
+            plan_operation_id=result.permit.plan_operation_id,
+            admission_sequence=result.permit.admission_sequence + 1,
+        )
+        rejected = self.control.complete_admission(forged)
+        self.assertFalse(rejected.accepted)
+        self.assertEqual(rejected.reason, "invalid_permit")
+        self.assertEqual(self.control.admissions["stage-1"].status, "admitted")
+
     def test_permits_cannot_cross_runs_or_be_replayed(self):
         stage = self.control.admit_stage(
             admission_id="stage-1", work_id="stage-work", plan_operation_id="operation-1",
