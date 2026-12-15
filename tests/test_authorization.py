@@ -41,6 +41,8 @@ class Policy:
 
     def evaluate_operation_policy(self, request, timeout_seconds):
         self.operation_calls += 1
+        if isinstance(self.operation, Exception):
+            raise self.operation
         return self.operation
 
     def evaluate_requirement_policy(self, request, requirement, timeout_seconds):
@@ -157,7 +159,7 @@ class AuthorizationEvaluatorTests(unittest.TestCase):
 
         self.assertEqual(result.status, "unknown")
         self.assertEqual(result.requirements[0].consent_status, "unknown")
-        self.assertEqual(result.reason_code, "authorization_unknown")
+        self.assertEqual(result.reason_code, "operation_policy_timeout")
 
     def test_no_requirements_still_requires_baseline_policy_permission(self):
         request = make_request(requirements=())
