@@ -507,7 +507,7 @@ The Executor may close the record and control scope only after all admitted plan
 
 ExecutionControl remains the sole authority for admission state and interruption ordering. A restricted `WorkAdmissionGate` capability is supplied to the Executor and to collaborators that must initiate child work. It exposes only the admission and completion operations needed by its holder; it does not expose ExecutionControl mutation methods, EventStream, StateCells, or ExecutionRecord. The Executor alone admits plan stages and owns progression. A collaborator may request child admission only within the stage and scope it was given. A verifier may request follow-up admission only for the already-dispatched operation identified by the control state. Availability, evaluators, Dispatcher, invokers, and adapters cannot admit plan stages or use follow-up scope to initiate new plan work.
 
-The logical admission request/result/permit types, exact method names, admission identifier allocation, event type strings and payload schema, and the concrete capability distribution remain implementation decisions. The required semantics, state invariants, scope restrictions, and ordering rules in this section are architectural decisions. The contract does not select threads, processes, asyncio, or another concurrency mechanism.
+The current Python increment implements immutable `WorkAdmission` ledger entries, run-scoped `WorkPermit` and `WorkAdmissionResult` values, and the `prepare_stage_admission`, `admit_stage`, `prepare_child_work_admission`, `admit_child_work`, `prepare_admission_completion`, and `complete_admission` operations on `ExecutionControl`. Admission identifiers and stable work identifiers are supplied by the caller and are unique within the run. The implementation enforces one active stage, parent-stage and operation matching, cancellation-pending child completion, interruption rejection of new normal work, canonical event-sequence validation of permits, invocation provenance before interruption, and rejection of closure while admissions remain active. This is the first admission increment, not the complete gate contract. The restricted `WorkAdmissionGate`, follow-up-verification admission, authoritative follow-up deadline enforcement, and finalization of unresolved admissions at deadline remain pending. The contract does not select threads, processes, asyncio, or another concurrency mechanism.
 
 #### Operation-result lifecycle
 
@@ -1089,7 +1089,7 @@ The following dependency boundaries apply:
 - `dispatcher` consults the same registry to resolve the selected implementation and its adapter.
 - `executor` is the sole owner of plan progression and coordinates the authorization and condition evaluators, per-operation availability assessment, dispatcher, verification evaluator, ExecutionControl, and ExecutionRecord.
 - `execution_record` accepts state-transition requests only from Executor, exposes a read-only view to other consumers, and does not coordinate execution or own event history.
-- `execution_control` owns interruption and deadline state independently per run and exposes read-only views; associated control events are committed through the per-run EventStream and are not sequenced locally.
+- `execution_control` owns interruption, deadline, and work-admission state independently per run; it retains an immutable admission ledger and dispatch-admission provenance, prepares admission/completion transitions, and commits their events through the per-run EventStream. The restricted `WorkAdmissionGate` remains pending.
 - `event_stream` is the sole authority for per-run event contracts, source authorization, global sequence, canonical history, and the atomic state/event commit boundary.
 - `Coordinator` creates and tracks per-run contexts, owns their EventStreams, and closes each stream only after Executor has closed the corresponding record and permitted follow-up is complete.
 - All collaborator requests and returned results are immutable at their public contract boundaries. Executor alone incorporates returned results into ExecutionRecord.
@@ -1136,6 +1136,7 @@ The initial workflow has been executed successfully in the owner's Windows envir
 - single-condition `ConditionEvaluator` with immutable context/request/result models, injected read-only checker protocols, bounded cooperative evaluation, interruption checks, and ordered precondition aggregation;
 - shared diagnostic sanitization for sensitive configuration values;
 - transactional `ExecutionRecord` and `ExecutionControl` state integrated with the canonical `EventStream`;
+- the first `ExecutionControl` work-admission increment: immutable stage/child admission ledger, run-scoped permits, completion tracking, cancellation/interruption admission rules, invocation provenance, and closure rejection while work remains admitted;
 - coherent EventStream snapshots and atomic multi-owner state/event commits;
 - the minimal Executor bridge that commits prepared ExecutionRecord and ExecutionControl transitions atomically; it does not yet orchestrate plan execution.
 
@@ -1149,6 +1150,7 @@ The initial workflow has been executed successfully in the owner's Windows envir
 - operation-level verification as a distinct stage based on `OperationDefinition.verification`;
 - concrete external policy and consent providers, including a user-facing consent interaction;
 - environment-specific read-only condition checkers and observation sources;
+- the restricted `WorkAdmissionGate`, follow-up-verification admission, authoritative follow-up deadline enforcement, and deadline-based finalization of unresolved admissions;
 - operation-level readiness orchestration and interruption-aware follow-up;
 - the multi-run Coordinator lifecycle, including initialization/execution/finalization failure handling and queryable retained run results.
 
