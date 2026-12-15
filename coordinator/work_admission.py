@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from typing import TypeVar
+from uuid import uuid4
 
 from coordinator.execution_control import (
     ExecutionControl,
@@ -20,6 +22,84 @@ _ALLOWED_CHILD_KINDS = frozenset({
     "verification",
 })
 _GATE_TOKEN = object()
+
+_T = TypeVar("_T")
+
+
+class WorkAdmissionRejected(RuntimeError):
+    """A child unit could not be admitted or started by the Executor gate."""
+
+    def __init__(self, reason: str) -> None:
+        self.reason = reason
+        super().__init__(reason)
+
+
+class WorkAdmissionRunner:
+    """Executor-owned bridge that admits, starts, runs, and completes one child unit.
+
+    Collaborators receive this narrow operation capability, never either gate.
+    The callback is invoked only after the root gate has successfully committed
+    the child's effective start.
+    """
+
+    __slots__ = ("__root_gate", "__stage_gate", "__stage_id", "__sequence")
+
+    def __init__(
+        self,
+        root_gate: "WorkAdmissionGate",
+        stage_gate: "WorkAdmissionGate",
+        *,
+        stage_admission_id: str,
+    ) -> None:
+        if not isinstance(root_gate, WorkAdmissionGate) or not root_gate.is_executor_gate:
+            raise TypeError("root_gate must be an Executor admission gate.")
+        if not isinstance(stage_gate, WorkAdmissionGate) or stage_gate.is_executor_gate:
+            raise TypeError("stage_gate must be a stage-scoped admission gate.")
+        if not isinstance(stage_admission_id, str) or not stage_admission_id.strip():
+            raise ValueError("stage_admission_id must be a non-empty string.")
+        self.__root_gate = root_gate
+        self.__stage_gate = stage_gate
+        self.__stage_id = stage_admission_id
+        self.__sequence = 0
+
+    def run(
+        self,
+        work_kind: WorkKind,
+        work_id: str,
+        callback: Callable[[], _T],
+    ) -> _T:
+        if not callable(callback):
+            raise TypeError("callback must be callable.")
+        if not isinstance(work_id, str) or not work_id.strip():
+            raise ValueError("work_id must be a non-empty string.")
+        self.__sequence += 1
+        admission_id = f"child-{uuid4().hex}"
+        admission = self.__stage_gate.admit_child_work(
+            admission_id=admission_id,
+            work_id=work_id,
+            work_kind=work_kind,
+        )
+        if not admission.accepted or admission.permit is None:
+            raise WorkAdmissionRejected(admission.reason or "child_work_admission_rejected")
+
+        permit = admission.permit
+        started = self.__root_gate.start_child_work(permit)
+        if not started.accepted:
+            completed = self.__stage_gate.complete_child_work(permit)
+            if not completed.accepted:
+                raise WorkAdmissionRejected(
+                    completed.reason or "child_work_completion_rejected"
+                )
+            raise WorkAdmissionRejected(started.reason or "child_work_start_rejected")
+
+        try:
+            return callback()
+        finally:
+            completed = self.__stage_gate.complete_child_work(permit)
+            if not completed.accepted:
+                raise WorkAdmissionRejected(
+                    completed.reason or "child_work_completion_rejected"
+                )
 
 
 class WorkAdmissionGate:
