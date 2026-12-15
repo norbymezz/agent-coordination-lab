@@ -690,6 +690,17 @@ class Executor:
             return CommitResult(False, rejection_reason="invalid_timestamp")
 
         pending = detect_pending_work(control_snapshot, record_view)
+        terminal_operation_ids = {
+            item.plan_operation_id
+            for item in record_view.operation_results
+            if item.execution_status in {"succeeded", "failed", "indeterminate"}
+        }
+        if any(
+            item.category == "verification"
+            and item.plan_operation_id in terminal_operation_ids
+            for item in pending.items
+        ):
+            return CommitResult(False, rejection_reason="eligible_verification_pending")
         resolutions = tuple(
             FollowUpResolution(
                 category=item.category,
