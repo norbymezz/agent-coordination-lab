@@ -337,7 +337,7 @@ class _ExecutionRecordDraft:
         self._started_at: datetime | None = None
         self._finished_at: datetime | None = None
         self._validation_result: ValidationResultSnapshot | None = None
-        self._validated_plan: Plan | None = None
+        self._validated_plan: tuple[ValidatedPlanOperation, ...] | None = None
         self._validated_plan_signature: tuple[object, ...] | None = None
         self._operation_ids: dict[str, str] = {}
         self._authorization_results: list[object] = []
