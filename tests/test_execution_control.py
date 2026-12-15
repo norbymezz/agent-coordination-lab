@@ -663,6 +663,19 @@ class ExecutionControlTests(unittest.TestCase):
         self.assertEqual(self.control.admissions["stage-1"].status, "admitted")
         self.assertEqual(self.control.events[-1].event_type, "timeout_occurred")
 
+    def test_unstarted_admission_cannot_begin_after_interruption(self):
+        stage = self.control.admit_stage(
+            admission_id="stage-1", work_id="stage-work", plan_operation_id="operation-1",
+        )
+        self.control.acknowledge_timeout(
+            scope="plan", deadline=BASE_TIME + timedelta(minutes=1),
+        )
+        result = self.control.start_work(stage.permit)
+        self.assertFalse(result.accepted)
+        self.assertEqual(result.reason, "work_scope_not_permitted")
+        self.assertEqual(self.control.admissions["stage-1"].status, "admitted")
+        self.assertEqual(self.control.events[-1].event_type, "timeout_occurred")
+
     def test_admitted_but_unstarted_work_can_be_terminally_completed(self):
         stage = self.control.admit_stage(
             admission_id="stage-1", work_id="stage-work", plan_operation_id="operation-1",
