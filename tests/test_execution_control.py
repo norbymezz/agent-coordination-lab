@@ -5,7 +5,7 @@ from collections.abc import Mapping
 from dataclasses import FrozenInstanceError
 from datetime import datetime, timedelta, timezone
 
-from coordinator.execution_control import ExecutionControl
+from coordinator.execution_control import ExecutionControl, WorkPermit
 from coordinator.event_stream import EventContract, EventStream
 
 BASE_TIME = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -42,6 +42,7 @@ _CONTROL_EVENT_TYPES = (
     "cancellation_requested", "cancellation_withdrawn",
     "interruption_acknowledged", "timeout_occurred",
     "cancellation_no_longer_applicable", "control_closed",
+    "plan_stage_admitted", "child_work_admitted", "work_admission_completed",
 )
 
 
@@ -76,6 +77,12 @@ def _control_contract(event_type):
         expected = {
             "timeout_occurred": {"effective"},
             "cancellation_no_longer_applicable": {"reason"},
+            "plan_stage_admitted": {"admission_id", "work_id", "plan_operation_id"},
+            "child_work_admitted": {
+                "admission_id", "work_id", "work_kind",
+                "stage_admission_id", "plan_operation_id",
+            },
+            "work_admission_completed": {"admission_id", "work_id"},
         }.get(event_type, set())
         return set(payload) == expected and all(isinstance(v, str) for v in payload.values())
 
@@ -311,6 +318,152 @@ class ExecutionControlTests(unittest.TestCase):
                 scope="plan", deadline=datetime(2026, 1, 1)
             )
 
+
+    def test_stage_admission_is_atomic_and_returns_run_scoped_permit(self):
+        result = self.control.admit_stage(
+            admission_id="stage-admission-1", work_id="stage-1",
+            plan_operation_id="operation-1",
+        )
+        self.assertTrue(result.accepted)
+        self.assertIsInstance(result.permit, WorkPermit)
+        self.assertEqual(result.permit.run_id, "run-1")
+        self.assertEqual(result.permit.admission_sequence, 1)
+        self.assertEqual(self.control.admissions["stage-admission-1"].status, "admitted")
+        self.assertEqual(self.control.events[-1].event_type, "plan_stage_admitted")
+        with self.assertRaises(FrozenInstanceError):
+            result.permit.work_id = "changed"
+
+    def test_only_one_stage_can_be_active_and_work_ids_are_unique(self):
+        first = self.control.admit_stage(
+            admission_id="stage-1", work_id="work-1", plan_operation_id="operation-1",
+        )
+        second = self.control.admit_stage(
+            admission_id="stage-2", work_id="work-2", plan_operation_id="operation-2",
+        )
+        duplicate = self.control.admit_stage(
+            admission_id="stage-3", work_id="work-1", plan_operation_id="operation-3",
+        )
+        self.assertTrue(first.accepted)
+        self.assertFalse(second.accepted)
+        self.assertEqual(second.reason, "stage_already_active")
+        self.assertFalse(duplicate.accepted)
+        self.assertEqual(duplicate.reason, "duplicate_work")
+        self.assertEqual(len(self.control.events), 1)
+
+    def test_child_admission_requires_active_parent_and_matching_operation(self):
+        stage = self.control.admit_stage(
+            admission_id="stage-1", work_id="stage-work", plan_operation_id="operation-1",
+        )
+        mismatch = self.control.admit_child_work(
+            admission_id="child-1", work_id="child-work", work_kind="invocation",
+            stage_admission_id=stage.permit.admission_id, plan_operation_id="operation-2",
+        )
+        accepted = self.control.admit_child_work(
+            admission_id="child-2", work_id="child-work-2", work_kind="invocation",
+            stage_admission_id=stage.permit.admission_id, plan_operation_id="operation-1",
+        )
+        self.assertFalse(mismatch.accepted)
+        self.assertEqual(mismatch.reason, "stage_operation_mismatch")
+        self.assertTrue(accepted.accepted)
+        self.assertEqual(self.control.events[-1].event_type, "child_work_admitted")
+
+    def test_cancellation_pending_allows_children_but_blocks_new_stages(self):
+        stage = self.control.admit_stage(
+            admission_id="stage-1", work_id="stage-work", plan_operation_id="operation-1",
+        )
+        self.control.request_cancel("request-1")
+        blocked = self.control.admit_stage(
+            admission_id="stage-2", work_id="stage-work-2", plan_operation_id="operation-2",
+        )
+        child = self.control.admit_child_work(
+            admission_id="child-1", work_id="child-work", work_kind="condition_evaluation",
+            stage_admission_id=stage.permit.admission_id, plan_operation_id="operation-1",
+        )
+        self.assertFalse(blocked.accepted)
+        self.assertEqual(blocked.reason, "cancellation_pending")
+        self.assertTrue(child.accepted)
+
+    def test_acknowledged_interruption_blocks_new_child_admissions(self):
+        stage = self.control.admit_stage(
+            admission_id="stage-1", work_id="stage-work", plan_operation_id="operation-1",
+        )
+        self.control.request_cancel("request-1")
+        self.control.acknowledge_cancel("request-1")
+        result = self.control.admit_child_work(
+            admission_id="child-1", work_id="child-work", work_kind="verification",
+            stage_admission_id=stage.permit.admission_id, plan_operation_id="operation-1",
+        )
+        self.assertFalse(result.accepted)
+        self.assertEqual(result.reason, "work_scope_not_permitted")
+
+    def test_stage_cannot_complete_until_all_children_complete(self):
+        stage = self.control.admit_stage(
+            admission_id="stage-1", work_id="stage-work", plan_operation_id="operation-1",
+        )
+        child = self.control.admit_child_work(
+            admission_id="child-1", work_id="child-work", work_kind="invocation",
+            stage_admission_id=stage.permit.admission_id, plan_operation_id="operation-1",
+        )
+        blocked = self.control.complete_admission(stage.permit)
+        self.assertFalse(blocked.accepted)
+        self.assertEqual(blocked.reason, "stage_has_pending_children")
+        completed_child = self.control.complete_admission(child.permit)
+        completed_stage = self.control.complete_admission(stage.permit)
+        self.assertTrue(completed_child.accepted)
+        self.assertTrue(completed_stage.accepted)
+        self.assertEqual(self.control.admissions["stage-1"].status, "completed")
+        self.assertEqual(self.control.admissions["child-1"].status, "completed")
+
+    def test_previously_admitted_child_can_complete_after_interruption(self):
+        stage = self.control.admit_stage(
+            admission_id="stage-1", work_id="stage-work", plan_operation_id="operation-1",
+        )
+        child = self.control.admit_child_work(
+            admission_id="child-1", work_id="invocation-1", work_kind="invocation",
+            stage_admission_id=stage.permit.admission_id, plan_operation_id="operation-1",
+        )
+        self.control.request_cancel("request-1")
+        self.control.acknowledge_cancel("request-1")
+        completed = self.control.complete_admission(child.permit)
+        self.assertTrue(completed.accepted)
+        self.assertTrue(self.control.complete_admission(stage.permit).accepted)
+
+    def test_permits_cannot_cross_runs_or_be_replayed(self):
+        stage = self.control.admit_stage(
+            admission_id="stage-1", work_id="stage-work", plan_operation_id="operation-1",
+        )
+        other = new_control(run_id="run-2")
+        self.assertEqual(other.complete_admission(stage.permit).reason, "wrong_run")
+        self.assertTrue(self.control.complete_admission(stage.permit).accepted)
+        replay = self.control.complete_admission(stage.permit)
+        self.assertFalse(replay.accepted)
+        self.assertEqual(replay.reason, "already_completed")
+
+    def test_close_rejects_pending_admissions_without_mutation(self):
+        self.control.admit_stage(
+            admission_id="stage-1", work_id="stage-work", plan_operation_id="operation-1",
+        )
+        before = self.control.event_stream.snapshot()
+        result = self.control.close()
+        after = self.control.event_stream.snapshot()
+        self.assertFalse(result.accepted)
+        self.assertEqual(result.reason, "pending_admissions")
+        self.assertIs(before.states["execution_control"], after.states["execution_control"])
+        self.assertEqual(before.events, after.events)
+
+    def test_prepared_admission_is_pure_and_stale_commit_is_rejected(self):
+        prepared = self.control.prepare_stage_admission(
+            admission_id="stage-1", work_id="stage-work", plan_operation_id="operation-1",
+        )
+        self.assertIsNotNone(prepared.transition)
+        self.assertEqual(self.control.admissions, {})
+        self.control.admit_stage(
+            admission_id="stage-2", work_id="stage-work-2", plan_operation_id="operation-2",
+        )
+        rejected = self.control.event_stream.commit(prepared.transition)
+        self.assertFalse(rejected.committed)
+        self.assertEqual(rejected.rejection_reason, "stale_state")
+        self.assertEqual(set(self.control.admissions), {"stage-2"})
 
     def test_control_state_and_events_share_one_stream_snapshot(self):
         self.control.request_cancel("request-1")
