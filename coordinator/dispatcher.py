@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Any, Literal, Mapping
+from typing import Any, Callable, Literal, Mapping
 
 from coordinator.availability import AvailabilityResult
 from coordinator.catalog import OperationDefinition
@@ -89,6 +89,7 @@ class Dispatcher:
         timeout_seconds: float,
         *,
         work_runner: WorkAdmissionRunner | None = None,
+        on_invocation_started: Callable[[], None] | None = None,
     ) -> DispatchResult:
         if not isinstance(operation, OperationDefinition):
             raise TypeError("operation must be an OperationDefinition.")
@@ -105,6 +106,8 @@ class Dispatcher:
         if not isinstance(parameters, Mapping):
             raise TypeError("parameters must be a mapping.")
         budget = _validate_timeout(timeout_seconds)
+        if on_invocation_started is not None and not callable(on_invocation_started):
+            raise TypeError("on_invocation_started must be callable or None.")
 
         declared = sorted(reference.implementation_id for reference in operation.implementations)
         assessed = [item.implementation_id for item in availability.candidates]
@@ -157,10 +160,15 @@ class Dispatcher:
             implementation_config=normalized,
         )
         try:
+            def invoke_selected():
+                if on_invocation_started is not None:
+                    on_invocation_started()
+                return selected.invoker(request, budget)
+
             response = execute_child_work(
                 work_runner, "invocation",
                 f"{plan_operation_id}:invocation:{operation.operation_id}",
-                lambda: selected.invoker(request, budget),
+                invoke_selected,
             )
             if not isinstance(response, InvocationResponse):
                 raise TypeError("Invoker returned an invalid response type.")
@@ -205,10 +213,12 @@ def dispatch_operation(
     timeout_seconds: float,
     *,
     work_runner: WorkAdmissionRunner | None = None,
+    on_invocation_started: Callable[[], None] | None = None,
 ) -> DispatchResult:
     """Functional façade for Dispatcher.dispatch."""
     return Dispatcher().dispatch(
         operation, plan_operation_id, availability, parameters,
         runtime_context, registry, timeout_seconds,
         work_runner=work_runner,
+        on_invocation_started=on_invocation_started,
     )
