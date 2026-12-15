@@ -16,7 +16,10 @@ from coordinator.implementations.registry import ImplementationDefinition, Regis
 from coordinator.invocation import InvocationResponse
 from coordinator.plan import Plan, PlanOperation
 from coordinator.runtime_context import build_runtime_context
-from coordinator.verification import VerificationResult
+from coordinator.verification import (
+    VerificationEvaluator, VerificationEvidence, VerificationObservation,
+    VerificationResult,
+)
 from coordinator.availability import ProbeResult
 
 
@@ -32,6 +35,7 @@ _CONTROL_EVENTS = (
     "cancellation_requested", "interruption_acknowledged",
     "plan_stage_admitted", "child_work_admitted", "work_started",
     "work_admission_completed", "follow_up_scope_started",
+    "follow_up_verification_admitted", "work_admission_superseded",
     "control_closed", "timeout_occurred",
 )
 
@@ -87,6 +91,29 @@ class _FailingVerification:
         )
 
 
+class _FollowUpProvider:
+    def __init__(self, control):
+        self.control = control
+        self.calls = []
+
+    def verify(self, request, timeout_seconds):
+        active = [
+            item for item in self.control.admissions.values()
+            if item.follow_up and item.plan_operation_id == request.plan_operation_id
+        ]
+        if len(active) != 1 or active[0].status != "started":
+            raise AssertionError("Provider must run only after Follow-up admission starts.")
+        self.calls.append(request.plan_operation_id)
+        return VerificationEvidence(tuple(
+            VerificationObservation(
+                criterion_id=item.criterion_id,
+                status="satisfied",
+                evidence_refs=(f"evidence:{item.criterion_id}",),
+            )
+            for item in request.verification.criteria
+        ))
+
+
 def _components(plan, invoker, verification=None):
     contracts = [
         EventContract(name, 1, frozenset({"execution_record"}), lambda data: True)
@@ -104,6 +131,7 @@ def _components(plan, invoker, verification=None):
     control = ExecutionControl(
         run_id="run-sequential", event_stream=stream,
         emitter=stream.register_emitter("execution_control"),
+        clock=lambda: BASE_TIME,
     )
     registry = Registry([
         ImplementationDefinition(
@@ -213,6 +241,67 @@ class SequentialExecutorTests(unittest.TestCase):
         self.assertEqual(record.status, "running")
         self.assertIsNotNone(record.follow_up_deadline)
         self.assertEqual(control.view().scope, "post_interruption_follow_up")
+
+    def test_follow_up_verifies_original_dispatched_operation_without_redispatch(self):
+        control_holder = {}
+        invocations = []
+
+        plan = Plan(
+            plan_id="plan-sequential",
+            operations=[
+                PlanOperation(
+                    "first", "create_slide_from_text",
+                    {"input_path": "first.txt", "output_path": "first.pptx"},
+                )
+            ],
+        )
+
+        def invoker(request, timeout):
+            invocations.append(request.plan_operation_id)
+            control_holder["control"].request_cancel("cancel-during-invocation")
+            return InvocationResponse("succeeded", evidence=("artifact-created",))
+
+        # Construct the run first so the provider can assert the effective
+        # Follow-up admission state at the exact provider-call boundary.
+        executor, record, control, _ = _components(
+            plan, invoker, verification=_Verification(),
+        )
+        control_holder["control"] = control
+        provider = _FollowUpProvider(control)
+        executor._verification_evaluator = VerificationEvaluator(provider)
+
+        result = executor.execute(
+            plan=plan,
+            execution_context=ExecutionContext(
+                observations={"source": "original-observation"},
+                evidence_sources={"artifact": "original-source"},
+            ),
+            runtime_context=build_runtime_context({}, {}),
+            timeout_seconds=30,
+        )
+        self.assertEqual(result.status, "running")
+        self.assertEqual(result.verification_results, ())
+
+        started_at = BASE_TIME.replace(second=10)
+        deadline = BASE_TIME.replace(second=40)
+        self.assertTrue(executor.begin_follow_up(
+            started_at=started_at, deadline=deadline,
+        ).committed)
+
+        pending = executor.process_follow_up_verifications()
+
+        self.assertTrue(pending.is_empty)
+        self.assertEqual(invocations, ["first"])
+        self.assertEqual(provider.calls, ["first"])
+        self.assertEqual(len(record.verification_results), 1)
+        self.assertEqual(record.verification_results[0].status, "verified")
+        follow_up_admissions = [
+            item for item in control.admissions.values() if item.follow_up
+        ]
+        self.assertEqual(len(follow_up_admissions), 1)
+        self.assertEqual(follow_up_admissions[0].status, "completed")
+        self.assertEqual(control.state, "interrupted")
+        self.assertIsNone(record.finished_at)
 
     def test_failed_verification_stops_later_operations(self):
         calls = []
