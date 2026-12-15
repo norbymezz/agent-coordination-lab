@@ -85,6 +85,10 @@ class AuthorizationRequirement:
     description: str
     consent_required: bool = False
 
+    def __post_init__(self) -> None:
+        if not isinstance(self.consent_required, bool):
+            raise TypeError("consent_required must be a boolean.")
+
 
 @dataclass(frozen=True)
 class ImplementationReference:
