@@ -463,6 +463,38 @@ class ExecutorInterruptedFinalizationTests(unittest.TestCase):
         self.assertEqual(control.view().scope, "closed")
         self.assertTrue(all(item.status == "completed" for item in control.admissions.values()))
 
+    def test_no_window_finalization_rejects_terminal_eligible_verification(self):
+        executor, record, control, stream = _context()
+        now = datetime.now(timezone.utc)
+        stage = control.admit_stage(
+            admission_id="stage-eligible", work_id="stage-eligible-work", plan_operation_id="first",
+        )
+        invocation = control.admit_child_work(
+            admission_id="invoke-eligible", work_id="invoke-eligible-work",
+            work_kind="invocation", stage_admission_id=stage.permit.admission_id,
+            plan_operation_id="first",
+        )
+        self.assertTrue(control.start_work(invocation.permit).accepted)
+        record.update_operation_result(
+            OperationResult("first", "running"), timestamp=now,
+        )
+        record.update_operation_result(
+            OperationResult("first", "succeeded"), timestamp=now,
+        )
+        self.assertTrue(control.complete_admission(invocation.permit).accepted)
+        self.assertTrue(control.complete_admission(stage.permit).accepted)
+        self.assertTrue(control.request_cancel("cancel-eligible").accepted)
+        self.assertTrue(control.acknowledge_cancel("cancel-eligible").accepted)
+        before = stream.snapshot()
+
+        result = executor.finalize_interrupted(timestamp=now + timedelta(seconds=2))
+
+        self.assertFalse(result.committed)
+        self.assertEqual(result.rejection_reason, "eligible_verification_pending")
+        self.assertIs(before.events, stream.snapshot().events)
+        self.assertIsNone(record.finished_at)
+        self.assertFalse(stream.is_closed)
+
     def test_no_window_finalization_derives_timed_out_from_control_cause(self):
         executor, record, control, stream = _context()
         now = datetime.now(timezone.utc)
