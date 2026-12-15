@@ -638,7 +638,7 @@ class _ExecutionRecordDraft:
         *,
         timestamp: datetime | None = None,
     ) -> None:
-        """Retain one typed deadline finalization without fabricating a collaborator result."""
+        """Retain one typed interruption finalization without fabricating a collaborator result."""
         self._ensure_running()
         if not isinstance(resolution, FollowUpResolution):
             raise TypeError("resolution must be a FollowUpResolution.")
