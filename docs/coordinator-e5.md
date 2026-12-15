@@ -166,7 +166,7 @@ Implemented in `coordinator/coordinator.py`:
 
 Pre-start cancellation records the existing cancellation request and acknowledgement before atomically closing the pending ExecutionRecord and ExecutionControl with EventStream. It creates no operation-result slots. The Coordinator lock is held across the short arbitration/finalization transition, never across Executor execution.
 
-Tests added in `GeneralCoordinatorExecutionTests` cover cancellation before start, cancellation winning while a worker is queued, start winning the handshake, and worker-submission failure. The user must run the full local suite before E5.2 is considered validated.
+Tests added in `GeneralCoordinatorExecutionTests` cover cancellation before start, cancellation winning while a worker is queued, start winning the handshake, cooperative cancellation while running, worker-submission failure, and isolation between two independently executed runs. The user must run the full local suite before E5.2 is considered validated.
 
 Not yet implemented:
 
