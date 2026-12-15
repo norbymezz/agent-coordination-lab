@@ -11,8 +11,10 @@ from coordinator.main import run_workflow
 from coordinator.coordinator import Coordinator
 from coordinator.execution_context import ExecutionContext
 from coordinator.implementations.registry import Registry
-from coordinator.plan import Plan
+from coordinator.plan import Plan, PlanOperation
 from coordinator.runtime_context import build_runtime_context
+from coordinator.execution_record import OperationResult, VerificationResult
+from coordinator.validator import validate_plan
 
 
 class CoordinatorWorkflowTests(unittest.TestCase):
@@ -240,6 +242,32 @@ class _DeferredCoordinatorPool:
         return None
 
 
+class _SuccessfulFollowUpVerifier:
+    def evaluate(self, request, timeout_seconds, *, work_runner):
+        work_runner.run("verification", f"verify-{request.plan_operation_id}", lambda: None)
+        return VerificationResult(request.plan_operation_id, "verified")
+
+
+def _valid_coordinated_plan(plan_id="plan-follow-up"):
+    return Plan(
+        plan_id=plan_id,
+        operations=[
+            PlanOperation(
+                id="first",
+                operation="create_slide_from_text",
+                parameters={"input_path": "first.txt", "output_path": "first.pptx"},
+            ),
+        ],
+    )
+
+
+def _replace_pool_with_deferred(coordinator):
+    pool = _DeferredCoordinatorPool()
+    coordinator._pool.shutdown()
+    coordinator._pool = pool
+    return pool
+
+
 class GeneralCoordinatorExecutionTests(unittest.TestCase):
     def test_cancel_before_start_closes_pending_run_without_operation_slots(self):
         coordinator = _multi_run_coordinator()
@@ -337,6 +365,97 @@ class GeneralCoordinatorExecutionTests(unittest.TestCase):
         self.assertEqual(second_view.lifecycle, "finished")
         self.assertNotEqual(first_view.run_id, second_view.run_id)
         self.assertIsNot(coordinator._runs[first].event_stream, coordinator._runs[second].event_stream)
+        pool.shutdown()
+
+    def test_interruption_with_readiness_only_finalizes_without_follow_up(self):
+        coordinator = _multi_run_coordinator()
+        pool = _replace_pool_with_deferred(coordinator)
+        plan = _valid_coordinated_plan()
+        run_id = coordinator.create_execution(
+            plan=plan, execution_context=ExecutionContext(),
+            runtime_context=build_runtime_context({}, {}), timeout_seconds=30,
+        )
+        entry = coordinator._runs[run_id]
+        executor, record, control = entry.executor, entry.execution_record, entry.execution_control
+
+        def interrupted_execution(**kwargs):
+            record.record_validation_result(validate_plan(plan))
+            record.start(plan)
+            stage = control.admit_stage(
+                admission_id="stage-ready", work_id="stage-ready-work", plan_operation_id="first",
+            )
+            readiness = control.admit_child_work(
+                admission_id="condition-ready", work_id="condition-ready-work",
+                work_kind="condition_evaluation", stage_admission_id=stage.permit.admission_id,
+                plan_operation_id="first",
+            )
+            control.start_work(readiness.permit)
+            control.request_cancel("cancel-ready")
+            control.acknowledge_cancel("cancel-ready")
+            executor._follow_up_inputs = (plan, entry.execution_context, entry.runtime_context)
+
+        executor.execute = interrupted_execution
+        self.assertTrue(coordinator.execute(run_id).accepted)
+        pool.callback()
+        view = coordinator.get_execution(run_id)
+
+        self.assertEqual(view.lifecycle, "finished")
+        self.assertEqual(view.result, "cancelled")
+        self.assertEqual(view.execution.status, "cancelled")
+        self.assertIsNone(view.execution.follow_up_started_at)
+        self.assertEqual(
+            [(item.category, item.status, item.reason) for item in view.execution.follow_up_resolutions],
+            [("readiness", "unknown", "interrupted_without_follow_up")],
+        )
+        self.assertTrue(entry.event_stream.is_closed)
+        pool.shutdown()
+
+    def test_eligible_verification_runs_inside_bounded_follow_up_and_closes_atomically(self):
+        coordinator = _multi_run_coordinator()
+        pool = _replace_pool_with_deferred(coordinator)
+        plan = _valid_coordinated_plan()
+        run_id = coordinator.create_execution(
+            plan=plan, execution_context=ExecutionContext(),
+            runtime_context=build_runtime_context({}, {}), timeout_seconds=30,
+        )
+        entry = coordinator._runs[run_id]
+        executor, record, control = entry.executor, entry.execution_record, entry.execution_control
+        executor._verification_evaluator = _SuccessfulFollowUpVerifier()
+
+        def interrupted_execution(**kwargs):
+            record.record_validation_result(validate_plan(plan))
+            record.start(plan)
+            stage = control.admit_stage(
+                admission_id="stage-invoke", work_id="stage-invoke-work", plan_operation_id="first",
+            )
+            invocation = control.admit_child_work(
+                admission_id="invoke-complete", work_id="invoke-complete-work",
+                work_kind="invocation", stage_admission_id=stage.permit.admission_id,
+                plan_operation_id="first",
+            )
+            control.start_work(invocation.permit)
+            record.update_operation_result(
+                OperationResult("first", "succeeded"),
+            )
+            control.complete_admission(invocation.permit)
+            control.complete_admission(stage.permit)
+            control.request_cancel("cancel-after-dispatch")
+            control.acknowledge_cancel("cancel-after-dispatch")
+            executor._follow_up_inputs = (plan, entry.execution_context, entry.runtime_context)
+
+        executor.execute = interrupted_execution
+        self.assertTrue(coordinator.execute(run_id).accepted)
+        pool.callback()
+        view = coordinator.get_execution(run_id)
+
+        self.assertEqual(view.lifecycle, "finished")
+        self.assertEqual(view.result, "cancelled")
+        self.assertEqual(view.execution.status, "cancelled")
+        self.assertIsNotNone(view.execution.follow_up_started_at)
+        self.assertEqual(view.execution.verification_results[0].status, "verified")
+        self.assertEqual(view.execution.follow_up_resolutions, ())
+        self.assertTrue(entry.event_stream.is_closed)
+        self.assertEqual(view.events[-1].event_type, "control_closed")
         pool.shutdown()
 
     def test_worker_submission_failure_is_retained_as_initialization_failure(self):
