@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 from coordinator.execution_control import ExecutionControl, WorkPermit
 from coordinator.event_stream import EventContract, EventStream
+from coordinator.work_admission import WorkAdmissionGate, create_executor_admission_gate
 
 BASE_TIME = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
@@ -97,6 +98,75 @@ def new_control(run_id="run-1", *, clock=None):
     )
     emitter = stream.register_emitter("execution_control")
     return ExecutionControl(run_id=run_id, event_stream=stream, emitter=emitter)
+
+
+class WorkAdmissionGateTests(unittest.TestCase):
+    def setUp(self):
+        self.control = new_control(run_id="gate-run", clock=FakeClock())
+        self.gate = create_executor_admission_gate(self.control)
+
+    def test_gate_constructor_is_restricted_to_factory(self):
+        with self.assertRaises(TypeError):
+            WorkAdmissionGate(
+                self.control, stage_permit=None, allowed_kinds=frozenset(),
+                executor=True, _token=object(),
+            )
+
+    def test_executor_gate_admits_stages_and_scopes_child_capability(self):
+        stage = self.gate.admit_stage(
+            admission_id="stage-1", work_id="stage-work", plan_operation_id="operation-1",
+        )
+        self.assertTrue(stage.accepted)
+        child_gate = self.gate.scope_stage(
+            stage.permit, allowed_work_kinds={"condition_evaluation", "invocation"},
+        )
+        child = child_gate.admit_child_work(
+            admission_id="child-1", work_id="child-work", work_kind="condition_evaluation",
+        )
+        self.assertTrue(child.accepted)
+        self.assertFalse(hasattr(child_gate, "event_stream"))
+        with self.assertRaises(PermissionError):
+            child_gate.admit_stage(
+                admission_id="stage-2", work_id="other-stage", plan_operation_id="operation-2",
+            )
+        with self.assertRaises(PermissionError):
+            self.gate.admit_child_work(
+                admission_id="child-2", work_id="other-child", work_kind="invocation",
+            )
+
+    def test_stage_gate_cannot_expand_its_allowed_work_scope(self):
+        stage = self.gate.admit_stage(
+            admission_id="stage-1", work_id="stage-work", plan_operation_id="operation-1",
+        )
+        child_gate = self.gate.scope_stage(
+            stage.permit, allowed_work_kinds={"condition_evaluation"},
+        )
+        with self.assertRaises(PermissionError):
+            child_gate.admit_child_work(
+                admission_id="child-1", work_id="invoke-work", work_kind="invocation",
+            )
+
+    def test_child_gate_can_complete_only_its_own_admitted_kind_and_stage(self):
+        stage = self.gate.admit_stage(
+            admission_id="stage-1", work_id="stage-work", plan_operation_id="operation-1",
+        )
+        child_gate = self.gate.scope_stage(
+            stage.permit, allowed_work_kinds={"invocation"},
+        )
+        child = child_gate.admit_child_work(
+            admission_id="child-1", work_id="invoke-work", work_kind="invocation",
+        )
+        self.assertTrue(child_gate.complete_child_work(child.permit).accepted)
+        self.assertTrue(self.gate.complete_stage(stage.permit).accepted)
+
+    def test_gate_rejects_stage_scope_after_interruption(self):
+        stage = self.gate.admit_stage(
+            admission_id="stage-1", work_id="stage-work", plan_operation_id="operation-1",
+        )
+        self.control.request_cancel("request-1")
+        self.control.acknowledge_cancel("request-1")
+        with self.assertRaises(ValueError):
+            self.gate.scope_stage(stage.permit, allowed_work_kinds={"invocation"})
 
 
 class ExecutionControlTests(unittest.TestCase):
