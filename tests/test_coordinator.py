@@ -3,10 +3,16 @@
 import json
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
 from coordinator.main import run_workflow
+from coordinator.coordinator import Coordinator
+from coordinator.execution_context import ExecutionContext
+from coordinator.implementations.registry import Registry
+from coordinator.plan import Plan
+from coordinator.runtime_context import build_runtime_context
 
 
 class CoordinatorWorkflowTests(unittest.TestCase):
@@ -87,19 +93,7 @@ class CoordinatorWorkflowTests(unittest.TestCase):
                 run_workflow(source, Path(directory) / "result.pdf")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
-
 # General multi-run Coordinator composition tests.
-from datetime import datetime, timezone
-
-from coordinator.coordinator import Coordinator
-from coordinator.execution_context import ExecutionContext
-from coordinator.implementations.registry import Registry
-from coordinator.plan import Plan
-from coordinator.runtime_context import build_runtime_context
 
 
 _COORDINATOR_BASE_TIME = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -228,3 +222,7 @@ class GeneralCoordinatorCompositionTests(unittest.TestCase):
             Coordinator(**{**kwargs, "follow_up_duration_seconds": 0})
         with self.assertRaises(ValueError):
             Coordinator(**kwargs, max_workers=0)
+
+
+if __name__ == "__main__":
+    unittest.main()
