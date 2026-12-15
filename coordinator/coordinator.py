@@ -399,8 +399,8 @@ class Coordinator:
                     return
                 raise RuntimeError(started.rejection_reason or "follow_up_start_rejected")
 
-            pending = executor.process_follow_up_verifications()
             monotonic_deadline = time.monotonic() + self._follow_up_duration_seconds
+            pending = executor.process_follow_up_verifications()
             while pending.items and time.monotonic() < monotonic_deadline:
                 eligible = executor.eligible_follow_up_verifications()
                 if eligible:
