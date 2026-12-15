@@ -440,16 +440,19 @@ class ExecutionControlTests(unittest.TestCase):
             admission_id="invoke-1", work_id="invoke-work", work_kind="invocation",
             stage_admission_id=stage.permit.admission_id, plan_operation_id="operation-1",
         )
-        self.assertEqual(self.control.eligible_follow_up_operations(), ())
+        self.assertEqual(self.control.pre_interruption_dispatch_operations(), ())
         self.control.request_cancel("request-1")
         self.control.acknowledge_cancel("request-1")
-        self.assertEqual(self.control.eligible_follow_up_operations(), ("operation-1",))
+        self.assertEqual(self.control.pre_interruption_dispatch_operations(), ("operation-1",))
+        self.control.complete_admission(stage.permit)
+        self.control.close()
+        self.assertEqual(self.control.pre_interruption_dispatch_operations(), ())
 
     def test_follow_up_eligibility_excludes_invocation_admitted_after_interruption(self):
         self.control.acknowledge_timeout(
             scope="plan", deadline=BASE_TIME + timedelta(minutes=1),
         )
-        self.assertEqual(self.control.eligible_follow_up_operations(), ())
+        self.assertEqual(self.control.pre_interruption_dispatch_operations(), ())
 
     def test_permit_must_match_canonical_admission_sequence(self):
         result = self.control.admit_stage(
