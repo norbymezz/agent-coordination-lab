@@ -423,9 +423,33 @@ class Coordinator:
                 entry.result, entry.finished_at, entry.lifecycle = "initialization_failed", self._clock(), "finished"
                 return CoordinatorActionResult(True)
             if not stream.is_closed:
-                if entry.execution_record is not None and entry.execution_record.state.finished_at is None:
-                    return CoordinatorActionResult(False, "technical_execution_not_finalized")
-                stream.close()
+                record, control = entry.execution_record, entry.execution_control
+                if record is not None and record.state.finished_at is None:
+                    if record.status != "pending" or control is None:
+                        return CoordinatorActionResult(False, "technical_execution_not_finalized")
+                    try:
+                        cancellation = entry.failure_code == "pre_start_cancellation_finalization_failed"
+                        if cancellation:
+                            control_state = control.view().state
+                            request_id = f"coordinator-cancel-{entry.run_id}"
+                            if control_state == "active":
+                                control.request_cancel(request_id)
+                                control_state = control.view().state
+                            if control_state == "cancellation_pending":
+                                control.acknowledge_cancel(request_id)
+                        target_status = "cancelled" if cancellation else "initialization_failed"
+                        timestamp = self._clock()
+                        rp = record.prepare_close(target_status, timestamp=timestamp)
+                        cp = control.prepare_close()
+                        if rp.transition is None or cp.transition is None:
+                            return CoordinatorActionResult(False, "pending_run_close_rejected")
+                        committed = stream.commit_and_close(rp.transition, cp.transition)
+                        if not committed.committed:
+                            return CoordinatorActionResult(False, "pending_run_close_rejected")
+                    except Exception:
+                        return CoordinatorActionResult(False, "pending_run_close_failed")
+                else:
+                    stream.close()
             status = entry.execution_record.status if entry.execution_record is not None else None
             entry.result = "initialization_failed" if entry.failure_code and "initialization" in entry.failure_code else ("cancelled" if status == "cancelled" else "succeeded" if status == "success" else "failed")
             entry.finished_at, entry.failure_code, entry.lifecycle = self._clock(), None, "finished"
