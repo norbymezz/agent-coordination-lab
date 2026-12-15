@@ -117,6 +117,8 @@ class VerificationObservation:
             raise ValueError("evidence_refs must contain safe evidence references.")
         object.__setattr__(self, "evidence_refs", references)
         _validate_reason_code(self.reason_code)
+        if self.status in {"satisfied", "not_satisfied"} and not references:
+            raise ValueError("Conclusive observations require evidence references.")
         if self.status == "unknown" and self.reason_code is None:
             raise ValueError("Unknown observations require a reason_code.")
         if self.status != "unknown" and self.reason_code is not None:
@@ -262,6 +264,14 @@ class VerificationEvaluator:
             for item in ordered
             for reference in item.evidence_refs
         )
+        diagnostics = tuple(evidence.diagnostics)
+        if any(item.status == "not_satisfied" for item in ordered):
+            return VerificationResult(
+                plan_operation_id=plan_operation_id,
+                status="failed",
+                evidence=result_evidence,
+                errors=diagnostics,
+            )
         if missing:
             errors = ("verification_evidence_incomplete", *tuple(
                 f"verification_missing_{item}" for item in criterion_ids if item in missing
@@ -271,15 +281,6 @@ class VerificationEvaluator:
                 status="not_verifiable",
                 evidence=result_evidence,
                 errors=errors,
-            )
-
-        diagnostics = tuple(evidence.diagnostics)
-        if any(item.status == "not_satisfied" for item in ordered):
-            return VerificationResult(
-                plan_operation_id=plan_operation_id,
-                status="failed",
-                evidence=result_evidence,
-                errors=diagnostics,
             )
         if all(item.status == "satisfied" for item in ordered):
             return VerificationResult(
