@@ -642,12 +642,21 @@ class _ExecutionRecordDraft:
         self._ensure_running()
         if not isinstance(resolution, FollowUpResolution):
             raise TypeError("resolution must be a FollowUpResolution.")
-        if self._follow_up_started_at is None or self._follow_up_deadline is None:
-            raise RuntimeError("Follow-up resolution requires an active follow-up window.")
         when = timestamp or resolution.finalized_at
         _validate_timestamp(when, "timestamp")
-        if when < self._follow_up_deadline:
-            raise ValueError("Follow-up resolution cannot be finalized before its deadline.")
+        has_follow_up_window = (
+            self._follow_up_started_at is not None
+            and self._follow_up_deadline is not None
+        )
+        if resolution.reason == "interrupted_without_follow_up":
+            if has_follow_up_window:
+                raise RuntimeError("No-window interruption resolution cannot use an active Follow-up window.")
+        else:
+            if not has_follow_up_window:
+                raise RuntimeError("Deadline resolution requires an active Follow-up window.")
+            if when < self._follow_up_deadline:
+                raise ValueError("Follow-up resolution cannot be finalized before its deadline.")
+        self._ensure_not_before_start(when)
         if resolution.finalized_at != when:
             raise ValueError("resolution.finalized_at must match the event timestamp.")
         self._require_operation(resolution.plan_operation_id)
@@ -678,7 +687,7 @@ class _ExecutionRecordDraft:
                 raise RuntimeError("A verification result already exists for this operation.")
             self._verification_results.append(VerificationResult(
                 plan_operation_id=resolution.plan_operation_id, status="not_verifiable",
-                errors=("follow_up_deadline_expired",),
+                errors=(resolution.reason,),
             ))
             self._append_event(
                 "verification_result_recorded", when,
@@ -726,6 +735,25 @@ class _ExecutionRecordDraft:
         if timestamp < self._follow_up_deadline and resolutions:
             raise ValueError("Pending follow-up work cannot be finalized before the deadline.")
         for resolution in resolutions:
+            self.record_follow_up_resolution(resolution, timestamp=timestamp)
+        self.close(status, timestamp=timestamp)
+
+    def finalize_interrupted(
+        self,
+        resolutions: tuple[FollowUpResolution, ...],
+        status: ExecutionStatus,
+        *,
+        timestamp: datetime,
+    ) -> None:
+        """Resolve interruption obligations and close without a Follow-up window."""
+        self._ensure_running()
+        if self._follow_up_started_at is not None or self._follow_up_deadline is not None:
+            raise RuntimeError("Interrupted finalization without Follow-up requires no active window.")
+        _validate_timestamp(timestamp, "timestamp")
+        self._ensure_not_before_start(timestamp)
+        for resolution in resolutions:
+            if resolution.reason != "interrupted_without_follow_up":
+                raise ValueError("No-window resolutions require interrupted_without_follow_up reason.")
             self.record_follow_up_resolution(resolution, timestamp=timestamp)
         self.close(status, timestamp=timestamp)
 
@@ -1198,6 +1226,12 @@ class ExecutionRecord:
         *, timestamp: datetime,
     ) -> PreparationResult:
         return self._prepare("finalize_follow_up", resolutions, status, timestamp=timestamp)
+
+    def prepare_finalize_interrupted(
+        self, resolutions: tuple[FollowUpResolution, ...], status: ExecutionStatus,
+        *, timestamp: datetime,
+    ) -> PreparationResult:
+        return self._prepare("finalize_interrupted", resolutions, status, timestamp=timestamp)
 
     def prepare_set_follow_up_window(self, *, started_at: datetime, deadline: datetime) -> PreparationResult:
         return self._prepare("set_follow_up_window", started_at=started_at, deadline=deadline)
