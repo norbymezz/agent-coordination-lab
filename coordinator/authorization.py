@@ -36,9 +36,10 @@ class AuthorizationContextView:
     actor: Mapping[str, object]
     resources: Mapping[str, object]
     application: Mapping[str, object]
+    environment: Mapping[str, object]
 
     def __post_init__(self) -> None:
-        for name in ("actor", "resources", "application"):
+        for name in ("actor", "resources", "application", "environment"):
             value = freeze_runtime_value(getattr(self, name))
             if not isinstance(value, Mapping):
                 raise TypeError(f"{name} must be a mapping.")
