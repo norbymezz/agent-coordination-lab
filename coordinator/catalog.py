@@ -7,11 +7,13 @@ assess the runtime availability of implementations.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import re
 from types import MappingProxyType
 from typing import Literal, Mapping
 
 
 DataType = Literal["string", "integer", "number", "boolean", "object", "array"]
+_VERIFICATION_CRITERION_ID = re.compile(r"^[a-z][a-z0-9_.-]{0,63}$")
 
 
 @dataclass(frozen=True)
@@ -105,8 +107,8 @@ class VerificationCriterion:
     description: str
 
     def __post_init__(self) -> None:
-        if not isinstance(self.criterion_id, str) or not self.criterion_id.strip():
-            raise ValueError("criterion_id must be a non-empty string.")
+        if not isinstance(self.criterion_id, str) or not _VERIFICATION_CRITERION_ID.fullmatch(self.criterion_id):
+            raise ValueError("criterion_id must be a stable safe identifier.")
         if not isinstance(self.description, str) or not self.description.strip():
             raise ValueError("criterion description must be a non-empty string.")
 
@@ -121,6 +123,8 @@ class VerificationDefinition:
 
     def __post_init__(self) -> None:
         criteria = tuple(self.criteria)
+        if not criteria:
+            raise ValueError("verification criteria must not be empty.")
         if not all(isinstance(item, VerificationCriterion) for item in criteria):
             raise TypeError("criteria must contain VerificationCriterion values.")
         identifiers = [item.criterion_id for item in criteria]
