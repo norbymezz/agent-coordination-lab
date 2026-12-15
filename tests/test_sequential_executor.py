@@ -162,6 +162,31 @@ class SequentialExecutorTests(unittest.TestCase):
         self.assertEqual(control.state, "closed")
         self.assertFalse(stream.snapshot().closed)
 
+    def test_validation_failure_closes_record_and_control_in_one_commit(self):
+        plan = Plan(plan_id="plan-sequential", operations=[])
+        executor, record, control, stream = _components(
+            plan, lambda *_: InvocationResponse("succeeded")
+        )
+
+        result = executor.execute(
+            plan=plan,
+            execution_context=ExecutionContext(),
+            runtime_context=build_runtime_context({}, {}),
+            timeout_seconds=30,
+        )
+
+        self.assertEqual(result.status, "validation_failed")
+        self.assertEqual(control.state, "closed")
+        self.assertEqual(
+            [event.event_type for event in stream.snapshot().events[-3:]],
+            [
+                "plan_validation_completed",
+                "execution_closed",
+                "control_closed",
+            ],
+        )
+        self.assertEqual(result.operation_results, ())
+
     def test_environment_mismatch_is_rejected_before_record_mutation(self):
         plan = Plan(
             plan_id="plan-sequential",
