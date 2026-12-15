@@ -113,7 +113,7 @@ class WorkAdmission:
     work_kind: str
     stage_admission_id: str | None
     plan_operation_id: str
-    status: Literal["admitted", "completed"] = "admitted"
+    status: Literal["admitted", "started", "completed"] = "admitted"
     _permit_token: object = field(default_factory=object, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -127,7 +127,7 @@ class WorkAdmission:
             "consent", "invocation", "verification",
         }:
             raise ValueError("Unsupported work kind.")
-        if self.status not in {"admitted", "completed"}:
+        if self.status not in {"admitted", "started", "completed"}:
             raise ValueError("Unsupported work-admission status.")
         if self.work_kind == "stage" and self.stage_admission_id is not None:
             raise ValueError("A stage admission cannot have a parent stage.")
@@ -211,7 +211,7 @@ class _ExecutionControlDraft:
             return self._result(accepted=False, reason="cancellation_pending")
         if admission_id in self._admissions or any(a.work_id == work_id for a in self._admissions.values()):
             return self._result(accepted=False, reason="duplicate_work")
-        if any(a.work_kind == "stage" and a.status == "admitted" for a in self._admissions.values()):
+        if any(a.work_kind == "stage" and a.status != "completed" for a in self._admissions.values()):
             return self._result(accepted=False, reason="stage_already_active")
         self._admissions[admission_id] = WorkAdmission(
             admission_id, work_id, "stage", None, plan_operation_id,
@@ -241,7 +241,7 @@ class _ExecutionControlDraft:
         if admission_id in self._admissions or any(a.work_id == work_id for a in self._admissions.values()):
             return self._result(accepted=False, reason="duplicate_work")
         stage = self._admissions.get(stage_admission_id)
-        if stage is None or stage.work_kind != "stage" or stage.status != "admitted":
+        if stage is None or stage.work_kind != "stage" or stage.status == "completed":
             return self._result(accepted=False, reason="stage_not_active")
         if stage.plan_operation_id != plan_operation_id:
             return self._result(accepted=False, reason="stage_operation_mismatch")
@@ -253,6 +253,38 @@ class _ExecutionControlDraft:
             data={"admission_id": admission_id, "work_id": work_id,
                   "work_kind": work_kind, "stage_admission_id": stage_admission_id,
                   "plan_operation_id": plan_operation_id},
+        )
+        return self._result(accepted=True, event_sequence=event.sequence)
+
+    def start_work(self, permit: WorkPermit) -> ControlResult:
+        if not isinstance(permit, WorkPermit):
+            raise TypeError("permit must be a WorkPermit.")
+        if permit.run_id != self._run_id:
+            return self._result(accepted=False, reason="wrong_run")
+        admission = self._admissions.get(permit.admission_id)
+        if admission is None or (
+            admission.work_id != permit.work_id
+            or admission.work_kind != permit.work_kind
+            or admission.stage_admission_id != permit.stage_admission_id
+            or admission.plan_operation_id != permit.plan_operation_id
+            or admission._permit_token is not permit._token
+        ):
+            return self._result(accepted=False, reason="invalid_permit")
+        if admission.status == "started":
+            return self._result(accepted=False, idempotent=True, reason="already_started")
+        if admission.status == "completed":
+            return self._result(accepted=False, reason="already_completed")
+        if self._scope_closed or self._state in {"interrupted", "closed"}:
+            return self._result(accepted=False, reason="work_scope_not_permitted")
+        self._admissions[admission.admission_id] = WorkAdmission(
+            admission.admission_id, admission.work_id, admission.work_kind,
+            admission.stage_admission_id, admission.plan_operation_id, "started",
+            _permit_token=admission._permit_token,
+        )
+        event = self._append_event(
+            "work_started",
+            data={"admission_id": admission.admission_id, "work_id": admission.work_id,
+                  "work_kind": admission.work_kind},
         )
         return self._result(accepted=True, event_sequence=event.sequence)
 
@@ -272,7 +304,7 @@ class _ExecutionControlDraft:
         if admission.status == "completed":
             return self._result(accepted=False, idempotent=True, reason="already_completed")
         if admission.work_kind == "stage" and any(
-            child.stage_admission_id == admission.admission_id and child.status == "admitted"
+            child.stage_admission_id == admission.admission_id and child.status != "completed"
             for child in self._admissions.values()
         ):
             return self._result(accepted=False, reason="stage_has_pending_children")
@@ -408,7 +440,7 @@ class _ExecutionControlDraft:
     def close(self) -> ControlResult:
         if self._scope_closed or self._state == "closed":
             return self._result(accepted=False, idempotent=True, reason="already_closed")
-        if any(admission.status == "admitted" for admission in self._admissions.values()):
+        if any(admission.status != "completed" for admission in self._admissions.values()):
             return self._result(accepted=False, reason="pending_admissions")
 
         request_id = self._pending_request_id
@@ -569,7 +601,7 @@ class ExecutionControl:
         "cancellation_requested", "cancellation_withdrawn",
         "interruption_acknowledged", "timeout_occurred",
         "cancellation_no_longer_applicable", "control_closed",
-        "plan_stage_admitted", "child_work_admitted", "work_admission_completed",
+        "plan_stage_admitted", "child_work_admitted", "work_started", "work_admission_completed",
     })
 
     def __init__(
@@ -814,6 +846,20 @@ class ExecutionControl:
             return "invalid_permit"
         return None
 
+    def prepare_work_start(self, permit: WorkPermit) -> PreparationResult:
+        reason = self._permit_validation_reason(permit)
+        if reason is not None:
+            return PreparationResult(rejection_reason=reason)
+        return self._prepare("start_work", permit)[0]
+
+    def start_work(self, permit: WorkPermit) -> WorkAdmissionResult:
+        reason = self._permit_validation_reason(permit)
+        if reason is not None:
+            return WorkAdmissionResult(False, reason)
+        p, o, n = self._prepare("start_work", permit)
+        result = self._apply(p, o, n)
+        return WorkAdmissionResult(result.accepted, result.reason, event_sequence=result.event_sequence)
+
     def prepare_admission_completion(self, permit: WorkPermit) -> PreparationResult:
         reason = self._permit_validation_reason(permit)
         if reason is not None:
@@ -829,10 +875,10 @@ class ExecutionControl:
         return WorkAdmissionResult(result.accepted, result.reason, event_sequence=result.event_sequence)
 
     def pre_interruption_dispatch_operations(self) -> tuple[str, ...]:
-        """Return operation identities with invocation admissions before interruption.
+        """Return operations whose invocation work actually started before interruption.
 
-        This reports provenance only. Follow-up admission and deadline eligibility
-        are enforced by a later WorkAdmissionGate increment.
+        ExecutionRecord remains authoritative for whether dispatch began and could
+        have produced effects. This method supplies the control-event provenance.
         """
         snapshot, state, events = self._snapshot()
         if state.state != "interrupted" or state.scope_closed:
@@ -849,14 +895,14 @@ class ExecutionControl:
         for admission in state.admissions.values():
             if admission.work_kind != "invocation":
                 continue
-            canonical = next((
+            started = next((
                 event for event in snapshot.events
                 if event.source == "execution_control"
-                and event.event_type == "child_work_admitted"
+                and event.event_type == "work_started"
                 and event.data.get("payload", {}).get("admission_id") == admission.admission_id
             ), None)
-            if canonical is not None and canonical.sequence < interruption:
-                admitted.append((canonical.sequence, admission.plan_operation_id))
+            if started is not None and started.sequence < interruption:
+                admitted.append((started.sequence, admission.plan_operation_id))
         return tuple(dict.fromkeys(operation_id for _, operation_id in sorted(admitted)))
 
     def prepare_request_cancel(self, request_id: str) -> PreparationResult:
