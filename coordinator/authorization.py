@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
@@ -176,6 +176,10 @@ class AuthorizationResult:
     reason_code: str | None = None
 
     def __post_init__(self) -> None:
+        for name in ("plan_operation_id", "operation_id"):
+            value = getattr(self, name)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{name} must be a non-empty string.")
         if self.status not in {"authorized", "denied", "unknown"}:
             raise ValueError("Unsupported authorization status.")
         if self.policy_status not in {"permitted", "prohibited", "unknown"}:
@@ -193,6 +197,9 @@ class AuthorizationResult:
             isinstance(item, AuthorizationRequirementResult) for item in requirements
         ):
             raise TypeError("requirements must contain AuthorizationRequirementResult values.")
+        identifiers = [item.requirement_id for item in requirements]
+        if len(identifiers) != len(set(identifiers)):
+            raise ValueError("Authorization result requirement identifiers must be unique.")
         object.__setattr__(self, "requirements", requirements)
         policy_statuses = [self.policy_status] + [
             item.policy_status for item in requirements
@@ -380,7 +387,7 @@ class AuthorizationEvaluator:
             policy_evidence=operation_decision.evidence,
             consent_status=consent_status,
             requirements=tuple(requirement_results),
-            reason_code=reason,
+            reason_code=operation_decision.reason_code or reason,
         )
 
     def _evaluate_operation_policy(
