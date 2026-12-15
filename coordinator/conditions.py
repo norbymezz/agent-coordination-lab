@@ -147,11 +147,16 @@ def _validate_reason_code(value: str | None) -> None:
         raise ValueError("reason_code must be a non-empty trimmed string or None.")
 
 
-def _control_interrupted(request: ConditionEvaluationRequest) -> bool:
-    view = request.control_view_provider.view()
+def _control_block_reason(request: ConditionEvaluationRequest) -> str | None:
+    try:
+        view = request.control_view_provider.view()
+    except Exception:
+        return "control_view_unavailable"
     if not isinstance(view, ExecutionControlView):
-        raise TypeError("Control view provider returned an invalid view.")
-    return view.state == "interrupted" or view.scope != "plan_execution"
+        return "control_view_unavailable"
+    if view.state == "interrupted" or view.scope != "plan_execution":
+        return "interrupted_before_condition_evaluation"
+    return None
 
 
 class ConditionEvaluator:
@@ -184,8 +189,9 @@ class ConditionEvaluator:
             raise ValueError("timeout_seconds must be positive.")
 
         condition_id = request.condition.condition_id
-        if _control_interrupted(request):
-            return self._unknown(request, "interrupted_before_condition_evaluation")
+        control_reason = _control_block_reason(request)
+        if control_reason is not None:
+            return self._unknown(request, control_reason)
         checker = self._checkers.get(condition_id)
         if checker is None:
             return self._unknown(request, "condition_checker_not_configured")
