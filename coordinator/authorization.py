@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -187,7 +188,39 @@ class AuthorizationResult:
         if not isinstance(evidence, Mapping):
             raise TypeError("policy_evidence must be a mapping.")
         object.__setattr__(self, "policy_evidence", evidence)
-        object.__setattr__(self, "requirements", tuple(self.requirements))
+        requirements = tuple(self.requirements)
+        if not all(
+            isinstance(item, AuthorizationRequirementResult) for item in requirements
+        ):
+            raise TypeError("requirements must contain AuthorizationRequirementResult values.")
+        object.__setattr__(self, "requirements", requirements)
+        policy_statuses = [self.policy_status] + [
+            item.policy_status for item in requirements
+        ]
+        consent_statuses = [item.consent_status for item in requirements]
+        if "prohibited" in policy_statuses or "denied" in consent_statuses:
+            expected_status: AuthorizationStatus = "denied"
+        elif "unknown" in policy_statuses or "unknown" in consent_statuses:
+            expected_status = "unknown"
+        else:
+            expected_status = "authorized"
+        if self.status != expected_status:
+            raise ValueError("Authorization status does not match its component outcomes.")
+        required_consents = [
+            value for value in consent_statuses if value != "not_required"
+        ]
+        if "denied" in required_consents:
+            expected_consent: ConsentStatus = "denied"
+        elif "unknown" in required_consents:
+            expected_consent = "unknown"
+        elif "not_requested" in required_consents:
+            expected_consent = "not_requested"
+        elif required_consents:
+            expected_consent = "approved"
+        else:
+            expected_consent = "not_required"
+        if self.consent_status != expected_consent:
+            raise ValueError("Aggregate consent status does not match requirement outcomes.")
         _validate_reason_code(self.reason_code)
 
 
@@ -270,8 +303,8 @@ class AuthorizationEvaluator:
             raise TypeError("request must be an AuthorizationRequest.")
         if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, (int, float)):
             raise TypeError("timeout_seconds must be a positive number.")
-        if timeout_seconds <= 0:
-            raise ValueError("timeout_seconds must be positive.")
+        if not math.isfinite(float(timeout_seconds)) or timeout_seconds <= 0:
+            raise ValueError("timeout_seconds must be finite and positive.")
 
         deadline = time.monotonic() + float(timeout_seconds)
         operation_decision = _unknown_policy("policy_evaluation_not_completed")
