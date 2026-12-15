@@ -1168,3 +1168,9 @@ The current `SlideContent` and agent request/response contracts are specific to 
 ## 13. Reference
 
 Conceptual source adapted from the separate project:
+
+## 7.10 Sequential Executor E3
+
+The E3 implementation contract is recorded in [Executor E3](executor-e3.md). The existing Executor's atomic publication boundary remains in place; sequential orchestration extends it rather than replacing it. The Executor is responsible for plan progression, stage admission, and stopping progression at the defined readiness, execution, verification, or interruption boundaries. The Coordinator retains global terminal-status policy and Follow-up duration policy.
+
+The implementation uses an explicit immutable `ExecutionContext` with six scopes: `actor`, `resources`, `application`, `environment`, `observations`, and `evidence_sources`. `ExecutionContext.environment` is canonical. While the existing `RuntimeContext` continues to expose an environment mapping to availability probes, the Executor must enforce equality between the two views at entry. `RuntimeContext.implementation_config` remains the separate per-implementation configuration source.
