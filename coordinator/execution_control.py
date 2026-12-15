@@ -1013,7 +1013,11 @@ class ExecutionControl:
         if state.scope_closed or state.state == "closed":
             scope: WorkScope = "closed"
         elif state.state == "interrupted":
-            scope = "post_interruption_follow_up"
+            scope = (
+                "post_interruption_follow_up"
+                if state.follow_up_started_at is not None
+                else "interrupted"
+            )
         else:
             scope = "plan_execution"
         interruption_event = next((
