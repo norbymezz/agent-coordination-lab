@@ -165,6 +165,7 @@ class WorkAdmissionResult:
     reason: str | None = None
     permit: WorkPermit | None = None
     event_sequence: int | None = None
+    idempotent: bool = False
 
 
 class _ExecutionControlDraft:
@@ -858,7 +859,10 @@ class ExecutionControl:
             return WorkAdmissionResult(False, reason)
         p, o, n = self._prepare("start_work", permit)
         result = self._apply(p, o, n)
-        return WorkAdmissionResult(result.accepted, result.reason, event_sequence=result.event_sequence)
+        return WorkAdmissionResult(
+            result.accepted, result.reason,
+            event_sequence=result.event_sequence, idempotent=result.idempotent,
+        )
 
     def prepare_admission_completion(self, permit: WorkPermit) -> PreparationResult:
         reason = self._permit_validation_reason(permit)
