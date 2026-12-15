@@ -191,5 +191,36 @@ class VerificationEvaluatorTests(unittest.TestCase):
             ))
 
 
+    def test_verification_accepts_structural_follow_up_runner(self):
+        class Runner:
+            def __init__(self):
+                self.calls = []
+
+            def run(self, work_kind, work_id, callback):
+                self.calls.append((work_kind, work_id))
+                return callback()
+
+        runner = Runner()
+        provider = Provider(complete_evidence())
+        result = VerificationEvaluator(provider).evaluate(
+            make_request(Control("interrupted", "post_interruption_follow_up")),
+            2.0,
+            work_runner=runner,
+        )
+        self.assertEqual(result.status, "verified")
+        self.assertEqual(runner.calls, [
+            ("verification", "plan-op-1:verification:create_slide_from_text"),
+        ])
+
+    def test_invalid_verification_runner_fails_closed(self):
+        provider = Provider(complete_evidence())
+        result = VerificationEvaluator(provider).evaluate(
+            make_request(), 2.0, work_runner=object(),
+        )
+        self.assertEqual(result.status, "not_verifiable")
+        self.assertEqual(result.errors, ("verification_work_runner_invalid",))
+        self.assertEqual(provider.calls, [])
+
+
 if __name__ == "__main__":
     unittest.main()
