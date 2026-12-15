@@ -354,9 +354,13 @@ class AuthorizationEvaluator:
             ):
                 consent_status = "not_requested"
                 consent_reason = "consent_not_requested_policy_not_permitted"
-            elif _control_block_reason(request) is not None:
+            elif (control_reason := _control_block_reason(request)) is not None:
                 consent_status = "unknown"
-                consent_reason = "interrupted_before_consent_request"
+                consent_reason = (
+                    "interrupted_before_consent_request"
+                    if control_reason.startswith("interrupted")
+                    else control_reason
+                )
             elif self._consent_provider is None:
                 consent_status = "unknown"
                 consent_reason = "consent_provider_unavailable"
