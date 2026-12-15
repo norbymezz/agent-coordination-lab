@@ -138,7 +138,7 @@ class Executor:
                 break
             stage_result = self._execute_operation(
                 operation, definition, execution_context, runtime_context,
-                timeout_seconds=remaining,
+                deadline=deadline,
             )
             if stage_result is not None:
                 terminal_status = stage_result
@@ -176,7 +176,7 @@ class Executor:
 
     def _execute_operation(
         self, operation, definition, execution_context: ExecutionContext,
-        runtime_context: RuntimeContext, *, timeout_seconds: float,
+        runtime_context: RuntimeContext, *, deadline: float,
     ) -> ExecutionStatus | None:
         plan_operation_id = operation.id
         permit_result = self._root_gate.admit_stage(
@@ -201,7 +201,7 @@ class Executor:
         try:
             outcome = self._execute_admitted_operation(
                 operation, definition, execution_context, runtime_context,
-                runner, timeout_seconds,
+                runner, deadline,
             )
         finally:
             completed = self._root_gate.complete_stage(permit)
@@ -211,7 +211,7 @@ class Executor:
 
     def _execute_admitted_operation(
         self, operation, definition, execution_context, runtime_context,
-        runner: WorkAdmissionRunner, timeout_seconds: float,
+        runner: WorkAdmissionRunner, deadline: float,
     ) -> ExecutionStatus | None:
         operation_id = definition.operation_id
         plan_operation_id = operation.id
@@ -226,12 +226,15 @@ class Executor:
                     application=execution_context.application, environment=execution_context.environment,
                 ),
                 control_view_provider=self,
-            ), timeout_seconds, work_runner=runner,
+            ), self._remaining(deadline), work_runner=runner,
         )
         self._execution_record.record_stage_result("authorization", authorization, timestamp=self._clock())
         if self._interruption_observed():
             self._block_operation(plan_operation_id)
             return self._status_from_control_or_rejection(None)
+        if self._budget_expired(deadline):
+            self._block_operation(plan_operation_id)
+            return "timed_out"
         if authorization.status != "authorized":
             self._block_operation(plan_operation_id)
             return "authorization_failed"
@@ -253,7 +256,7 @@ class Executor:
                         resources=execution_context.resources,
                         application=execution_context.application,
                     ), control_view_provider=self,
-                ), timeout_seconds, work_runner=runner,
+                ), self._remaining(deadline), work_runner=runner,
             ))
         preconditions = aggregate_precondition_result(
             plan_operation_id=plan_operation_id, operation_id=operation_id,
@@ -263,25 +266,31 @@ class Executor:
         if self._interruption_observed():
             self._block_operation(plan_operation_id)
             return self._status_from_control_or_rejection(None)
+        if self._budget_expired(deadline):
+            self._block_operation(plan_operation_id)
+            return "timed_out"
         if preconditions.status != "satisfied":
             self._block_operation(plan_operation_id)
             return "precondition_failed"
 
         availability = self._availability.assess(
             definition, plan_operation_id, runtime_context, self._registry,
-            timeout_seconds, work_runner=runner,
+            self._remaining(deadline), work_runner=runner,
         )
         self._execution_record.record_stage_result("availability", availability, timestamp=self._clock())
         if self._interruption_observed():
             self._block_operation(plan_operation_id)
             return self._status_from_control_or_rejection(None)
+        if self._budget_expired(deadline):
+            self._block_operation(plan_operation_id)
+            return "timed_out"
         if availability.status != "available":
             self._block_operation(plan_operation_id)
             return "availability_failed"
 
         dispatch = self._dispatcher.dispatch(
             definition, plan_operation_id, availability, operation.parameters,
-            runtime_context, self._registry, timeout_seconds, work_runner=runner,
+            runtime_context, self._registry, self._remaining(deadline), work_runner=runner,
         )
         if dispatch.response is None:
             self._block_operation(plan_operation_id)
@@ -301,6 +310,8 @@ class Executor:
 
         if self._interruption_observed():
             return self._status_from_control_or_rejection(None)
+        if self._budget_expired(deadline):
+            return "timed_out"
         verification = self._verification_evaluator.evaluate(
             VerificationRequest(
                 plan_operation_id=plan_operation_id, operation_id=operation_id,
@@ -316,7 +327,7 @@ class Executor:
                     observations=execution_context.observations,
                     evidence_sources=execution_context.evidence_sources,
                 ), control_view_provider=self,
-            ), timeout_seconds, work_runner=runner,
+            ), self._remaining(deadline), work_runner=runner,
         )
         self._execution_record.record_verification_result(verification, timestamp=self._clock())
         if verification.status == "verified":
@@ -324,6 +335,12 @@ class Executor:
         if verification.status == "failed":
             return "verification_failed"
         return "not_verifiable"
+
+    def _budget_expired(self, deadline: float) -> bool:
+        if self._remaining(deadline) > 0:
+            return False
+        self._acknowledge_plan_timeout()
+        return True
 
     def _interruption_observed(self) -> bool:
         return self._execution_control.view().state in {"interrupted", "cancellation_pending"}
