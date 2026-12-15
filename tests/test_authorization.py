@@ -177,7 +177,7 @@ class AuthorizationEvaluatorTests(unittest.TestCase):
 
         self.assertEqual(result.status, "unknown")
         self.assertEqual(result.requirements[0].consent_status, "unknown")
-        self.assertEqual(result.reason_code, "operation_policy_timeout")
+        self.assertEqual(result.reason_code, "authorization_unknown")
 
     def test_no_requirements_still_requires_baseline_policy_permission(self):
         request = make_request(requirements=())
@@ -207,7 +207,7 @@ class AuthorizationEvaluatorTests(unittest.TestCase):
 
         self.assertEqual(result.status, "unknown")
         self.assertEqual(result.policy_status, "unknown")
-        self.assertEqual(result.reason_code, "authorization_unknown")
+        self.assertEqual(result.reason_code, "operation_policy_timeout")
 
     def test_interruption_before_stage_prevents_policy_and_consent_calls(self):
         control = Control()
