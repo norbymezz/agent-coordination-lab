@@ -742,7 +742,7 @@ Read-only queries expose the complete ordered history, events filtered by type o
 
 ### 7.9 Coordinator component contracts and ownership
 
-The coordinator is composed from explicit collaborators. The contracts in this section define responsibility boundaries; they do not imply that the corresponding components or interfaces have been implemented.
+The coordinator is composed from explicit collaborators. This section defines responsibility boundaries independently of implementation status. The implementation notes below identify which components are currently present without changing the conceptual contracts.
 
 #### DispatchResult
 
@@ -794,7 +794,7 @@ All collaborator result objects are immutable at their public contract boundary.
 
 #### Dependency composition and Executor interface
 
-The future application composition root constructs shared collaborators and a `Coordinator`; the Coordinator administers individual plan executions. The current `coordinator/main.py` remains the procedural CLI for the initial HTTP-agent experiment and is not yet an implementation of this general Coordinator contract. The logical Coordinator receives an execution request, assigns a `run_id`, creates the per-run `EventStream`, registers its immutable event contracts and source-bound emitters, creates the per-run `ExecutionRecord` and `ExecutionControl`, and supplies the run-specific dependencies to a new Executor. It retains logical ownership of the stream and the administrative decision to finalize. For ordinary completion it closes the stream after Executor has closed record/control state; for Follow-up it requests the existing Executor transaction that atomically closes record, control scope, and stream. It does not decide plan progression.
+The application composition root constructs shared collaborators and a `Coordinator`; the Coordinator administers individual plan executions. The existing `coordinator/main.py` remains the procedural CLI for the initial HTTP-agent experiment. The separate `ConsoleApplication` entry point uses the general Coordinator implementation described below. The logical Coordinator receives an execution request, assigns a `run_id`, creates the per-run `EventStream`, registers its immutable event contracts and source-bound emitters, creates the per-run `ExecutionRecord` and `ExecutionControl`, and supplies the run-specific dependencies to a new Executor. It retains logical ownership of the stream and the administrative decision to finalize. For ordinary completion it closes the stream after Executor has closed record/control state; for Follow-up it requests the existing Executor transaction that atomically closes record, control scope, and stream. It does not decide plan progression.
 
 The application composition root constructs the per-run Executor with its `ExecutionRecord`, `ExecutionControl`, `EventStream`, root admission gate, and injected sequential collaborators. The E3 execution call is:
 
@@ -865,6 +865,24 @@ The existing ExecutionControl semantics remain authoritative: `cancellation_pend
 - **Finalization failure:** failure to close EventStream does not rewrite the plan outcome, administrative result, or closed ExecutionRecord. The lifecycle remains `finalizing`, the run remains in `get_active_executions()`, and the available history and result remain queryable. `retry_finalization(run_id)` retries only stream closure; it is idempotent and does not rerun plan work. The run becomes `finished` only after successful closure.
 
 A failure in one run must not compromise the Coordinator or other runs. The Coordinator isolates per-run state while reusing shared collaborators only when they are safe for concurrent use and do not retain run-specific mutable state. This contract does not prescribe threads, processes, asynchronous tasks, or a synchronization primitive. The shared EventStream commit boundary guarantees in-process atomic visibility only, not crash durability. The initial retention guarantee is process-local; persistence across process failure and a durable retention/deletion policy remain outside this increment.
+
+#### Implemented application composition and console entry point
+
+The current branch includes an application-level composition layer:
+
+- `coordinator/application.py` is the composition root. `CoordinatorApplicationConfig` holds the agent endpoints and Coordinator runtime settings; `build_coordinator()` constructs the shared providers, evaluators, Registry, and Coordinator.
+- `coordinator/local_providers.py` supplies local policy, explicit console consent, Windows environment checks, and HTTP-backed verification.
+- `coordinator/request_interpreter.py` interprets the supported initial natural-language request deterministically. It does not create operations or bypass the catalog.
+- `coordinator/catalog_resolver.py` resolves the interpretation against the operation catalog, validates parameters, and produces a validated Plan.
+- `coordinator/console.py` provides `ConsoleApplication`, which collects a request, resolves and presents the plan, obtains plan approval and effects consent separately, and then creates and monitors an execution through Coordinator.
+
+The console is an application entry point, not an alternative execution authority. Plan validation, authorization, execution, interruption handling, verification, and finalization remain within their established components. The initial interpreter supports the `create_slide_from_text` operation; language-model interpretation and voice interaction are not part of this implementation.
+
+`coordinator.main` remains the original procedural entry point for the initial HTTP-agent experiment. `ConsoleApplication` is a separate programmatic entry point; the temporary smoke-test launcher used during validation is not a maintained command-line interface.
+
+The first end-to-end console execution successfully created a PowerPoint file through the Content, PowerPoint, and Verification Agents. The Coordinator reported a successful execution and the Verification Agent reported `verified`. The user also opened the generated presentation and confirmed that it displayed correctly. This validates the tested operation path, not a general-purpose desktop-control capability.
+
+E5.4 adds recovery of interrupted-run finalization from coherent snapshots and idempotent administrative closure retries. It does not resume plan execution, redispatch operations, or repeat verification. Full local validation of E5.4 remains pending.
 
 ## 8. Authorization and effects
 

@@ -1,0 +1,93 @@
+
+import unittest
+
+from coordinator.request_interpreter import RequestInterpreter
+
+
+class RequestInterpreterTests(unittest.TestCase):
+
+    def setUp(self):
+        self.interpreter = RequestInterpreter()
+
+    def test_recognizes_powerpoint_slide_creation(self):
+        result = self.interpreter.interpret(
+            "Crear una diapositiva de PowerPoint desde un archivo de texto"
+        )
+        self.assertEqual(result.operation_id, "create_slide_from_text")
+
+    def test_recognizes_accented_and_case_variants(self):
+        result = self.interpreter.interpret(
+            "GENERAR una DIAPOSITIVA de PowerPoint desde un archivo de texto"
+        )
+        self.assertEqual(result.operation_id, "create_slide_from_text")
+
+    def test_extracts_explicit_path_parameters(self):
+        result = self.interpreter.interpret(
+            'Crear una diapositiva de PowerPoint desde un archivo de texto '
+            'input_path="C:\\docs\\source.txt" '
+            'output_path="C:\\docs\\result.pptx"'
+        )
+        self.assertEqual(
+            result.parameters["input_path"],
+            "C:\\docs\\source.txt",
+        )
+        self.assertEqual(
+            result.parameters["output_path"],
+            "C:\\docs\\result.pptx",
+        )
+
+    def test_does_not_infer_unsupported_operations(self):
+        result = self.interpreter.interpret(
+            "Abrir Word y escribir un documento"
+        )
+        self.assertIsNone(result.operation_id)
+
+    def test_empty_request_is_unrecognized(self):
+        result = self.interpreter.interpret("  ")
+        self.assertIsNone(result.operation_id)
+
+    def test_rejects_non_string_request(self):
+        with self.assertRaises(TypeError):
+            self.interpreter.interpret(None)
+
+    def test_explicit_negation_is_not_interpreted_as_creation(self):
+        requests = [
+            "No quiero crear una diapositiva de PowerPoint a partir de texto",
+            "Nunca crear una diapositiva de PowerPoint a partir de texto",
+            "Cancelar la creación de una diapositiva de PowerPoint desde un archivo",
+        ]
+
+        for request in requests:
+            with self.subTest(request=request):
+                result = RequestInterpreter().interpret(request)
+                self.assertIsNone(result.operation_id)
+
+    def test_terms_must_match_complete_words(self):
+        requests = [
+            "Quiero recrear una diapositiva de PowerPoint a partir de texto",
+            "Quiero crear diapositivapowerpoint desde un archivo",
+        ]
+
+        for request in requests:
+            with self.subTest(request=request):
+                result = RequestInterpreter().interpret(request)
+                self.assertIsNone(result.operation_id)
+
+    def test_valid_request_still_recognizes_complete_terms(self):
+        request = (
+            "Crear una diapositiva de PowerPoint a partir de texto "
+            "input_path='source.txt' output_path='result.pptx'"
+        )
+
+        result = RequestInterpreter().interpret(request)
+
+        self.assertEqual(
+            result.operation_id,
+            "create_slide_from_text",
+        )
+        self.assertEqual(result.parameters["input_path"], "source.txt")
+        self.assertEqual(result.parameters["output_path"], "result.pptx")
+
+
+if __name__ == "__main__":
+    unittest.main()

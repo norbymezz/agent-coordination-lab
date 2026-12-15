@@ -6,6 +6,7 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
+import threading
 
 from coordinator.main import run_workflow
 from coordinator.coordinator import Coordinator
@@ -408,6 +409,497 @@ class GeneralCoordinatorExecutionTests(unittest.TestCase):
             [("readiness", "unknown", "interrupted_without_follow_up")],
         )
         self.assertTrue(entry.event_stream.is_closed)
+        pool.shutdown()
+
+    def test_retry_finalization_recovers_interrupted_run_without_reexecuting(self):
+        coordinator = _multi_run_coordinator()
+        pool = _replace_pool_with_deferred(coordinator)
+        plan = _valid_coordinated_plan()
+        run_id = coordinator.create_execution(
+            plan=plan,
+            execution_context=ExecutionContext(),
+            runtime_context=build_runtime_context({}, {}),
+            timeout_seconds=30,
+        )
+        entry = coordinator._runs[run_id]
+        executor, record, control = (
+            entry.executor,
+            entry.execution_record,
+            entry.execution_control,
+        )
+
+        execution_calls = 0
+        original_finalize = executor.finalize_interrupted
+
+        def interrupted_execution(**kwargs):
+            nonlocal execution_calls
+            execution_calls += 1
+
+            record.record_validation_result(validate_plan(plan))
+            record.start(plan)
+
+            stage = control.admit_stage(
+                admission_id="stage-retry",
+                work_id="stage-retry-work",
+                plan_operation_id="first",
+            )
+            readiness = control.admit_child_work(
+                admission_id="condition-retry",
+                work_id="condition-retry-work",
+                work_kind="condition_evaluation",
+                stage_admission_id=stage.permit.admission_id,
+                plan_operation_id="first",
+            )
+            control.start_work(readiness.permit)
+            control.request_cancel("cancel-retry")
+            control.acknowledge_cancel("cancel-retry")
+
+        executor.execute = interrupted_execution
+
+        finalize_calls = 0
+
+        def fail_once_then_finalize(*, timestamp):
+            nonlocal finalize_calls
+            finalize_calls += 1
+
+            if finalize_calls == 1:
+                raise RuntimeError("temporary finalization failure")
+
+            return original_finalize(timestamp=timestamp)
+
+        with patch.object(
+            executor,
+            "finalize_interrupted",
+            side_effect=fail_once_then_finalize,
+        ) as finalize:
+            self.assertTrue(coordinator.execute(run_id).accepted)
+            pool.callback()
+
+            failed_view = coordinator.get_execution(run_id)
+            self.assertEqual(failed_view.lifecycle, "finalizing")
+            self.assertIsNone(failed_view.execution.finished_at)
+
+            result = coordinator.retry_finalization(run_id)
+
+        view = coordinator.get_execution(run_id)
+
+        self.assertTrue(result.accepted, repr(result))
+        self.assertEqual(view.lifecycle, "finished")
+        self.assertEqual(view.result, "cancelled")
+        self.assertEqual(view.execution.status, "cancelled")
+        self.assertTrue(entry.event_stream.is_closed)
+        self.assertEqual(execution_calls, 1)
+        self.assertEqual(finalize.call_count, 2)
+
+        pool.shutdown()
+
+
+    def test_retry_finalization_is_idempotent_under_concurrent_retries(self):
+        coordinator = _multi_run_coordinator()
+        pool = _replace_pool_with_deferred(coordinator)
+        plan = _valid_coordinated_plan()
+        run_id = coordinator.create_execution(
+            plan=plan,
+            execution_context=ExecutionContext(),
+            runtime_context=build_runtime_context({}, {}),
+            timeout_seconds=30,
+        )
+        entry = coordinator._runs[run_id]
+        executor, record, control = (
+            entry.executor,
+            entry.execution_record,
+            entry.execution_control,
+        )
+
+        execution_calls = 0
+
+        def interrupted_execution(**kwargs):
+            nonlocal execution_calls
+            execution_calls += 1
+
+            record.record_validation_result(validate_plan(plan))
+            record.start(plan)
+
+            stage = control.admit_stage(
+                admission_id="stage-concurrent-retry",
+                work_id="stage-concurrent-retry-work",
+                plan_operation_id="first",
+            )
+            readiness = control.admit_child_work(
+                admission_id="condition-concurrent-retry",
+                work_id="condition-concurrent-retry-work",
+                work_kind="condition_evaluation",
+                stage_admission_id=stage.permit.admission_id,
+                plan_operation_id="first",
+            )
+            control.start_work(readiness.permit)
+            control.request_cancel("cancel-concurrent-retry")
+            control.acknowledge_cancel("cancel-concurrent-retry")
+
+        executor.execute = interrupted_execution
+
+        with patch.object(
+            executor,
+            "finalize_interrupted",
+            side_effect=RuntimeError("temporary finalization failure"),
+        ):
+            self.assertTrue(coordinator.execute(run_id).accepted)
+            pool.callback()
+
+        pending_view = coordinator.get_execution(run_id)
+        self.assertEqual(pending_view.lifecycle, "finalizing")
+        self.assertIsNone(pending_view.execution.finished_at)
+
+        original_finalize_pending = executor.finalize_pending_interruption
+        barrier = threading.Barrier(2)
+        entry_lock = threading.Lock()
+        entry_count = 0
+
+        def synchronized_finalize_pending(**kwargs):
+            nonlocal entry_count
+
+            with entry_lock:
+                entry_count += 1
+                should_wait = entry_count <= 2
+
+            if should_wait:
+                barrier.wait(timeout=10)
+
+            return original_finalize_pending(**kwargs)
+
+        results = [None, None]
+        errors = []
+
+        def retry(index):
+            try:
+                results[index] = coordinator.retry_finalization(run_id)
+            except Exception as exc:
+                errors.append(exc)
+
+        with patch.object(
+            executor,
+            "finalize_pending_interruption",
+            side_effect=synchronized_finalize_pending,
+        ):
+            threads = [
+                threading.Thread(target=retry, args=(index,))
+                for index in range(2)
+            ]
+
+            for thread in threads:
+                thread.start()
+
+            for thread in threads:
+                thread.join(timeout=15)
+
+        self.assertFalse(
+            any(thread.is_alive() for thread in threads),
+            "Concurrent retries did not finish.",
+        )
+        self.assertEqual(errors, [])
+        self.assertTrue(
+            all(result is not None and result.accepted for result in results),
+            repr(results),
+        )
+
+        view = coordinator.get_execution(run_id)
+
+        self.assertEqual(view.lifecycle, "finished")
+        self.assertEqual(view.result, "cancelled")
+        self.assertEqual(view.execution.status, "cancelled")
+        self.assertIsNotNone(view.execution.finished_at)
+        self.assertTrue(entry.event_stream.is_closed)
+        self.assertEqual(execution_calls, 1)
+        self.assertEqual(entry_count, 2)
+
+        pool.shutdown()
+
+    def test_retry_finalization_waits_while_follow_up_work_is_pending(self):
+        class CountingVerifier(_SuccessfulFollowUpVerifier):
+            def __init__(self):
+                self.calls = 0
+
+            def evaluate(self, request, timeout_seconds, *, work_runner):
+                self.calls += 1
+                return super().evaluate(
+                    request,
+                    timeout_seconds,
+                    work_runner=work_runner,
+                )
+
+        coordinator = _multi_run_coordinator()
+        pool = _replace_pool_with_deferred(coordinator)
+        plan = _valid_coordinated_plan()
+        run_id = coordinator.create_execution(
+            plan=plan,
+            execution_context=ExecutionContext(),
+            runtime_context=build_runtime_context({}, {}),
+            timeout_seconds=30,
+        )
+        entry = coordinator._runs[run_id]
+        executor, record, control = (
+            entry.executor,
+            entry.execution_record,
+            entry.execution_control,
+        )
+
+        verifier = CountingVerifier()
+        executor._verification_evaluator = verifier
+
+        def interrupted_execution(**kwargs):
+            record.record_validation_result(validate_plan(plan))
+            record.start(plan)
+
+            stage = control.admit_stage(
+                admission_id="stage-pending-retry",
+                work_id="stage-pending-retry-work",
+                plan_operation_id="first",
+            )
+            readiness = control.admit_child_work(
+                admission_id="condition-pending-retry",
+                work_id="condition-pending-retry-work",
+                work_kind="condition_evaluation",
+                stage_admission_id=stage.permit.admission_id,
+                plan_operation_id="first",
+            )
+            invocation = control.admit_child_work(
+                admission_id="invoke-terminal-retry",
+                work_id="invoke-terminal-retry-work",
+                work_kind="invocation",
+                stage_admission_id=stage.permit.admission_id,
+                plan_operation_id="first",
+            )
+
+            control.start_work(readiness.permit)
+            control.start_work(invocation.permit)
+
+            record.update_operation_result(OperationResult("first", "running"))
+            record.update_operation_result(OperationResult("first", "succeeded"))
+            control.complete_admission(invocation.permit)
+
+            control.request_cancel("cancel-pending-retry")
+            control.acknowledge_cancel("cancel-pending-retry")
+
+            executor._follow_up_inputs = (
+                plan,
+                entry.execution_context,
+                entry.runtime_context,
+            )
+
+        executor.execute = interrupted_execution
+
+        with patch.object(
+            executor,
+            "finalize_follow_up",
+            side_effect=RuntimeError("temporary finalization failure"),
+        ) as finalize:
+            self.assertTrue(coordinator.execute(run_id).accepted)
+            pool.callback()
+
+            pending_view = coordinator.get_execution(run_id)
+            self.assertEqual(pending_view.lifecycle, "finalizing")
+            self.assertIsNone(pending_view.execution.finished_at)
+            self.assertIsNotNone(pending_view.execution.follow_up_deadline)
+
+            verifier_calls_before_retry = verifier.calls
+            result = coordinator.retry_finalization(run_id)
+
+        view = coordinator.get_execution(run_id)
+
+        self.assertFalse(result.accepted)
+        self.assertEqual(result.reason, "follow_up_work_pending")
+        self.assertEqual(view.lifecycle, "finalizing")
+        self.assertIsNone(view.execution.finished_at)
+        self.assertFalse(entry.event_stream.is_closed)
+        self.assertEqual(verifier.calls, verifier_calls_before_retry)
+        self.assertEqual(finalize.call_count, 1)
+
+        pool.shutdown()
+
+    def test_retry_finalization_closes_expired_follow_up_without_reprocessing(self):
+        from datetime import timedelta
+        from coordinator.pending_work import detect_pending_work
+
+        class CountingVerifier(_SuccessfulFollowUpVerifier):
+            def __init__(self):
+                self.calls = 0
+
+            def evaluate(self, request, timeout_seconds, *, work_runner):
+                self.calls += 1
+                return super().evaluate(
+                    request,
+                    timeout_seconds,
+                    work_runner=work_runner,
+                )
+
+        coordinator = _multi_run_coordinator()
+        pool = _replace_pool_with_deferred(coordinator)
+        plan = _valid_coordinated_plan()
+        run_id = coordinator.create_execution(
+            plan=plan,
+            execution_context=ExecutionContext(),
+            runtime_context=build_runtime_context({}, {}),
+            timeout_seconds=30,
+        )
+        entry = coordinator._runs[run_id]
+        executor, record, control = (
+            entry.executor,
+            entry.execution_record,
+            entry.execution_control,
+        )
+
+        verifier = CountingVerifier()
+        executor._verification_evaluator = verifier
+
+        def interrupted_execution(**kwargs):
+            record.record_validation_result(validate_plan(plan))
+            record.start(plan)
+
+            stage = control.admit_stage(
+                admission_id="stage-expired-retry",
+                work_id="stage-expired-retry-work",
+                plan_operation_id="first",
+            )
+            readiness = control.admit_child_work(
+                admission_id="condition-expired-retry",
+                work_id="condition-expired-retry-work",
+                work_kind="condition_evaluation",
+                stage_admission_id=stage.permit.admission_id,
+                plan_operation_id="first",
+            )
+            invocation = control.admit_child_work(
+                admission_id="invoke-expired-retry",
+                work_id="invoke-expired-retry-work",
+                work_kind="invocation",
+                stage_admission_id=stage.permit.admission_id,
+                plan_operation_id="first",
+            )
+
+            control.start_work(readiness.permit)
+            control.start_work(invocation.permit)
+
+            record.update_operation_result(OperationResult("first", "running"))
+            record.update_operation_result(OperationResult("first", "succeeded"))
+            control.complete_admission(invocation.permit)
+
+            control.request_cancel("cancel-expired-retry")
+            control.acknowledge_cancel("cancel-expired-retry")
+
+            executor._follow_up_inputs = (
+                plan,
+                entry.execution_context,
+                entry.runtime_context,
+            )
+
+        executor.execute = interrupted_execution
+
+        with patch.object(
+            executor,
+            "finalize_follow_up",
+            side_effect=RuntimeError("temporary finalization failure"),
+        ):
+            self.assertTrue(coordinator.execute(run_id).accepted)
+            pool.callback()
+
+        pending_view = coordinator.get_execution(run_id)
+        self.assertEqual(pending_view.lifecycle, "finalizing")
+        self.assertIsNone(pending_view.execution.finished_at)
+
+        deadline = pending_view.execution.follow_up_deadline
+        verifier_calls_before_retry = verifier.calls
+
+        with (
+            patch.object(
+                coordinator,
+                "_clock",
+                return_value=deadline + timedelta(seconds=1),
+            ),
+            patch.object(
+                executor,
+                "finalize_follow_up",
+                wraps=executor.finalize_follow_up,
+            ) as finalize,
+        ):
+            result = coordinator.retry_finalization(run_id)
+
+        view = coordinator.get_execution(run_id)
+        snapshot = entry.event_stream.snapshot()
+        control_snapshot = control.snapshot(snapshot)
+        record_view = record.view(snapshot)
+        pending = detect_pending_work(control_snapshot, record_view)
+
+        self.assertTrue(result.accepted, result.reason)
+        self.assertEqual(view.lifecycle, "finished")
+        self.assertIsNotNone(view.execution.finished_at)
+        self.assertTrue(entry.event_stream.is_closed)
+        self.assertFalse(pending.items)
+        self.assertEqual(verifier.calls, verifier_calls_before_retry)
+        self.assertEqual(finalize.call_count, 1)
+
+        pool.shutdown()
+
+    def test_retry_finalization_completes_administrative_closure_only(self):
+        coordinator = _multi_run_coordinator()
+        pool = _replace_pool_with_deferred(coordinator)
+        plan = _valid_coordinated_plan()
+
+        run_id = coordinator.create_execution(
+            plan=plan,
+            execution_context=ExecutionContext(),
+            runtime_context=build_runtime_context({}, {}),
+            timeout_seconds=30,
+        )
+        entry = coordinator._runs[run_id]
+        executor = entry.executor
+
+        def interrupted_execution(**kwargs):
+            entry.execution_record.record_validation_result(validate_plan(plan))
+            entry.execution_record.start(plan)
+            entry.execution_control.request_cancel("cancel-admin-retry")
+            entry.execution_control.acknowledge_cancel("cancel-admin-retry")
+
+        executor.execute = interrupted_execution
+
+        with patch.object(
+            executor,
+            "finalize_interrupted",
+            side_effect=RuntimeError("temporary finalization failure"),
+        ):
+            self.assertTrue(coordinator.execute(run_id).accepted)
+            pool.callback()
+
+        self.assertEqual(
+            coordinator.get_execution(run_id).lifecycle,
+            "finalizing",
+        )
+
+        # Simulate technical closure already committed, with administrative
+        # EventStream closure still pending.
+        technical_result = executor.finalize_interrupted(
+            timestamp=coordinator._clock(),
+        )
+        self.assertTrue(technical_result.committed, technical_result.rejection_reason)
+        self.assertIsNotNone(entry.execution_record.view().finished_at)
+        self.assertFalse(entry.event_stream.is_closed)
+
+        with patch.object(
+            executor,
+            "execute",
+            side_effect=AssertionError("execution must not be repeated"),
+        ), patch.object(
+            executor,
+            "finalize_interrupted",
+            side_effect=AssertionError("technical closure must not be repeated"),
+        ):
+            result = coordinator.retry_finalization(run_id)
+
+        view = coordinator.get_execution(run_id)
+
+        self.assertTrue(result.accepted, result.reason)
+        self.assertEqual(view.lifecycle, "finished")
+        self.assertTrue(entry.event_stream.is_closed)
+        self.assertEqual(view.execution.status, "cancelled")
+
         pool.shutdown()
 
     def test_eligible_verification_runs_inside_bounded_follow_up_and_closes_atomically(self):

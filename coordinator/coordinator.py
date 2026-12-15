@@ -518,46 +518,119 @@ class Coordinator:
             entry.lifecycle = "finalizing"
             entry.failure_code = "failure_finalization_failed"
 
+
     def retry_finalization(self, run_id: str) -> CoordinatorActionResult:
         with self._lock:
             entry = self._require_run(run_id)
+
+            if entry.lifecycle == "finished":
+                record = entry.execution_record
+                stream = entry.event_stream
+                if (
+                    record is not None
+                    and stream is not None
+                    and record.view().finished_at is not None
+                    and stream.is_closed
+                ):
+                    return CoordinatorActionResult(True)
+                return CoordinatorActionResult(
+                    False, "run_finalization_state_changed",
+                )
+
             if entry.lifecycle != "finalizing":
                 return CoordinatorActionResult(False, "run_not_finalizing")
+
             stream = entry.event_stream
+            record = entry.execution_record
+            executor = entry.executor
+
             if stream is None:
-                entry.result, entry.finished_at, entry.lifecycle = "initialization_failed", self._clock(), "finished"
+                entry.result = "initialization_failed"
+                entry.finished_at = self._clock()
+                entry.failure_code = None
+                entry.lifecycle = "finished"
                 return CoordinatorActionResult(True)
-            if not stream.is_closed:
-                record, control = entry.execution_record, entry.execution_control
-                if record is not None and record.state.finished_at is None:
-                    if record.status != "pending" or control is None:
-                        return CoordinatorActionResult(False, "technical_execution_not_finalized")
-                    try:
-                        cancellation = entry.failure_code == "pre_start_cancellation_finalization_failed"
-                        if cancellation:
-                            control_state = control.view().state
-                            request_id = f"coordinator-cancel-{entry.run_id}"
-                            if control_state == "active":
-                                control.request_cancel(request_id)
-                                control_state = control.view().state
-                            if control_state == "cancellation_pending":
-                                control.acknowledge_cancel(request_id)
-                        target_status = "cancelled" if cancellation else "initialization_failed"
-                        timestamp = self._clock()
-                        rp = record.prepare_close(target_status, timestamp=timestamp)
-                        cp = control.prepare_close()
-                        if rp.transition is None or cp.transition is None:
-                            return CoordinatorActionResult(False, "pending_run_close_rejected")
-                        committed = stream.commit_and_close(rp.transition, cp.transition)
-                        if not committed.committed:
-                            return CoordinatorActionResult(False, "pending_run_close_rejected")
-                    except Exception:
-                        return CoordinatorActionResult(False, "pending_run_close_failed")
-                else:
-                    stream.close()
-            status = entry.execution_record.status if entry.execution_record is not None else None
-            entry.result = "initialization_failed" if entry.failure_code and "initialization" in entry.failure_code else ("cancelled" if status == "cancelled" else "succeeded" if status == "success" else "failed")
-            entry.finished_at, entry.failure_code, entry.lifecycle = self._clock(), None, "finished"
+
+        if record is None:
+            return CoordinatorActionResult(False, "execution_record_unavailable")
+
+        if record.view().finished_at is None:
+            if stream.is_closed:
+                return CoordinatorActionResult(
+                    False, "closed_stream_with_open_execution_record",
+                )
+            if executor is None:
+                return CoordinatorActionResult(False, "executor_unavailable")
+
+            finalized = None
+            for _ in range(8):
+                try:
+                    finalized = executor.finalize_pending_interruption(
+                        timestamp=self._clock(),
+                    )
+                except Exception:
+                    return CoordinatorActionResult(
+                        False, "technical_finalization_failed",
+                    )
+
+                if finalized.committed:
+                    break
+
+                if finalized.rejection_reason == "stale_state":
+                    continue
+
+                if finalized.rejection_reason in {
+                    "execution_record_closed",
+                    "stream_closed",
+                }:
+                    # Another retry may have completed technical closure.
+                    if (
+                        record.view().finished_at is not None
+                        and stream.is_closed
+                    ):
+                        break
+
+                return CoordinatorActionResult(
+                    False,
+                    finalized.rejection_reason
+                    or "technical_finalization_rejected",
+                )
+
+            if finalized is None or (
+                not finalized.committed
+                and not (
+                    record.view().finished_at is not None
+                    and stream.is_closed
+                )
+            ):
+                return CoordinatorActionResult(
+                    False, "technical_finalization_state_busy",
+                )
+
+        with self._lock:
+            if entry.lifecycle == "finished":
+                if (
+                    record.view().finished_at is not None
+                    and stream.is_closed
+                ):
+                    return CoordinatorActionResult(True)
+                return CoordinatorActionResult(
+                    False, "run_finalization_state_changed",
+                )
+
+            if entry.lifecycle != "finalizing":
+                return CoordinatorActionResult(
+                    False, "run_finalization_state_changed",
+                )
+
+            self._finish_from_record(entry)
+
+            if entry.lifecycle != "finished":
+                return CoordinatorActionResult(
+                    False,
+                    entry.failure_code or "administrative_finalization_failed",
+                )
+
             return CoordinatorActionResult(True)
 
     def shutdown(self, *, wait: bool = True) -> None:

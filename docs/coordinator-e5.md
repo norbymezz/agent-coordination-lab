@@ -4,7 +4,7 @@
 
 - The logical Coordinator lifecycle and responsibility boundary are already agreed in [Architecture, section 7.9](architecture.md#79-coordinator-component-contracts-and-ownership).
 - This document translates that contract into an initial Python design.
-- E5.1 implemented isolated per-run composition and immutable views. E5.2 adds ThreadPoolExecutor-backed asynchronous start and start/cancel arbitration. E5.3 now integrates bounded Follow-up scheduling, restricted verification processing, typed finalization without a Follow-up window, and end-to-end administrative closure. The E5.3 implementation is published and awaits local validation.
+- E5.1 implemented isolated per-run composition and immutable views. E5.2 adds ThreadPoolExecutor-backed asynchronous start and start/cancel arbitration. E5.3 integrates bounded Follow-up scheduling, restricted verification processing, typed finalization without a Follow-up window, and end-to-end administrative closure. E5.4 adds recovery of incomplete technical finalization and idempotent administrative closure.
 - Implementation must preserve the existing E1–E4 contracts and the atomic EventStream boundary.
 
 ## Responsibility boundary
@@ -174,7 +174,20 @@ Implemented in the current branch:
 - `FollowUpResolution.reason` distinguishes deadline expiry from finalization without a Follow-up window.
 - Tests cover readiness-only no-window closure, unresolved invocation finalization without a window, and Coordinator's eligible-verification path.
 
-The implementation is published but **not yet locally validated**. The full test suite, compile check, and whitespace check remain required.
+The E5.3 implementation was locally validated before E5.4. E5.4 has now also passed full local validation.
+
+### E5.4 — Finalization recovery and idempotent closure
+
+Implemented in the current branch:
+
+- `Executor.finalize_pending_interruption(timestamp)` reconstructs the pending-interruption finalization decision from coherent EventStream and ExecutionRecord snapshots.
+- It validates that the run is interrupted, checks Follow-up window consistency, and distinguishes unresolved Follow-up work from work whose deadline has expired.
+- It delegates to the existing typed finalization paths. It does not resume the plan, redispatch operations, or rerun verification.
+- `Coordinator.retry_finalization(run_id)` can recover a run whose technical finalization previously failed. It retries stale snapshots within a bounded number of attempts and recognizes when another concurrent retry has already completed closure.
+- Administrative closure is completed only after technical state is definitively closed. Repeated and concurrent retries are idempotent.
+- Tests cover recovery after transient finalization failure, concurrent retries, pending Follow-up work, expired Follow-up work, and administrative closure without reprocessing.
+
+E5.4 implementation is present in the branch and has passed full local validation: compilation succeeded and all 437 tests passed.
 
 ## Validation plan
 

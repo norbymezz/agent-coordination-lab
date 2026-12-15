@@ -664,6 +664,57 @@ class Executor:
             return CommitResult(False, rejection_reason="stale_state")
         return self._event_stream.commit_and_close(record_transition, control_transition)
 
+    def finalize_pending_interruption(self, *, timestamp: datetime) -> CommitResult:
+        """Retry technical closure without repeating execution or verification."""
+        from coordinator.pending_work import detect_pending_work
+
+        if (
+            not isinstance(timestamp, datetime)
+            or timestamp.tzinfo is None
+            or timestamp.utcoffset() is None
+        ):
+            return CommitResult(False, rejection_reason="invalid_timestamp")
+
+        snapshot = self._event_stream.snapshot()
+        if snapshot.closed:
+            return CommitResult(False, rejection_reason="stream_closed")
+
+        control_snapshot = self._execution_control.snapshot(snapshot)
+        record_view = self._execution_record.view(snapshot)
+        control_state = control_snapshot.state
+
+        if record_view.finished_at is not None:
+            return CommitResult(False, rejection_reason="execution_record_closed")
+
+        if control_state.state != "interrupted":
+            return CommitResult(
+                False,
+                rejection_reason="interrupted_execution_not_finalizable",
+            )
+
+        started_at = control_state.follow_up_started_at
+        deadline = control_state.follow_up_deadline
+
+        if (started_at is None) != (deadline is None):
+            return CommitResult(False, rejection_reason="follow_up_window_mismatch")
+
+        if started_at is None:
+            return self.finalize_interrupted(timestamp=timestamp)
+
+        if (
+            record_view.follow_up_started_at != started_at
+            or record_view.follow_up_deadline != deadline
+        ):
+            return CommitResult(False, rejection_reason="follow_up_window_mismatch")
+
+        pending = detect_pending_work(control_snapshot, record_view)
+
+        if pending.items and timestamp < deadline:
+            return CommitResult(False, rejection_reason="follow_up_work_pending")
+
+        final_timestamp = max(timestamp, deadline) if pending.items else timestamp
+        return self.finalize_follow_up(timestamp=final_timestamp)
+
     def finalize_interrupted(self, *, timestamp: datetime) -> CommitResult:
         """Resolve pending obligations and close record/control without Follow-up scope."""
         from coordinator.follow_up import FollowUpResolution
