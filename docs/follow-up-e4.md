@@ -8,11 +8,11 @@
 - `VerificationEvaluator`: accepts the shared narrow runner protocol, so normal and Follow-up work use the same evaluator without exposing admission gates to providers.
 - `Executor.pending_work()` and `Executor.process_follow_up_verifications()` are implemented. The latter reuses the original plan and immutable execution context, admits only currently eligible terminal-operation verifications through `FollowUpAdmissionGate`, records results through `ExecutionRecord`, and never resumes plan progression or dispatch.
 - Executor-side Follow-up verification integration: locally validated by the user with 360 passing tests.
-- Multi-run Coordinator integration, bounded waiting/deadline scheduling, and the end-to-end lifecycle remain pending; the technical design is in [Coordinator E5](coordinator-e5.md).
+- E5.3 now integrates this Executor-side capability into the multi-run Coordinator lifecycle, including bounded waiting/deadline scheduling and end-to-end finalization. The implementation is published and awaits local validation; see [Coordinator E5](coordinator-e5.md).
 
 ## Purpose
 
-E4 integrates the already implemented bounded Follow-up mechanisms into the Coordinator lifecycle. It does not recreate interruption control, pending-work detection, admission gates, deadline state, or atomic finalization.
+E4 defines and implements the Executor-side bounded Follow-up mechanisms. E5.3 integrates them into the Coordinator lifecycle. Neither increment recreates the existing interruption control, pending-work detection, admission gates, deadline state, or atomic finalization primitives.
 
 The increment connects three existing responsibilities:
 
