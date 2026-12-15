@@ -6,9 +6,10 @@
 - Existing interruption, pending-work, follow-up admission, deadline, and atomic-finalization primitives: implemented and retained from earlier increments.
 - Restricted `FollowUpVerificationRunner`: implemented; it uses `FollowUpAdmissionGate` to admit, effectively start, invoke, and complete one verification callback.
 - `VerificationEvaluator`: accepts the shared narrow runner protocol, so normal and Follow-up work use the same evaluator without exposing admission gates to providers.
-- Coordinator integration and end-to-end lifecycle: design specified here; implementation pending.
-- The new runner tests are added but have not yet been executed locally.
-- Local verification of the E3 branch: completed by the user with 353 passing tests.
+- `Executor.pending_work()` and `Executor.process_follow_up_verifications()` are implemented. The latter reuses the original plan and immutable execution context, admits only currently eligible terminal-operation verifications through `FollowUpAdmissionGate`, records results through `ExecutionRecord`, and never resumes plan progression or dispatch.
+- The Executor integration tests are added; local validation of this increment is pending.
+- Coordinator integration, bounded waiting/deadline scheduling, and the end-to-end lifecycle remain pending.
+- Prior local validation: 359 tests passed before this Executor integration increment.
 
 ## Purpose
 
@@ -38,7 +39,7 @@ For Follow-up, Executor must:
 - never resume plan progression or dispatch another semantic operation;
 - atomically finalize ExecutionRecord, ExecutionControl, and EventStream through the existing finalization transaction.
 
-The Follow-up verification path uses the original validated plan operation and the same immutable execution inputs and provider composition as the interrupted run. It must not accept replacement plan content or silently reconstruct context from unrelated state.
+The Follow-up verification path uses the original validated plan operation and the same immutable execution inputs and provider composition as the interrupted run. It must not accept replacement plan content or silently reconstruct context from unrelated state. The current Executor retains the original Plan, ExecutionContext, and RuntimeContext after successful validation/start; `process_follow_up_verifications()` reconstructs each verification request from those retained inputs and the authoritative terminal OperationResult in the current record snapshot.
 
 ### Coordinator
 
@@ -96,7 +97,7 @@ For normal completion or interruption with no pending obligations, Executor clos
 
 ## Verification execution boundary
 
-The existing VerificationEvaluator accepts a narrow `VerificationWorkRunner` protocol. Normal execution supplies the Executor-owned `WorkAdmissionRunner`; Follow-up supplies the operation-bound `FollowUpVerificationRunner`, implemented in `coordinator/follow_up_admission.py`. The adapter executes one callback through `FollowUpAdmissionGate` without exposing the gate or ExecutionControl to the provider.
+The existing VerificationEvaluator accepts a narrow `VerificationWorkRunner` protocol. Normal execution supplies the Executor-owned `WorkAdmissionRunner`; Follow-up supplies the operation-bound `FollowUpVerificationRunner`, implemented in `coordinator/follow_up_admission.py`. The adapter executes one callback through `FollowUpAdmissionGate` without exposing the gate or ExecutionControl to the provider. `Executor.process_follow_up_verifications()` takes a fresh coherent snapshot before each obligation, skips invocations whose outcome is still `running`, creates an operation-bound runner, calls the shared evaluator with the remaining Follow-up deadline, and records the resulting VerificationResult. It returns a fresh pending-work snapshot for Coordinator policy. It does not wait, schedule, extend the deadline, dispatch, or finalize.
 
 The adapter must enforce this sequence:
 
