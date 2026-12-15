@@ -89,7 +89,7 @@ For Follow-up finalization, Executor submits the prepared record and control tra
 
 This is a deliberate delegation of the technical close operation, not a transfer of logical lifecycle ownership. Coordinator requests finalization and updates its administrative lifecycle only after the atomic close succeeds. It must not independently close the stream before the record/control transaction.
 
-For normal completion or interruption with no pending obligations, the same ownership principle applies: Coordinator decides when administrative finalization is appropriate; the authorized Executor/EventStream boundary performs the definitive technical closure. The implementation must use one consistent atomic closure path rather than separate record, control, and stream commits.
+For normal completion or interruption with no pending obligations, Executor closes the record and control state through its existing commit boundary; Coordinator then closes EventStream during administrative finalization. The three-part atomic close transaction is specific to Follow-up finalization, where unresolved admissions must be resolved in the same transaction as record, control, and stream closure.
 
 ## Verification execution boundary
 
