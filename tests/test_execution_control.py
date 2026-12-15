@@ -525,6 +525,24 @@ class ExecutionControlTests(unittest.TestCase):
         self.assertEqual(self.control.admissions["stage-1"].status, "completed")
         self.assertEqual(self.control.admissions["child-1"].status, "completed")
 
+    def test_started_child_remains_pending_until_terminal_completion(self):
+        stage = self.control.admit_stage(
+            admission_id="stage-1", work_id="stage-work", plan_operation_id="operation-1",
+        )
+        child = self.control.admit_child_work(
+            admission_id="child-1", work_id="child-work",
+            work_kind="availability_probe",
+            stage_admission_id=stage.permit.admission_id,
+            plan_operation_id="operation-1",
+        )
+        self.assertTrue(self.control.start_work(child.permit).accepted)
+        blocked_stage = self.control.complete_admission(stage.permit)
+        blocked_close = self.control.close()
+        self.assertEqual(blocked_stage.reason, "stage_has_pending_children")
+        self.assertEqual(blocked_close.reason, "pending_admissions")
+        self.assertTrue(self.control.complete_admission(child.permit).accepted)
+        self.assertTrue(self.control.complete_admission(stage.permit).accepted)
+
     def test_previously_admitted_child_can_complete_after_interruption(self):
         stage = self.control.admit_stage(
             admission_id="stage-1", work_id="stage-work", plan_operation_id="operation-1",
