@@ -61,14 +61,14 @@ For each operation in plan order:
 
 An invocation response of `failed` may still represent partial external effects. It must therefore be verified when dispatch began. If independent verification confirms the expected postconditions, the plan may continue. A verification result of `failed` or `not_verifiable` stops progression.
 
-A dispatch rejected before invocation start must not be verified as though effects had occurred. A result arriving after interruption may be recorded as evidence, but it must not reopen plan progression.
+A dispatch rejected before invocation start must not be verified as though effects had occurred. A result arriving after interruption may be recorded as evidence, but it must not reopen plan progression. If acknowledgement leaves unresolved work (for example, a dispatched operation whose verification has not started), `execute()` returns with the record still running and the control scope interrupted. The Coordinator then decides whether to call the preserved `begin_follow_up()` API and sets the follow-up duration. If no unresolved work remains, Executor closes the record and control scope with the interruption outcome. E3 does not choose the follow-up window or implement multi-run Coordinator policy.
 
 ## State ownership and closure
 
 - `ExecutionRecord` remains the authoritative lifecycle and result history.
 - `ExecutionControl` remains the authority for interruption and admission state.
 - `WorkAdmissionRunner` remains the narrow capability supplied to collaborators; collaborators do not receive either gate or `ExecutionControl`.
-- Executor owns sequential progression, determines the plan-level `ExecutionStatus`, and closes the `ExecutionRecord` after normal execution or permitted Follow-up.
+- Executor owns sequential progression and the plan-level `ExecutionStatus`. It closes the `ExecutionRecord` after normal execution; when interruption leaves unresolved work, it leaves the record open for Coordinator-owned Follow-up administration.
 - Coordinator maps the closed plan outcome to its separate administrative run result, owns Follow-up duration policy, and closes the EventStream during administrative finalization.
 
 Executor must preserve the existing `commit_prepared`, `begin_follow_up`, and `finalize_follow_up` behavior. E3 does not add automatic retries, parallelism, branches, loops, `$ref` resolution, forced cancellation of non-cooperative external calls, or multi-run coordination.
