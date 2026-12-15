@@ -42,7 +42,7 @@ class WorkAdmissionRunner:
     the child's effective start.
     """
 
-    __slots__ = ("__root_gate", "__stage_gate", "__stage_id", "__sequence")
+    __slots__ = ("__root_gate", "__stage_gate")
 
     def __init__(
         self,
@@ -60,7 +60,6 @@ class WorkAdmissionRunner:
         self.__root_gate = root_gate
         self.__stage_gate = stage_gate
         self.__stage_id = stage_admission_id
-        self.__sequence = 0
 
     def run(
         self,
@@ -72,7 +71,6 @@ class WorkAdmissionRunner:
             raise TypeError("callback must be callable.")
         if not isinstance(work_id, str) or not work_id.strip():
             raise ValueError("work_id must be a non-empty string.")
-        self.__sequence += 1
         admission_id = f"child-{uuid4().hex}"
         admission = self.__stage_gate.admit_child_work(
             admission_id=admission_id,
@@ -231,3 +229,18 @@ def create_executor_admission_gate(control: ExecutionControl) -> WorkAdmissionGa
         executor=True,
         _token=_GATE_TOKEN,
     )
+
+
+
+def execute_child_work(
+    runner: WorkAdmissionRunner | None,
+    work_kind: WorkKind,
+    work_id: str,
+    callback: Callable[[], _T],
+) -> _T:
+    """Execute directly for legacy callers or through an Executor-owned runner."""
+    if runner is None:
+        return callback()
+    if not isinstance(runner, WorkAdmissionRunner):
+        raise TypeError("work_runner must be a WorkAdmissionRunner or None.")
+    return runner.run(work_kind, work_id, callback)
