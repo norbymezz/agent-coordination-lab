@@ -291,15 +291,19 @@ class Executor:
         dispatch = self._dispatcher.dispatch(
             definition, plan_operation_id, availability, operation.parameters,
             runtime_context, self._registry, self._remaining(deadline), work_runner=runner,
+            on_invocation_started=lambda: self._execution_record.update_operation_result(
+                OperationResult(
+                    plan_operation_id=plan_operation_id,
+                    execution_status="running",
+                ),
+                timestamp=self._clock(),
+            ),
         )
         if dispatch.response is None:
             self._block_operation(plan_operation_id)
             return "execution_failed"
 
         response = dispatch.response
-        self._execution_record.update_operation_result(OperationResult(
-            plan_operation_id=plan_operation_id, execution_status="running",
-        ), timestamp=self._clock())
         operation_result = OperationResult(
             plan_operation_id=plan_operation_id, execution_status=response.status,
             data=response.data if hasattr(response.data, "items") else {},
