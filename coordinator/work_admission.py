@@ -48,18 +48,13 @@ class WorkAdmissionRunner:
         self,
         root_gate: "WorkAdmissionGate",
         stage_gate: "WorkAdmissionGate",
-        *,
-        stage_admission_id: str,
     ) -> None:
         if not isinstance(root_gate, WorkAdmissionGate) or not root_gate.is_executor_gate:
             raise TypeError("root_gate must be an Executor admission gate.")
         if not isinstance(stage_gate, WorkAdmissionGate) or stage_gate.is_executor_gate:
             raise TypeError("stage_gate must be a stage-scoped admission gate.")
-        if not isinstance(stage_admission_id, str) or not stage_admission_id.strip():
-            raise ValueError("stage_admission_id must be a non-empty string.")
         self.__root_gate = root_gate
         self.__stage_gate = stage_gate
-        self.__stage_id = stage_admission_id
 
     def run(
         self,
@@ -131,6 +126,11 @@ class WorkAdmissionGate:
         self.__allowed_kinds = allowed_kinds
         self.__executor = executor
         self.__sealed = True
+
+    @property
+    def is_executor_gate(self) -> bool:
+        """Whether this is the root capability reserved for Executor."""
+        return self.__executor
 
     def admit_stage(
         self, *, admission_id: str, work_id: str, plan_operation_id: str,
@@ -244,3 +244,20 @@ def execute_child_work(
     if not isinstance(runner, WorkAdmissionRunner):
         raise TypeError("work_runner must be a WorkAdmissionRunner or None.")
     return runner.run(work_kind, work_id, callback)
+
+
+
+def create_stage_work_runner(
+    root_gate: WorkAdmissionGate,
+    stage_permit: WorkPermit,
+) -> WorkAdmissionRunner:
+    """Create the scoped child-work runner for one admitted plan stage."""
+    if not isinstance(root_gate, WorkAdmissionGate) or not root_gate.is_executor_gate:
+        raise TypeError("root_gate must be an Executor admission gate.")
+    if not isinstance(stage_permit, WorkPermit) or stage_permit.work_kind != "stage":
+        raise TypeError("stage_permit must identify a plan-stage admission.")
+    stage_gate = root_gate.scope_stage(
+        stage_permit,
+        allowed_work_kinds=_ALLOWED_CHILD_KINDS,
+    )
+    return WorkAdmissionRunner(root_gate, stage_gate)
