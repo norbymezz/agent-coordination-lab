@@ -34,7 +34,7 @@ class FollowUpResolution:
     finalized_at: datetime
     admission_id: str | None = None
     work_id: str | None = None
-    reason: Literal["follow_up_deadline_expired"] = "follow_up_deadline_expired"
+    reason: Literal["follow_up_deadline_expired", "interrupted_without_follow_up"] = "follow_up_deadline_expired"
 
     def __post_init__(self) -> None:
         if self.category not in {"readiness", "execution", "verification"}:
@@ -63,5 +63,5 @@ class FollowUpResolution:
             raise ValueError("admission_id and work_id must be supplied together.")
         if self.category in {"readiness", "execution"} and self.admission_id is None:
             raise ValueError("Readiness and execution resolutions require an admission identity.")
-        if self.reason != "follow_up_deadline_expired":
-            raise ValueError("Unsupported follow-up resolution reason.")
+        if self.reason not in {"follow_up_deadline_expired", "interrupted_without_follow_up"}:
+            raise ValueError("Unsupported interruption resolution reason.")
