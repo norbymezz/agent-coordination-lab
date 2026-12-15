@@ -306,11 +306,18 @@ class Coordinator:
                 return CoordinatorActionResult(entry.lifecycle == "finished", entry.failure_code)
             if entry.lifecycle == "running":
                 request_id = entry.cancel_request_id or f"coordinator-cancel-{entry.run_id}"
-                result = entry.execution_control.request_cancel(request_id)
-                if result.accepted:
-                    entry.cancel_request_id = request_id
-                    return CoordinatorActionResult(True)
-                return CoordinatorActionResult(False, result.reason or "cancellation_rejected")
+                for _ in range(8):
+                    try:
+                        result = entry.execution_control.request_cancel(request_id)
+                    except RuntimeError as error:
+                        if "stale_state" in str(error):
+                            continue
+                        return CoordinatorActionResult(False, "cancellation_commit_failed")
+                    if result.accepted:
+                        entry.cancel_request_id = request_id
+                        return CoordinatorActionResult(True)
+                    return CoordinatorActionResult(False, result.reason or "cancellation_rejected")
+                return CoordinatorActionResult(False, "control_state_busy")
             return CoordinatorActionResult(False, "execution_not_cancellable")
 
     def _run_entry(self, run_id: str) -> None:
