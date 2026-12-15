@@ -4,7 +4,7 @@
 
 - The logical Coordinator lifecycle and responsibility boundary are already agreed in [Architecture, section 7.9](architecture.md#79-coordinator-component-contracts-and-ownership).
 - This document translates that contract into an initial Python design.
-- Initial implementation increment: `coordinator/coordinator.py` now defines the administrative view/result contracts and creates isolated per-run EventStream, ExecutionRecord, ExecutionControl, and Executor instances. Start/cancel arbitration and the complete lifecycle remain pending.
+- E5.1 implemented isolated per-run composition and immutable views. E5.2 adds ThreadPoolExecutor-backed asynchronous start, start/cancel arbitration, pre-start cancellation, cooperative cancellation requests during execution, worker-submission failure handling, ordinary terminal stream closure, finalization retry, and shutdown. Follow-up lifecycle and complete interrupted-run finalization remain pending.
 - Implementation must preserve the existing E1–E4 contracts and the atomic EventStream boundary.
 
 ## Responsibility boundary
@@ -82,7 +82,7 @@ The worker performs a start-confirmation handshake under the Coordinator lock be
 
 The Executor is never invoked before start confirmation. A worker launch or start-handshake failure is classified as `initialization_failed`.
 
-`shutdown()` stops accepting new starts and shuts down the worker pool. It does not silently cancel running executions or rewrite their results. The initial implementation waits for active workers by default; an explicit non-waiting shutdown may be supported only with documented semantics.
+`shutdown()` stops accepting new starts and shuts down the worker pool. It does not silently cancel running executions or rewrite their results. The implementation supports `shutdown(wait=True)` by default and `wait=False` without cancelling queued/running work (`cancel_futures=False`).
 
 ## Run creation and isolation
 
@@ -150,15 +150,30 @@ Implemented in `coordinator/coordinator.py`:
 - retained, queryable initialization failures with sanitized failure codes;
 - immutable `get_execution()` and `get_active_executions()` snapshots.
 
+### E5.2 — Asynchronous start and cancellation
+
+Implemented in `coordinator/coordinator.py`:
+
+- a bounded standard-library `ThreadPoolExecutor` using configured `max_workers`;
+- one-shot asynchronous `execute(run_id)` submission and retained worker Future;
+- worker start-confirmation handshake under the Coordinator lock;
+- start/cancel arbitration: pre-start cancellation finalizes the pending record/control transaction and the queued worker cannot enter Executor;
+- running cancellation is submitted through the existing `ExecutionControl.request_cancel()` contract;
+- worker submission and start-handshake failures are retained as initialization failures;
+- normal terminal record closure is followed by Coordinator-owned EventStream closure and administrative result mapping;
+- retry of incomplete stream finalization without rerunning Executor;
+- shutdown stops new starts and does not cancel or rewrite active runs.
+
+Pre-start cancellation records the existing cancellation request and acknowledgement before atomically closing the pending ExecutionRecord and ExecutionControl with EventStream. It creates no operation-result slots. The Coordinator lock is held across the short arbitration/finalization transition, never across Executor execution.
+
+Tests added in `GeneralCoordinatorExecutionTests` cover cancellation before start, cancellation winning while a worker is queued, start winning the handshake, and worker-submission failure. The user must run the full local suite before E5.2 is considered validated.
+
 Not yet implemented:
 
-- asynchronous `execute()`;
-- cancellation request and start/cancel arbitration;
-- Follow-up waiting/deadline processing;
-- technical and administrative finalization;
-- finalization retry and shutdown lifecycle.
-
-The first local test increment is in `tests/test_coordinator.py`. It must be run with the full suite before E5.1 is considered validated.
+- Follow-up eligibility, bounded waiting, and deadline processing;
+- interrupted-run finalization for the no-eligible-verification path;
+- full administrative finalization for runs returned open by Executor pending-work detection;
+- end-to-end Follow-up lifecycle and deadline retry behavior.
 
 ## Validation plan
 
