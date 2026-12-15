@@ -1073,7 +1073,7 @@ The initial workflow has been executed successfully in the owner's Windows envir
 - `Plan` and `PlanOperation` data structures;
 - a static authoritative operation catalog containing the initial `create_slide_from_text` definition;
 - structural plan validation against catalog parameters, accepting literal values only and rejecting result references;
-- stable `condition_id` and `requirement_id` identifiers in catalog definitions;
+- stable `condition_id` and `requirement_id` identifiers, plus explicit `consent_required` declarations, in catalog definitions;
 - immutable per-execution `RuntimeContext` and restricted `RuntimeContextView`, including recursive freezing and defensive copying of supported data;
 - immutable `ImplementationDefinition`, declarative configuration specifications, field constraints, default validation, and a duplicate-safe read-only `Registry`;
 - deeply immutable `InvocationRequest` and `InvocationResponse` contracts;
@@ -1081,6 +1081,8 @@ The initial workflow has been executed successfully in the owner's Windows envir
 - the initial `fixed_http_agent_workflow` invoker and paired availability probe, plus a factory for its Registry definition; the probe checks Content Agent and PowerPoint Agent, while verification remains separate;
 - operation-level `Availability` with normalized configuration, restricted probe views, complete candidate evaluation, and deterministic aggregation;
 - `Dispatcher` with explicit-priority selection, deterministic tie-breaking, immutable invocation messages, and sanitized invocation results;
+- operation-scoped `AuthorizationEvaluator` with immutable context/request/result models, injected policy and consent provider protocols, fail-closed aggregation, bounded cooperative evaluation, and interruption checks between sub-evaluations;
+- single-condition `ConditionEvaluator` with immutable context/request/result models, injected read-only checker protocols, bounded cooperative evaluation, interruption checks, and ordered precondition aggregation;
 - shared diagnostic sanitization for sensitive configuration values;
 - transactional `ExecutionRecord` and `ExecutionControl` state integrated with the canonical `EventStream`;
 - coherent EventStream snapshots and atomic multi-owner state/event commits;
@@ -1094,8 +1096,8 @@ The initial workflow has been executed successfully in the owner's Windows envir
 - result references between operations;
 - generic capability registration;
 - operation-level verification as a distinct stage based on `OperationDefinition.verification`;
-- runtime authorization evaluation and explicit-consent handling;
-- runtime precondition evaluation;
+- concrete external policy and consent providers, including a user-facing consent interaction;
+- environment-specific read-only condition checkers and observation sources;
 - operation-level readiness orchestration and interruption-aware follow-up;
 - the multi-run Coordinator lifecycle, including initialization/execution/finalization failure handling and queryable retained run results.
 
