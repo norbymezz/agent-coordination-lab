@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -126,6 +127,16 @@ class PreconditionResult:
             for item in evaluations
         ):
             raise ValueError("Condition evaluations must belong to the same operation.")
+        statuses = [item.status for item in evaluations]
+        expected_status: PreconditionStatus
+        if "not_satisfied" in statuses:
+            expected_status = "not_satisfied"
+        elif "unknown" in statuses:
+            expected_status = "unknown"
+        else:
+            expected_status = "satisfied"
+        if self.status != expected_status:
+            raise ValueError("Precondition status does not match its condition outcomes.")
         identifiers = [item.condition_id for item in evaluations]
         if len(identifiers) != len(set(identifiers)):
             raise ValueError("Condition evaluation identifiers must be unique.")
@@ -185,8 +196,8 @@ class ConditionEvaluator:
             raise TypeError("request must be a ConditionEvaluationRequest.")
         if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, (int, float)):
             raise TypeError("timeout_seconds must be a positive number.")
-        if timeout_seconds <= 0:
-            raise ValueError("timeout_seconds must be positive.")
+        if not math.isfinite(float(timeout_seconds)) or timeout_seconds <= 0:
+            raise ValueError("timeout_seconds must be finite and positive.")
 
         condition_id = request.condition.condition_id
         control_reason = _control_block_reason(request)
