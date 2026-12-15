@@ -436,7 +436,7 @@ class ExecutionControlTests(unittest.TestCase):
             admission_id="check-1", work_id="check-work", work_kind="condition_evaluation",
             stage_admission_id=stage.permit.admission_id, plan_operation_id="operation-1",
         )
-        self.control.admit_child_work(
+        invocation = self.control.admit_child_work(
             admission_id="invoke-1", work_id="invoke-work", work_kind="invocation",
             stage_admission_id=stage.permit.admission_id, plan_operation_id="operation-1",
         )
@@ -444,7 +444,8 @@ class ExecutionControlTests(unittest.TestCase):
         self.control.request_cancel("request-1")
         self.control.acknowledge_cancel("request-1")
         self.assertEqual(self.control.pre_interruption_dispatch_operations(), ("operation-1",))
-        self.control.complete_admission(stage.permit)
+        self.assertTrue(self.control.complete_admission(invocation.permit).accepted)
+        self.assertTrue(self.control.complete_admission(stage.permit).accepted)
         self.control.close()
         self.assertEqual(self.control.pre_interruption_dispatch_operations(), ())
 
