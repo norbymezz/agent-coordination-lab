@@ -224,5 +224,92 @@ class GeneralCoordinatorCompositionTests(unittest.TestCase):
             Coordinator(**kwargs, max_workers=0)
 
 
+
+class _DeferredCoordinatorPool:
+    def __init__(self):
+        self.callback = None
+        self.future = None
+
+    def submit(self, callback, *args):
+        from concurrent.futures import Future
+        self.callback = lambda: callback(*args)
+        self.future = Future()
+        return self.future
+
+    def shutdown(self, **kwargs):
+        return None
+
+
+class GeneralCoordinatorExecutionTests(unittest.TestCase):
+    def test_cancel_before_start_closes_pending_run_without_operation_slots(self):
+        coordinator = _multi_run_coordinator()
+        run_id = _create_coordinated_run(coordinator)
+        result = coordinator.cancel_execution(run_id)
+        view = coordinator.get_execution(run_id)
+
+        self.assertTrue(result.accepted)
+        self.assertEqual(view.lifecycle, "finished")
+        self.assertEqual(view.result, "cancelled")
+        self.assertEqual(view.execution.status, "cancelled")
+        self.assertEqual(view.execution.operation_results, ())
+        self.assertEqual(view.events[-1].event_type, "control_closed")
+        coordinator.shutdown()
+
+    def test_cancel_wins_starting_handshake_and_worker_never_enters_executor(self):
+        coordinator = _multi_run_coordinator()
+        pool = _DeferredCoordinatorPool()
+        coordinator._pool.shutdown()
+        coordinator._pool = pool
+        run_id = _create_coordinated_run(coordinator)
+
+        self.assertTrue(coordinator.execute(run_id).accepted)
+        self.assertEqual(coordinator.get_execution(run_id).lifecycle, "starting")
+        self.assertTrue(coordinator.cancel_execution(run_id).accepted)
+        pool.callback()
+        view = coordinator.get_execution(run_id)
+
+        self.assertEqual(view.lifecycle, "finished")
+        self.assertEqual(view.result, "cancelled")
+        self.assertIsNone(view.started_at)
+        self.assertEqual(view.execution.operation_results, ())
+        pool.shutdown()
+
+    def test_start_wins_handshake_and_executor_runs_once(self):
+        coordinator = _multi_run_coordinator()
+        pool = _DeferredCoordinatorPool()
+        coordinator._pool.shutdown()
+        coordinator._pool = pool
+        run_id = _create_coordinated_run(coordinator)
+
+        self.assertTrue(coordinator.execute(run_id).accepted)
+        pool.callback()
+        view = coordinator.get_execution(run_id)
+
+        self.assertEqual(view.lifecycle, "finished")
+        self.assertEqual(view.execution.status, "validation_failed")
+        self.assertEqual(view.result, "failed")
+        self.assertIsNotNone(view.started_at)
+        self.assertFalse(coordinator.execute(run_id).accepted)
+        pool.shutdown()
+
+    def test_worker_submission_failure_is_retained_as_initialization_failure(self):
+        coordinator = _multi_run_coordinator()
+        run_id = _create_coordinated_run(coordinator)
+
+        def fail_submit(*args, **kwargs):
+            raise RuntimeError("private worker failure")
+
+        coordinator._pool.submit = fail_submit
+        result = coordinator.execute(run_id)
+        view = coordinator.get_execution(run_id)
+
+        self.assertFalse(result.accepted)
+        self.assertEqual(result.reason, "worker_submission_failed")
+        self.assertEqual(view.lifecycle, "finished")
+        self.assertEqual(view.result, "initialization_failed")
+        self.assertEqual(view.failure_code, "worker_initialization_failed")
+        coordinator.shutdown()
+
+
 if __name__ == "__main__":
     unittest.main()
