@@ -245,7 +245,7 @@ class Executor:
         )
         evaluations = []
         for condition in condition_definitions:
-            if self._interruption_observed():
+            if self._interruption_observed() or self._remaining(deadline) <= 0:
                 break
             evaluations.append(self._condition_evaluator.evaluate(
                 ConditionEvaluationRequest(
