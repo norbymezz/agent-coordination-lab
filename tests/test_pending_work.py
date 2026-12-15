@@ -151,7 +151,7 @@ class PendingWorkDetectionTests(unittest.TestCase):
 
     def test_running_operation_without_started_invocation_is_inconsistent(self):
         operation = OperationResult("op-1", execution_status="running")
-        with self.assertRaisesRegex(ValueError, "no started invocation"):
+        with self.assertRaisesRegex(ValueError, "exactly one correlatable"):
             detect_pending_work(
                 control_snapshot(),
                 record_view(operations=(operation,)),
