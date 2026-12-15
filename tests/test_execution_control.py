@@ -409,6 +409,20 @@ class ExecutionControlTests(unittest.TestCase):
         with self.assertRaises(FrozenInstanceError):
             result.permit.work_id = "changed"
 
+    def test_admission_ledger_and_canonical_event_share_atomic_snapshot(self):
+        self.control.request_cancel("request-1")
+        self.control.withdraw_cancel("request-1")
+        result = self.control.admit_stage(
+            admission_id="stage-1", work_id="stage-work", plan_operation_id="operation-1",
+        )
+        snapshot = self.control.event_stream.snapshot()
+        state = snapshot.states["execution_control"]
+        event = snapshot.events[-1]
+        self.assertEqual(result.permit.admission_sequence, event.sequence)
+        self.assertEqual(event.event_type, "plan_stage_admitted")
+        self.assertEqual(state.admissions["stage-1"], self.control.admissions["stage-1"])
+        self.assertEqual(event.data["payload"]["admission_id"], "stage-1")
+
     def test_only_one_stage_can_be_active_and_work_ids_are_unique(self):
         first = self.control.admit_stage(
             admission_id="stage-1", work_id="work-1", plan_operation_id="operation-1",
