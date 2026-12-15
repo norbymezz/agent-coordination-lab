@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import re
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
@@ -13,11 +13,7 @@ from coordinator.catalog import EffectDefinition, VerificationDefinition
 from coordinator.execution_control import ExecutionControlView
 from coordinator.execution_record import OperationResult, VerificationResult
 from coordinator.runtime_context import freeze_runtime_value
-from coordinator.work_admission import (
-    WorkAdmissionRejected,
-    WorkAdmissionRunner,
-    execute_child_work,
-)
+from coordinator.work_admission import WorkAdmissionRejected
 
 ObservationStatus = Literal["satisfied", "not_satisfied", "unknown"]
 _SAFE_CODE = re.compile(r"^[a-z][a-z0-9_.-]{0,63}$")
@@ -151,6 +147,15 @@ class VerificationEvidence:
         object.__setattr__(self, "diagnostics", diagnostics)
 
 
+class VerificationWorkRunner(Protocol):
+    """Narrow runner protocol shared by normal and Follow-up verification."""
+
+    def run(
+        self, work_kind: Literal["verification"], work_id: str,
+        callback: Callable[[], VerificationEvidence],
+    ) -> VerificationEvidence: ...
+
+
 class VerificationProvider(Protocol):
     """Read-only source of technical observations; it cannot decide verification status."""
 
@@ -205,7 +210,7 @@ class VerificationEvaluator:
 
     def evaluate(
         self, request: VerificationRequest, timeout_seconds: float, *,
-        work_runner: WorkAdmissionRunner | None = None,
+        work_runner: VerificationWorkRunner | None = None,
     ) -> VerificationResult:
         if not isinstance(request, VerificationRequest):
             raise TypeError("request must be a VerificationRequest.")
@@ -244,13 +249,20 @@ class VerificationEvaluator:
         if budget <= 0:
             return _not_verifiable(plan_operation_id, "verification_budget_exhausted")
 
+        if work_runner is not None and not callable(getattr(work_runner, "run", None)):
+            return _not_verifiable(plan_operation_id, "verification_work_runner_invalid")
+
         deadline = time.monotonic() + budget
         try:
-            evidence = execute_child_work(
-                work_runner, "verification",
-                f"{plan_operation_id}:verification:{request.operation_id}",
-                lambda: self._provider.verify(request, budget),
-            )
+            callback = lambda: self._provider.verify(request, budget)
+            if work_runner is None:
+                evidence = callback()
+            else:
+                evidence = work_runner.run(
+                    "verification",
+                    f"{plan_operation_id}:verification:{request.operation_id}",
+                    callback,
+                )
         except WorkAdmissionRejected as exc:
             return _not_verifiable(plan_operation_id, f"work_admission_{exc.reason}")
         except TimeoutError:
