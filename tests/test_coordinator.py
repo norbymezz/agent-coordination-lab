@@ -293,6 +293,27 @@ class GeneralCoordinatorExecutionTests(unittest.TestCase):
         pool.shutdown()
 
 
+
+    def test_running_cancellation_uses_execution_control_request(self):
+        coordinator = _multi_run_coordinator()
+        run_id = _create_coordinated_run(coordinator)
+        coordinator._runs[run_id].lifecycle = "running"
+
+        first = coordinator.cancel_execution(run_id)
+        event_count = len(coordinator.get_execution(run_id).events)
+        second = coordinator.cancel_execution(run_id)
+        view = coordinator.get_execution(run_id)
+
+        self.assertTrue(first.accepted)
+        self.assertTrue(second.accepted)
+        self.assertEqual(view.lifecycle, "running")
+        self.assertEqual(coordinator._runs[run_id].execution_control.view().state, "cancellation_pending")
+        self.assertEqual(
+            sum(event.event_type == "cancellation_requested" for event in view.events), 1
+        )
+        self.assertEqual(len(view.events), event_count)
+        coordinator.shutdown()
+
     def test_runs_execute_and_finalize_independently(self):
         coordinator = _multi_run_coordinator()
         pool = _DeferredCoordinatorPool()
