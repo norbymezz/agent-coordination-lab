@@ -379,10 +379,13 @@ class Executor:
         control_preparation = self._execution_control.prepare_close()
         if control_preparation.transition is None:
             raise RuntimeError(f"Unable to close ExecutionControl: {control_preparation.rejection_reason}.")
-        return self.commit_prepared(
+        result = self.commit_prepared(
             record_transition=record_preparation.transition,
             control_transition=control_preparation.transition,
         )
+        if not result.committed:
+            raise RuntimeError(f"Execution closure commit rejected: {result.rejection_reason}.")
+        return result
 
     def begin_follow_up(self, *, started_at: datetime, deadline: datetime) -> CommitResult:
         """Atomically start follow-up only when pending work exists in one coherent snapshot."""
