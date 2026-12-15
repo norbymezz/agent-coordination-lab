@@ -2,7 +2,7 @@
 
 ## Status
 
-**Agreed architectural contract; core components and Executor atomic-commit bridge implemented and verified by the complete 148-test suite.**
+**Agreed architectural contract; transactional state model, immutable validated-plan snapshot, and Executor atomic-commit bridge implemented. The complete suite has been verified with 247 tests.**
 
 This document specifies the internal transaction boundary shared by the per-run `EventStream`, `ExecutionRecord`, and `ExecutionControl`. It refines the ownership and atomic-visibility requirements in `architecture.md`. It does not select a general execution model, persistence mechanism, or concurrency framework.
 
@@ -62,7 +62,7 @@ The Python state model is a frozen, slotted `ExecutionRecordState` with these fi
 
 `ValidatedPlanOperation` is itself frozen and slotted, with `id`, `operation`, and recursively frozen `parameters`. Its ordered tuple preserves the validated plan's operation order. The signature is calculated from the same captured content. Mapping fields use immutable mappings; all result collections are tuples.
 
-The original mutable `Plan` instance is not retained in this state. ExecutionRecord keeps that exact instance as fixed binding metadata solely to enforce the existing identity check at `start()`; it also recomputes the content signature at start and rejects any mutation since validation. Run identity, plan identity, EventStream, StateCell, emitter handles, the original Plan reference, and injected clocks are fixed construction/binding metadata, not replaceable state.
+The original mutable `Plan` instance is not retained. The immutable ordered `validated_plan` snapshot and its semantic signature are the authoritative validated-plan binding. At `start()`, ExecutionRecord accepts a supplied Plan with the same `plan_id` and semantic signature, and rejects changed content. Object identity is not part of the contract. Run identity, EventStream, StateCell, emitter handles, and injected clocks remain fixed construction/binding metadata.
 
 The complete ExecutionControl state groups its control state, interruption cause and sequence, pending request identifier, request statuses, scope-closed flag, and the active deadline data needed to determine the applicable plan, operation, or follow-up time budget. Remaining time is derived when constructing `ExecutionControlView` from the stored deadline/scope data and the injected clock; it is not stored as a separately mutable countdown. Deadline selection and view construction must respect the shared synchronization boundary. Values and nested collections must be immutable snapshots. Component event collections are not stored as independent histories: public typed event views are projections of the canonical EventStream history.
 
@@ -117,7 +117,6 @@ The initial stable ExecutionRecord preparation-rejection vocabulary and compatib
 | `invalid_lifecycle_state` | The operation is not admitted in the current lifecycle state. | `RuntimeError` |
 | `validation_already_recorded` | A validation result already exists. | `RuntimeError` |
 | `plan_id_mismatch` | The supplied plan identifier differs from the record's plan identifier. | `ValueError` |
-| `plan_identity_mismatch` | The supplied Plan is not the exact instance validated earlier. | `ValueError` |
 | `plan_content_modified` | The original Plan's content changed after validation. | `ValueError` |
 | `empty_plan` | The validated plan has no operations when start is attempted. | `ValueError` |
 | `unknown_plan_operation` | A result refers to an operation occurrence absent from the started plan. | `ValueError` |
@@ -542,7 +541,7 @@ For the ExecutionRecord migration, additionally verify:
 
 - Every `prepare_*` method is observationally pure: no state reference, canonical history, or sequence changes before commit.
 - Each prepared transition uses the exact state reference read during preparation; a competing commit makes it stale and the compatibility façade raises `RuntimeError` without retry.
-- The frozen state and validated-plan snapshot contain no mutable nested values; mutation of the original Plan after validation is detected at start while the exact-instance rule remains enforced.
+- The frozen state and validated-plan snapshot contain no mutable nested values; a semantically equivalent Plan instance can start the execution, while changed content is rejected.
 - The constructor's `record_created` event is canonical and committed with the initial state registration; an initialization commit failure aborts construction and the owning Coordinator discards that per-run context.
 - `record_event` retains timestamp validation but exposes the canonical EventStream timestamp in the projected event; its caller-supplied timestamp is not substituted for canonical metadata.
 - Pending exceptional closure is permitted only for `cancelled` and `initialization_failed`; neither path sets `started_at` or creates operation-result slots. Ordinary explicit closure from pending remains rejected.
@@ -552,7 +551,7 @@ For the ExecutionRecord migration, additionally verify:
 - A failed plan validation publishes `plan_validation_completed` and `execution_closed` together, with contiguous canonical sequences and no intermediate visible state.
 - `record_event` rejects unregistered event types at the commit boundary and applies the specific registered payload validator; it never falls back to an unrestricted event schema.
 
-The integrated suite now includes Executor-level tests that commit prepared ExecutionRecord and ExecutionControl transitions together, verify their canonical event ordering and coherent snapshot, and confirm that a stale transition rejects both state changes. The user executed these tests successfully as part of the complete 148-test suite.
+The integrated suite includes Executor-level tests that commit prepared ExecutionRecord and ExecutionControl transitions together, verify canonical event ordering and coherent snapshots, and confirm that stale transitions reject both state changes. The validated-plan snapshot is also retained when validation is published through a directly prepared transition; an equivalent Plan instance can then start the record. The complete suite has been executed successfully with 247 tests.
 
 ## 16. Implementation boundary
 
