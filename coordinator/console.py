@@ -4,20 +4,19 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Callable
 
 from coordinator.application import (
     CoordinatorApplicationConfig,
     build_coordinator,
 )
 from coordinator.catalog_resolver import CatalogResolution, CatalogResolver
-from coordinator.execution_context import build_execution_context
 from coordinator.plan import Plan
 from coordinator.request_interpreter import (
     RequestInterpretation,
     RequestInterpreter,
 )
-from coordinator.runtime_context import build_runtime_context
+from coordinator.context_factory import ContextFactory
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,6 +40,7 @@ class ConsoleApplication:
         execution_timeout_seconds: float = 120.0,
         poll_interval_seconds: float = 0.25,
         coordinator_factory: Callable = build_coordinator,
+        context_factory: ContextFactory | None = None,
         interpreter: RequestInterpreter | None = None,
         resolver: CatalogResolver | None = None,
         input_fn: Callable[[str], str] = input,
@@ -69,6 +69,7 @@ class ConsoleApplication:
         self._poll_interval_seconds = float(poll_interval_seconds)
 
         self._coordinator_factory = coordinator_factory
+        self._context_factory = context_factory or ContextFactory(config)
         self._interpreter = interpreter or RequestInterpreter()
         self._resolver = resolver or CatalogResolver()
 
@@ -136,21 +137,8 @@ class ConsoleApplication:
         try:
             coordinator = self._coordinator_factory(self._config)
 
-            environment: dict[str, Any] = {}
-
-            execution_context = build_execution_context(
-                environment=environment,
-            )
-
-            runtime_context = build_runtime_context(
-                environment,
-                {
-                    "fixed_http_agent_workflow": {
-                        "content_agent_url": self._config.content_agent_url,
-                        "powerpoint_agent_url": self._config.powerpoint_agent_url,
-                    }
-                },
-            )
+            execution_context = self._context_factory.build_execution_context()
+            runtime_context = self._context_factory.build_runtime_context()
 
             run_id = coordinator.create_execution(
                 plan=plan,

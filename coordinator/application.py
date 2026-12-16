@@ -6,7 +6,7 @@ import math
 from dataclasses import dataclass
 
 from coordinator.adapters.http import HttpAgentAdapter
-from coordinator.authorization import AuthorizationEvaluator
+from coordinator.authorization import AuthorizationEvaluator, ConsentProvider
 from coordinator.conditions import ConditionEvaluator
 from coordinator.coordinator import Coordinator
 from coordinator.implementations.fixed_http_agent_workflow import (
@@ -66,17 +66,27 @@ class CoordinatorApplicationConfig:
             raise ValueError("max_workers must be a positive integer.")
 
 
-def build_coordinator(config: CoordinatorApplicationConfig) -> Coordinator:
+def build_coordinator(
+    config: CoordinatorApplicationConfig,
+    *,
+    consent_provider: ConsentProvider | None = None,
+) -> Coordinator:
     """Build one reusable Coordinator and all its shared collaborators."""
 
     if not isinstance(config, CoordinatorApplicationConfig):
         raise TypeError("config must be a CoordinatorApplicationConfig.")
 
+    if consent_provider is None:
+        consent_provider = ConsoleConsentProvider()
+    elif not callable(getattr(consent_provider, "request_consent", None)):
+        raise TypeError(
+            "consent_provider must provide a callable request_consent method."
+        )
+
     # One transport instance is shared by invocation, availability and verification.
     adapter = HttpAgentAdapter()
 
     policy_provider = LocalPolicyProvider()
-    consent_provider = ConsoleConsentProvider()
     condition_checkers = WindowsConditionCheckers().build()
     verification_provider = HttpVerificationProvider(
         config.verification_agent_url,

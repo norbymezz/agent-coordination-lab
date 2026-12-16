@@ -1,0 +1,575 @@
+"""Application interaction service."""
+
+from __future__ import annotations
+
+import math
+from datetime import datetime
+from dataclasses import dataclass
+
+from coordinator.catalog_resolver import CatalogResolver
+from coordinator.context_factory import ContextFactory
+from coordinator.coordinator import Coordinator
+from coordinator.interaction.models import (
+    InteractionRequest,
+    PlanApproval,
+    RequestStatus,
+    Session,
+)
+from coordinator.interaction.plan_approval import (
+    PlanApprovalManager,
+    PlanApprovalMismatchError,
+    PlanApprovalNotFoundError,
+)
+from coordinator.interaction.request_manager import RequestManager
+from coordinator.interaction.run_ownership import RunOwnershipRegistry
+from coordinator.request_interpreter import (
+    RequestInterpretation,
+    RequestInterpreter,
+)
+
+@dataclass(frozen=True, slots=True)
+class InteractionResult:
+    """Public outcome of processing an interaction request."""
+
+    request_id: str
+    session_id: str
+    status: RequestStatus
+    question: str | None
+    missing_parameters: tuple[str, ...]
+    plan: object | None
+    error_code: str | None
+
+
+class ApplicationInteractionService:
+    """Coordinate request interpretation, resolution and approval."""
+
+    def __init__(
+        self,
+        request_manager: RequestManager,
+        request_interpreter: RequestInterpreter,
+        catalog_resolver: CatalogResolver,
+        plan_approval_manager: PlanApprovalManager | None = None,
+        coordinator: Coordinator | None = None,
+        context_factory: ContextFactory | None = None,
+        run_ownership: RunOwnershipRegistry | None = None,
+        execution_timeout_seconds: float = 120.0,
+    ) -> None:
+        if not isinstance(request_manager, RequestManager):
+            raise TypeError("request_manager must be a RequestManager.")
+        if not isinstance(request_interpreter, RequestInterpreter):
+            raise TypeError(
+                "request_interpreter must be a RequestInterpreter."
+            )
+        if not isinstance(catalog_resolver, CatalogResolver):
+            raise TypeError("catalog_resolver must be a CatalogResolver.")
+
+        if plan_approval_manager is not None and not isinstance(
+            plan_approval_manager,
+            PlanApprovalManager,
+        ):
+            raise TypeError(
+                "plan_approval_manager must be a PlanApprovalManager."
+            )
+
+        self._request_manager = request_manager
+        self._request_interpreter = request_interpreter
+        self._catalog_resolver = catalog_resolver
+        self._plan_approval_manager = (
+            plan_approval_manager or PlanApprovalManager()
+        )
+        dependencies = (coordinator, context_factory, run_ownership)
+
+        if any(item is not None for item in dependencies) and not all(
+            item is not None for item in dependencies
+        ):
+            raise ValueError(
+                "coordinator, context_factory and run_ownership "
+                "must be provided together."
+            )
+
+        if (
+            isinstance(execution_timeout_seconds, bool)
+            or not isinstance(execution_timeout_seconds, (int, float))
+            or not math.isfinite(execution_timeout_seconds)
+            or execution_timeout_seconds <= 0
+        ):
+            raise ValueError(
+                "execution_timeout_seconds must be a positive finite number."
+            )
+
+        self._coordinator = coordinator
+        self._context_factory = context_factory
+        self._run_ownership = run_ownership
+        self._execution_timeout_seconds = float(execution_timeout_seconds)
+
+    def submit_request(
+        self,
+        session_id: str,
+        text: str,
+    ) -> InteractionResult:
+        request = self._request_manager.create_request(
+            session_id,
+            text,
+        )
+
+        interpretation: RequestInterpretation | None = None
+
+        try:
+            interpretation = self._request_interpreter.interpret(text)
+            resolution = self._catalog_resolver.resolve(interpretation)
+
+            if resolution.missing_parameters:
+                question = self._build_missing_parameters_question(
+                    resolution.missing_parameters
+                )
+                self._request_manager.transition_request(
+                    request.request_id,
+                    "awaiting_parameters",
+                    interpretation=interpretation,
+                    missing_parameters=resolution.missing_parameters,
+                    question=question,
+                )
+
+            elif resolution.resolved:
+                self._request_manager.transition_request(
+                    request.request_id,
+                    "awaiting_approval",
+                    interpretation=interpretation,
+                    plan=resolution.plan,
+                    missing_parameters=(),
+                    question=None,
+                )
+
+            else:
+                self._request_manager.transition_request(
+                    request.request_id,
+                    "rejected",
+                    interpretation=interpretation,
+                    error_code=resolution.error_code or "resolution_failed",
+                )
+
+        except Exception:
+            self._request_manager.transition_request(
+                request.request_id,
+                "failed",
+                interpretation=interpretation,
+                error_code="internal_error",
+            )
+
+        return self._to_result(request)
+
+    def respond_to_request(
+        self,
+        request_id: str,
+        text: str,
+    ) -> InteractionResult:
+        request = self._request_manager.get_request(request_id)
+
+        if request.status != "awaiting_parameters":
+            raise ValueError(
+                "The request is not awaiting parameters."
+            )
+
+        self._request_manager.add_response(request_id, text)
+
+        combined_text = "\n".join(
+            [request.original_text, *request.responses]
+        )
+
+        try:
+            interpretation = self._request_interpreter.interpret(
+                combined_text
+            )
+
+            if interpretation.operation_id is None:
+                return self._to_result(request)
+
+            resolution = self._catalog_resolver.resolve(interpretation)
+
+            if resolution.missing_parameters:
+                question = self._build_missing_parameters_question(
+                    resolution.missing_parameters
+                )
+                self._request_manager.transition_request(
+                    request_id,
+                    "awaiting_parameters",
+                    interpretation=interpretation,
+                    missing_parameters=resolution.missing_parameters,
+                    question=question,
+                )
+
+            elif resolution.resolved:
+                self._request_manager.transition_request(
+                    request_id,
+                    "awaiting_approval",
+                    interpretation=interpretation,
+                    plan=resolution.plan,
+                    missing_parameters=(),
+                    question=None,
+                )
+
+            else:
+                self._request_manager.transition_request(
+                    request_id,
+                    "rejected",
+                    interpretation=interpretation,
+                    error_code=resolution.error_code or "resolution_failed",
+                )
+
+        except Exception:
+            self._request_manager.transition_request(
+                request_id,
+                "failed",
+                error_code="internal_error",
+            )
+
+        return self._to_result(request)
+
+    def approve_request(self, request_id: str) -> InteractionResult:
+        """Register explicit approval without starting execution."""
+
+        request = self._request_manager.get_request(request_id)
+
+        if request.status != "awaiting_approval":
+            raise ValueError(
+                "The request is not awaiting approval."
+            )
+
+        if request.plan is None:
+            raise ValueError(
+                "The request has no plan to approve."
+            )
+
+        self._plan_approval_manager.approve(
+            request_id,
+            request.plan,
+        )
+
+        return self._to_result(request)
+
+    def get_plan_approval(
+        self,
+        request_id: str,
+    ) -> PlanApproval | None:
+        """Return the registered plan approval, if any."""
+
+        self._request_manager.get_request(request_id)
+        return self._plan_approval_manager.get_approval(request_id)
+
+    def start_execution(self, request_id: str) -> InteractionResult:
+        """Start an execution only after verifying explicit plan approval."""
+
+        request = self._request_manager.get_request(request_id)
+
+        if request.status != "awaiting_approval":
+            raise ValueError(
+                "The request is not awaiting approval."
+            )
+
+        if request.plan is None:
+            self._request_manager.transition_request(
+                request_id,
+                "failed",
+                error_code="plan_missing",
+            )
+            return self._to_result(request)
+
+        if (
+            self._coordinator is None
+            or self._context_factory is None
+            or self._run_ownership is None
+        ):
+            raise RuntimeError(
+                "Execution dependencies have not been configured."
+            )
+
+        try:
+            self._plan_approval_manager.verify(
+                request_id,
+                request.plan,
+            )
+        except PlanApprovalNotFoundError:
+            self._request_manager.transition_request(
+                request_id,
+                "failed",
+                error_code="plan_not_approved",
+            )
+            return self._to_result(request)
+        except PlanApprovalMismatchError:
+            self._request_manager.transition_request(
+                request_id,
+                "failed",
+                error_code="plan_approval_mismatch",
+            )
+            return self._to_result(request)
+
+        try:
+            approved_plan = (
+                self._plan_approval_manager.get_approved_plan(request_id)
+            )
+
+            execution_context = (
+                self._context_factory.build_execution_context()
+            )
+            runtime_context = (
+                self._context_factory.build_runtime_context()
+            )
+
+            run_id = self._coordinator.create_execution(
+                plan=approved_plan,
+                execution_context=execution_context,
+                runtime_context=runtime_context,
+                timeout_seconds=self._execution_timeout_seconds,
+            )
+
+        except Exception:
+            self._request_manager.transition_request(
+                request_id,
+                "failed",
+                error_code="execution_creation_failed",
+            )
+            return self._to_result(request)
+
+        try:
+            execution = self._coordinator.get_execution(run_id)
+        except Exception:
+            self._request_manager.transition_request(
+                request_id,
+                "failed",
+                error_code="execution_initialization_check_failed",
+            )
+            return self._to_result(request)
+
+        if execution.lifecycle != "created":
+            self._request_manager.transition_request(
+                request_id,
+                "failed",
+                error_code="execution_initialization_failed",
+            )
+            return self._to_result(request)
+
+        try:
+            self._run_ownership.register(
+                run_id,
+                request.session_id,
+            )
+        except Exception:
+            try:
+                self._coordinator.cancel_execution(run_id)
+            except Exception:
+                pass
+
+            self._request_manager.transition_request(
+                request_id,
+                "failed",
+                error_code="run_ownership_registration_failed",
+            )
+            return self._to_result(request)
+
+        try:
+            start_result = self._coordinator.execute(run_id)
+        except Exception:
+            self._cancel_if_execution_not_started(run_id)
+            self._request_manager.transition_request(
+                request_id,
+                "failed",
+                error_code="execution_start_failed",
+            )
+            return self._to_result(request)
+
+        if not start_result.accepted:
+            self._cancel_if_execution_not_started(run_id)
+            self._request_manager.transition_request(
+                request_id,
+                "failed",
+                error_code=start_result.reason or "execution_start_rejected",
+            )
+            return self._to_result(request)
+
+        self._request_manager.transition_request(
+            request_id,
+            "executing",
+            run_id=run_id,
+        )
+
+        return self._to_result(request)
+
+
+    def cancel_execution(self, request_id: str):
+        """Request cancellation of an execution owned by this request."""
+
+        if (
+            self._coordinator is None
+            or self._run_ownership is None
+        ):
+            raise RuntimeError(
+                "Execution tracking is not configured."
+            )
+
+        request = self._request_manager.get_request(request_id)
+
+        if request.status != "executing":
+            raise ValueError(
+                "The request is not executing."
+            )
+
+        if not request.run_id:
+            raise RuntimeError(
+                "Executing request has no run_id."
+            )
+
+        owner_session_id = self._run_ownership.resolve(
+            request.run_id
+        )
+
+        if owner_session_id != request.session_id:
+            raise PermissionError(
+                "The request session does not own this execution."
+            )
+
+        return self._coordinator.cancel_execution(request.run_id)
+
+
+    def refresh_execution(
+        self,
+        request_id: str,
+    ) -> InteractionResult:
+        """Refresh an executing request from its Coordinator snapshot."""
+
+        if (
+            self._coordinator is None
+            or self._run_ownership is None
+        ):
+            raise RuntimeError(
+                "Execution tracking is not configured."
+            )
+
+        request = self._request_manager.get_request(request_id)
+
+        if request.status != "executing":
+            raise ValueError(
+                "The request is not executing."
+            )
+
+        if not request.run_id:
+            raise RuntimeError(
+                "Executing request has no run_id."
+            )
+
+        owner_session_id = self._run_ownership.resolve(
+            request.run_id
+        )
+
+        if owner_session_id != request.session_id:
+            raise PermissionError(
+                "The request session does not own this execution."
+            )
+
+        # Query failures must not modify the request.
+        snapshot = self._coordinator.get_execution(
+            request.run_id
+        )
+
+        if snapshot.run_id != request.run_id:
+            raise RuntimeError(
+                "Coordinator returned a mismatched execution snapshot."
+            )
+
+        if snapshot.lifecycle in {
+            "created",
+            "starting",
+            "running",
+            "finalizing",
+        }:
+            return self._to_result(request)
+
+        if snapshot.lifecycle != "finished":
+            raise RuntimeError(
+                f"Unsupported execution lifecycle: "
+                f"{snapshot.lifecycle!r}."
+            )
+
+        if snapshot.result == "succeeded":
+            execution = snapshot.execution
+
+            if (
+                execution is None
+                or execution.status != "success"
+                or not isinstance(execution.finished_at, datetime)
+            ):
+                raise RuntimeError(
+                    "Successful execution snapshot is inconsistent."
+                )
+
+            self._request_manager.transition_request(
+                request_id,
+                "completed",
+            )
+
+        elif snapshot.result == "cancelled":
+            self._request_manager.transition_request(
+                request_id,
+                "cancelled",
+            )
+
+        elif snapshot.result in {
+            "failed",
+            "initialization_failed",
+        }:
+            self._request_manager.transition_request(
+                request_id,
+                "failed",
+                error_code=(
+                    snapshot.failure_code or snapshot.result
+                ),
+            )
+
+        else:
+            raise RuntimeError(
+                f"Unsupported terminal execution result: "
+                f"{snapshot.result!r}."
+            )
+
+        return self._to_result(request)
+
+    def _cancel_if_execution_not_started(self, run_id: str) -> None:
+        """Cancel only when the Coordinator confirms the run is still created."""
+
+        try:
+            execution = self._coordinator.get_execution(run_id)
+            if execution.lifecycle == "created":
+                self._coordinator.cancel_execution(run_id)
+        except Exception:
+            # Cleanup is best-effort; preserve the original start failure.
+            pass
+
+    @staticmethod
+    def _build_missing_parameters_question(
+        missing_parameters: tuple[str, ...],
+    ) -> str:
+        names = ", ".join(missing_parameters)
+        return f"¿Podés indicar los siguientes parámetros: {names}?"
+
+    @staticmethod
+    def _to_result(request: InteractionRequest) -> InteractionResult:
+        return InteractionResult(
+            request_id=request.request_id,
+            session_id=request.session_id,
+            status=request.status,
+            question=request.question,
+            missing_parameters=request.missing_parameters,
+            plan=request.plan,
+            error_code=request.error_code,
+        )
+
+    def get_session(self, session_id: str):
+        """Return an existing interaction session."""
+        return self._request_manager.get_session(session_id)
+
+    def get_request(self, request_id: str) -> InteractionRequest:
+        """Return an existing interaction request."""
+        return self._request_manager.get_request(request_id)
+
+    def create_session(self) -> Session:
+        """Create a new interaction session."""
+        return self._request_manager.create_session()

@@ -1026,5 +1026,44 @@ class GeneralCoordinatorExecutionTests(unittest.TestCase):
         coordinator.shutdown()
 
 
+    def test_shutdown_waits_for_active_worker_without_cancelling_it(self):
+        coordinator = _multi_run_coordinator()
+        worker_started = threading.Event()
+        release_worker = threading.Event()
+        shutdown_finished = threading.Event()
+
+        def worker():
+            worker_started.set()
+            if not release_worker.wait(timeout=3):
+                raise TimeoutError("Test did not release the worker.")
+
+        future = coordinator._pool.submit(worker)
+
+        self.assertTrue(worker_started.wait(timeout=3))
+
+        def shutdown():
+            coordinator.shutdown(wait=True)
+            shutdown_finished.set()
+
+        shutdown_thread = threading.Thread(target=shutdown)
+        shutdown_thread.start()
+
+        try:
+            self.assertFalse(
+                shutdown_finished.wait(timeout=0.1),
+                "Shutdown returned while a worker was still active.",
+            )
+        finally:
+            release_worker.set()
+
+        shutdown_thread.join(timeout=3)
+
+        self.assertFalse(shutdown_thread.is_alive())
+        self.assertTrue(shutdown_finished.is_set())
+        self.assertTrue(future.done())
+        self.assertFalse(future.cancelled())
+        future.result()
+
+
 if __name__ == "__main__":
     unittest.main()

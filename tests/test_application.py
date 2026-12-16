@@ -78,7 +78,8 @@ class BuildCoordinatorTests(unittest.TestCase):
     def test_composes_dependencies_and_shares_http_adapter(self):
         adapter = object()
         policy_provider = object()
-        consent_provider = object()
+        consent_provider = Mock()
+        consent_provider.request_consent = Mock()
         checkers = {"condition": object()}
         verification_provider = object()
         authorization_evaluator = object()
@@ -99,7 +100,7 @@ class BuildCoordinatorTests(unittest.TestCase):
             ),
             patch(
                 "coordinator.application.ConsoleConsentProvider",
-                return_value=consent_provider,
+                side_effect=AssertionError("Unexpected console provider creation"),
             ),
             patch(
                 "coordinator.application.WindowsConditionCheckers",
@@ -135,7 +136,10 @@ class BuildCoordinatorTests(unittest.TestCase):
         ):
             checker_factory.return_value.build.return_value = checkers
 
-            result = build_coordinator(self.config)
+            result = build_coordinator(
+                self.config,
+                consent_provider=consent_provider,
+            )
 
         self.assertIs(result, coordinator)
         adapter_factory.assert_called_once_with()
@@ -188,6 +192,38 @@ class BuildCoordinatorTests(unittest.TestCase):
             finally:
                 coordinator.shutdown()
 
+    def test_rejects_invalid_consent_provider(self):
+        with self.assertRaises(TypeError):
+            build_coordinator(
+                self.config,
+                consent_provider=object(),
+            )
+
+    def test_none_uses_default_consent_provider(self):
+        with patch(
+            "coordinator.application.ConsoleConsentProvider"
+        ) as provider_factory:
+            provider = provider_factory.return_value
+
+            with (
+                patch(
+                    "coordinator.application.AuthorizationEvaluator"
+                ) as authorization_factory,
+                patch(
+                    "coordinator.application.Coordinator"
+                ) as coordinator_factory,
+            ):
+                result = build_coordinator(
+                    self.config,
+                    consent_provider=None,
+                )
+
+        self.assertIs(result, coordinator_factory.return_value)
+        authorization_factory.assert_called_once()
+        self.assertIs(
+            authorization_factory.call_args.args[1],
+            provider,
+        )
 
 if __name__ == "__main__":
     unittest.main()
