@@ -186,6 +186,18 @@ class Executor:
             if latest_verification is None or latest_verification.status != "verified":
                 terminal_status = "not_verifiable"
                 break
+            completed_result = next(
+                (
+                    item for item in reversed(self._execution_record.operation_results)
+                    if item.plan_operation_id == operation.id
+                    and item.execution_status == "succeeded"
+                ),
+                None,
+            )
+            if completed_result is None:
+                terminal_status = "execution_failed"
+                break
+            operation_result_data = completed_result.data
             public_result = {}
             for result_field in definition.result_schema.fields:
                 if result_field.name not in operation_result_data:
