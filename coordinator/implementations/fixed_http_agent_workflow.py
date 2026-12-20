@@ -76,6 +76,7 @@ class FixedHttpAgentWorkflowInvoker:
                 "content": content,
                 "powerpoint": slide,
                 "output_path": target,
+                "output_size_bytes": Path(target).stat().st_size,
             },
             evidence=(
                 "content_agent_returned_structured_content",
