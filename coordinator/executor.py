@@ -194,25 +194,23 @@ class Executor:
                 ),
                 None,
             )
-            if completed_result is None:
-                terminal_status = "execution_failed"
-                break
-            operation_result_data = completed_result.data
-            public_result = {}
-            for result_field in definition.result_schema.fields:
-                if result_field.name not in operation_result_data:
-                    terminal_status = "execution_failed"
+            if completed_result is not None:
+                operation_result_data = completed_result.data
+                public_result = {}
+                for result_field in definition.result_schema.fields:
+                    if result_field.name not in operation_result_data:
+                        terminal_status = "execution_failed"
+                        break
+                    value = operation_result_data[result_field.name]
+                    if not _matches_type(value, result_field.data_type):
+                        terminal_status = "execution_failed"
+                        break
+                    public_result[result_field.name] = value
+                if terminal_status != "success":
                     break
-                value = operation_result_data[result_field.name]
-                if not _matches_type(value, result_field.data_type):
-                    terminal_status = "execution_failed"
-                    break
-                public_result[result_field.name] = value
-            if terminal_status != "success":
-                break
-            execution_context = execution_context.with_operation_result(
-                operation.id, public_result,
-            )
+                execution_context = execution_context.with_operation_result(
+                    operation.id, public_result,
+                )
             interruption = self._acknowledge_pending_interruption()
             if interruption is not None:
                 terminal_status = interruption
