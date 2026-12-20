@@ -167,7 +167,10 @@ class SequentialExecutorTests(unittest.TestCase):
                     evidence=("partial-effect-observed",),
                 )
             return InvocationResponse(
-                "succeeded", data={"output_path": "second.pptx"},
+                "succeeded", data={
+                    "output_path": "second.pptx",
+                    "output_size_bytes": 128,
+                },
                 evidence=("artifact-created",),
             )
 
