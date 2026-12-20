@@ -37,13 +37,39 @@ class ExecutionContext:
     environment: Mapping[str, Any] = field(default_factory=dict)
     observations: Mapping[str, Any] = field(default_factory=dict)
     evidence_sources: Mapping[str, Any] = field(default_factory=dict)
+    operation_results: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         for name in (
             "actor", "resources", "application", "environment",
-            "observations", "evidence_sources",
+            "observations", "evidence_sources", "operation_results",
         ):
             object.__setattr__(self, name, _freeze_scope(getattr(self, name), name))
+        for operation_id, result in self.operation_results.items():
+            if not isinstance(operation_id, str) or not operation_id.strip():
+                raise ValueError("operation_results keys must be non-empty operation ids.")
+            if not isinstance(result, Mapping):
+                raise TypeError("Each operation result must be a mapping.")
+
+    def with_operation_result(
+        self, operation_id: str, result: Mapping[str, Any]
+    ) -> "ExecutionContext":
+        """Return a new context containing one verified operation result."""
+        if not isinstance(operation_id, str) or not operation_id.strip():
+            raise ValueError("operation_id must be a non-empty string.")
+        if not isinstance(result, Mapping):
+            raise TypeError("result must be a mapping.")
+        updated = dict(self.operation_results)
+        updated[operation_id] = result
+        return ExecutionContext(
+            actor=self.actor,
+            resources=self.resources,
+            application=self.application,
+            environment=self.environment,
+            observations=self.observations,
+            evidence_sources=self.evidence_sources,
+            operation_results=updated,
+        )
 
 
 def build_execution_context(
