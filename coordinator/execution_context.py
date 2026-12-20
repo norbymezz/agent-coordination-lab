@@ -22,7 +22,7 @@ def _freeze_scope(value: Mapping[str, Any], name: str) -> Mapping[str, Any]:
 class ExecutionContext:
     """Explicit facts available to collaborators during one plan execution.
 
-    The six scopes are deliberately separate. Empty mappings mean that no
+    The context scopes are deliberately separate. Empty mappings mean that no
     facts were supplied for a scope; collaborators must not infer facts from
     unrelated scopes or from arbitrary RuntimeContext keys.
 
