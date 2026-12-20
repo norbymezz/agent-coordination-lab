@@ -128,23 +128,105 @@ class PlanValidatorTests(unittest.TestCase):
         self.assertFalse(_matches_type(True, "integer"))
         self.assertFalse(_matches_type(False, "number"))
 
-    def test_result_references_are_rejected_in_this_increment(self) -> None:
-        result = validate_plan(
-            Plan(
-                plan_id="reference",
-                operations=[
-                    self.make_operation(
-                        input_path={"$ref": {"plan_operation_id": "prior"}},
-                        output_path="output.pptx",
-                    )
-                ],
-            )
+    def test_valid_reference_to_prior_declared_result_field(self) -> None:
+        plan = Plan(
+            plan_id="reference",
+            operations=[
+                PlanOperation(
+                    id="create-first",
+                    operation="create_slide_from_text",
+                    parameters={"input_path": "source.txt", "output_path": "first.pptx"},
+                ),
+                PlanOperation(
+                    id="create-second",
+                    operation="create_slide_from_text",
+                    parameters={
+                        "input_path": {"$ref": "create-first.output_path"},
+                        "output_path": "second.pptx",
+                    },
+                ),
+            ],
         )
+        result = validate_plan(plan)
+        self.assertTrue(result.valid, result.errors)
 
-        self.assertIn(
-            "unsupported_reference",
-            [issue.code for issue in result.errors],
+    def test_rejects_reference_to_future_operation(self) -> None:
+        plan = Plan(
+            plan_id="future-reference",
+            operations=[
+                PlanOperation(
+                    id="first",
+                    operation="create_slide_from_text",
+                    parameters={
+                        "input_path": {"$ref": "later.output_path"},
+                        "output_path": "first.pptx",
+                    },
+                ),
+                PlanOperation(
+                    id="later",
+                    operation="create_slide_from_text",
+                    parameters={"input_path": "source.txt", "output_path": "later.pptx"},
+                ),
+            ],
         )
+        result = validate_plan(plan)
+        self.assertIn("future_dependency", [issue.code for issue in result.errors])
+
+    def test_rejects_reference_to_undeclared_result_field(self) -> None:
+        plan = Plan(
+            plan_id="undeclared-field",
+            operations=[
+                PlanOperation(
+                    id="first",
+                    operation="create_slide_from_text",
+                    parameters={"input_path": "source.txt", "output_path": "first.pptx"},
+                ),
+                PlanOperation(
+                    id="second",
+                    operation="create_slide_from_text",
+                    parameters={
+                        "input_path": {"$ref": "first.content"},
+                        "output_path": "second.pptx",
+                    },
+                ),
+            ],
+        )
+        result = validate_plan(plan)
+        self.assertIn("undeclared_result_field", [issue.code for issue in result.errors])
+
+    def test_rejects_malformed_or_nested_references(self) -> None:
+        for value in (
+            {"$ref": 123},
+            {"$ref": "first.output_path", "extra": True},
+            {"nested": {"$ref": "first.output_path"}},
+            [{"$ref": "first.output_path"}],
+        ):
+            with self.subTest(value=value):
+                plan = Plan(
+                    plan_id="malformed",
+                    operations=[
+                        PlanOperation(
+                            id="first",
+                            operation="create_slide_from_text",
+                            parameters={"input_path": value, "output_path": "first.pptx"},
+                        )
+                    ],
+                )
+                result = validate_plan(plan)
+                self.assertFalse(result.valid)
+
+    def test_resolves_references_from_execution_context_results(self) -> None:
+        from coordinator.validator import resolve_operation_parameters
+
+        resolved = resolve_operation_parameters(
+            {
+                "input_path": {"$ref": "read-source.content"},
+                "output_path": "result.pptx",
+            },
+            {"read-source": {"content": "source text"}},
+        )
+        self.assertEqual(resolved["input_path"], "source text")
+        self.assertEqual(resolved["output_path"], "result.pptx")
 
 
 if __name__ == "__main__":
