@@ -11,7 +11,7 @@ class ExecutionContextTests(unittest.TestCase):
         context = ExecutionContext()
         for name in (
             "actor", "resources", "application", "environment",
-            "observations", "evidence_sources",
+            "observations", "evidence_sources", "operation_results",
         ):
             with self.subTest(scope=name):
                 self.assertEqual(dict(getattr(context, name)), {})
@@ -26,6 +26,26 @@ class ExecutionContextTests(unittest.TestCase):
         self.assertEqual(context.observations["desktop"]["windows"], (1, 2))
         with self.assertRaises(TypeError):
             context.actor["identity"]["new"] = True
+
+    def test_verified_operation_result_returns_new_immutable_context(self):
+        original = ExecutionContext()
+        updated = original.with_operation_result(
+            "read-source", {"content": "hello", "metadata": {"lines": [1, 2]}},
+        )
+        self.assertEqual(dict(original.operation_results), {})
+        self.assertEqual(
+            updated.operation_results["read-source"]["content"], "hello",
+        )
+        self.assertEqual(
+            updated.operation_results["read-source"]["metadata"]["lines"],
+            (1, 2),
+        )
+        with self.assertRaises(TypeError):
+            updated.operation_results["read-source"]["content"] = "changed"
+
+    def test_rejects_invalid_operation_result_entries(self):
+        with self.assertRaises(TypeError):
+            ExecutionContext(operation_results={"read-source": "not-a-mapping"})
 
     def test_dataclass_is_frozen(self):
         context = ExecutionContext()
