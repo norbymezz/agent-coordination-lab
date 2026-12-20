@@ -424,55 +424,55 @@ class RequestManagerTests(unittest.TestCase):
             original_current_request_id,
         )
 
-def test_add_response_records_response(self) -> None:
-    request = self.request_manager.create_request(
-        self.session.session_id,
-        "Create a presentation.",
-    )
-    self.request_manager.transition_request(
-        request.request_id,
-        "awaiting_parameters",
-        missing_parameters=("input_path", "output_path"),
-    )
+    def test_add_response_records_response(self) -> None:
+        request = self.request_manager.create_request(
+            self.session.session_id,
+            "Create a presentation.",
+        )
+        self.request_manager.transition_request(
+            request.request_id,
+            "awaiting_parameters",
+            missing_parameters=("input_path", "output_path"),
+        )
 
-    updated = self.request_manager.add_response(
-        request.request_id,
-        'input_path="C:\\docs\\source.txt"',
-    )
+        updated = self.request_manager.add_response(
+            request.request_id,
+            'input_path="C:\\docs\\source.txt"',
+        )
 
-    self.assertEqual(
-        updated.responses,
-        ['input_path="C:\\docs\\source.txt"'],
-    )
-    self.assertEqual(updated.status, "awaiting_parameters")
+        self.assertEqual(
+            updated.responses,
+            ['input_path="C:\\docs\\source.txt"'],
+        )
+        self.assertEqual(updated.status, "awaiting_parameters")
 
 
-def test_add_response_accumulates_responses(self) -> None:
-    request = self.request_manager.create_request(
-        self.session.session_id,
-        "Create a presentation.",
-    )
-    self.request_manager.transition_request(
-        request.request_id,
-        "awaiting_parameters",
-    )
+    def test_add_response_accumulates_responses(self) -> None:
+        request = self.request_manager.create_request(
+            self.session.session_id,
+            "Create a presentation.",
+        )
+        self.request_manager.transition_request(
+            request.request_id,
+            "awaiting_parameters",
+        )
 
-    self.request_manager.add_response(
-        request.request_id,
-        'input_path="source.txt"',
-    )
-    self.request_manager.add_response(
-        request.request_id,
-        'output_path="result.pptx"',
-    )
-
-    self.assertEqual(
-        request.responses,
-        [
+        self.request_manager.add_response(
+            request.request_id,
             'input_path="source.txt"',
+        )
+        self.request_manager.add_response(
+            request.request_id,
             'output_path="result.pptx"',
-        ],
-    )
+        )
+
+        self.assertEqual(
+            request.responses,
+            [
+                'input_path="source.txt"',
+                'output_path="result.pptx"',
+            ],
+        )
 
     def test_add_response_rejects_request_not_awaiting_parameters(self) -> None:
         request = self.request_manager.create_request(

@@ -52,7 +52,7 @@ The current branch adds a programmatic console application on top of the general
 - `coordinator/local_providers.py` supplies local policy, explicit console consent, Windows environment checks, and HTTP-backed verification.
 - `coordinator/console.py` provides `ConsoleApplication`, which presents the plan, obtains plan approval and effects consent separately, and monitors the execution.
 
-The initial supported operation is `create_slide_from_text`. The interpreter is deterministic; it does not use an LLM. Voice interaction is not implemented in this repository yet. The original `coordinator.main` command remains available for the initial procedural HTTP-agent workflow. The console smoke-test launcher was temporary and is not a maintained CLI command.
+The initial supported operation is `create_slide_from_text`. The interpreter is deterministic; it does not use an LLM. Voice interaction is not implemented in this repository. A provisional local HTTP interaction API is available for external clients such as GhostLLM; it does not add voice processing to the backend. The original `coordinator.main` command remains available for the initial procedural HTTP-agent workflow. The console smoke-test launcher was temporary and is not a maintained CLI command.
 
 The end-to-end console smoke test successfully:
 - interpreted and catalog-validated the request;
@@ -65,6 +65,18 @@ The user opened the generated presentation and confirmed that it displayed corre
 
 See [Coordinator E5](docs/coordinator-e5.md) and [the architecture contracts](docs/architecture.md#79-coordinator-component-contracts-and-ownership) for the implementation boundaries and status.
 
+## Local HTTP interaction API
+
+The `feat/sequential-executor-e3` branch also provides a provisional local HTTP/JSON API for external interaction clients. The first intended client is [GhostLLM](https://github.com/norbymezz/ghost_llm), which supplies the desktop and voice interface; coordination, plan approval, consent handling, execution, and result verification remain responsibilities of this repository.
+
+The API is an adapter over the interaction application and service. It does not implement speech recognition, voice processing, or a general-purpose desktop-control interface. Its current implementation is intended to enable the first local integration and should not be treated as the final architecture.
+
+- API contract, routes, request/response schemas, authentication, and current limitations: [Local HTTP API](docs/local-http-api.md).
+- The default server binding is local loopback (`127.0.0.1:8780`); authenticated endpoints use the configured bearer token.
+- Interaction state is currently held in memory. Session and request recovery after a backend restart, durable storage, and multi-instance operation are outside the current scope.
+- The initial supported workflow remains the catalog operation `create_slide_from_text`.
+
+The existence of this API does not mean that voice interaction or general-purpose application control is implemented in the backend.
 ## Requirements
 
 - Python 3.10 or newer.
