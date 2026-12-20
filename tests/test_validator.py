@@ -172,6 +172,28 @@ class PlanValidatorTests(unittest.TestCase):
         result = validate_plan(plan)
         self.assertIn("future_dependency", [issue.code for issue in result.errors])
 
+    def test_rejects_reference_with_incompatible_field_type(self) -> None:
+        plan = Plan(
+            plan_id="type-mismatch",
+            operations=[
+                PlanOperation(
+                    id="first",
+                    operation="create_slide_from_text",
+                    parameters={"input_path": "source.txt", "output_path": "first.pptx"},
+                ),
+                PlanOperation(
+                    id="second",
+                    operation="create_slide_from_text",
+                    parameters={
+                        "input_path": {"$ref": "first.output_size_bytes"},
+                        "output_path": "second.pptx",
+                    },
+                ),
+            ],
+        )
+        result = validate_plan(plan)
+        self.assertIn("reference_type_mismatch", [issue.code for issue in result.errors])
+
     def test_rejects_reference_to_undeclared_result_field(self) -> None:
         plan = Plan(
             plan_id="undeclared-field",
