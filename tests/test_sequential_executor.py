@@ -206,6 +206,86 @@ class SequentialExecutorTests(unittest.TestCase):
         self.assertEqual(control.state, "closed")
         self.assertFalse(stream.snapshot().closed)
 
+    def test_resolves_prior_verified_operation_result_before_next_invocation(self):
+        calls = []
+
+        def invoker(request, timeout):
+            calls.append(dict(request.parameters))
+            output_path = request.parameters["output_path"]
+            return InvocationResponse(
+                "succeeded",
+                data={"output_path": output_path, "output_size_bytes": 128},
+                evidence=("artifact-created",),
+            )
+
+        plan = Plan(
+            plan_id="plan-sequential",
+            operations=[
+                PlanOperation(
+                    "first", "create_slide_from_text",
+                    {"input_path": "source.txt", "output_path": "first.pptx"},
+                ),
+                PlanOperation(
+                    "second", "create_slide_from_text",
+                    {
+                        "input_path": {"$ref": "first.output_path"},
+                        "output_path": "second.pptx",
+                    },
+                ),
+            ],
+        )
+        executor, _, _, _ = _components(plan, invoker)
+
+        result = executor.execute(
+            plan=plan,
+            execution_context=ExecutionContext(),
+            runtime_context=build_runtime_context({}, {}),
+            timeout_seconds=30,
+        )
+
+        self.assertEqual(result.status, "success")
+        self.assertEqual(calls[1]["input_path"], "first.pptx")
+
+    def test_failed_operation_result_is_not_published_for_references(self):
+        calls = []
+
+        def invoker(request, timeout):
+            calls.append(request.plan_operation_id)
+            if request.plan_operation_id == "first":
+                return InvocationResponse("failed", error={"code": "failed"})
+            return InvocationResponse(
+                "succeeded",
+                data={"output_path": "second.pptx", "output_size_bytes": 64},
+            )
+
+        plan = Plan(
+            plan_id="plan-sequential",
+            operations=[
+                PlanOperation(
+                    "first", "create_slide_from_text",
+                    {"input_path": "source.txt", "output_path": "first.pptx"},
+                ),
+                PlanOperation(
+                    "second", "create_slide_from_text",
+                    {
+                        "input_path": {"$ref": "first.output_path"},
+                        "output_path": "second.pptx",
+                    },
+                ),
+            ],
+        )
+        executor, _, _, _ = _components(plan, invoker)
+
+        result = executor.execute(
+            plan=plan,
+            execution_context=ExecutionContext(),
+            runtime_context=build_runtime_context({}, {}),
+            timeout_seconds=30,
+        )
+
+        self.assertEqual(result.status, "validation_failed")
+        self.assertEqual(calls, ["first"])
+
     def test_interrupted_invocation_leaves_verification_for_coordinator_follow_up(self):
         control_holder = {}
         plan = Plan(
