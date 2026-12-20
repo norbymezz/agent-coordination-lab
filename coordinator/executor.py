@@ -102,6 +102,10 @@ class Executor:
             raise TypeError("plan must be a Plan.")
         if not isinstance(execution_context, ExecutionContext):
             raise TypeError("execution_context must be an ExecutionContext.")
+        if execution_context.operation_results:
+            raise ValueError(
+                "ExecutionContext.operation_results must be empty when a new execution starts."
+            )
         if not isinstance(runtime_context, RuntimeContext):
             raise TypeError("runtime_context must be a RuntimeContext.")
         if dict(execution_context.environment) != dict(runtime_context.environment):
@@ -199,8 +203,10 @@ class Executor:
                 public_result = {}
                 for result_field in definition.result_schema.fields:
                     if result_field.name not in operation_result_data:
-                        terminal_status = "execution_failed"
-                        break
+                        if result_field.required:
+                            terminal_status = "execution_failed"
+                            break
+                        continue
                     value = operation_result_data[result_field.name]
                     if not _matches_type(value, result_field.data_type):
                         terminal_status = "execution_failed"
