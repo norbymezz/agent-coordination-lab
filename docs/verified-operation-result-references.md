@@ -26,8 +26,10 @@ before authorization and precondition evaluation. The resolved values are
 then used consistently for authorization, preconditions, invocation, and
 verification.
 
-Each execution starts with its own immutable `ExecutionContext`. After an
-operation has completed successfully and its verification status is
+Each execution starts with its own immutable `ExecutionContext`; its
+`operation_results` scope must be empty at Executor entry, preventing data
+from another execution from satisfying a reference. After an operation has
+completed successfully and its verification status is
 `verified`, the Executor creates a new context containing only the fields
 declared in that operation's result schema. The next operation receives that
 new context. Failed, indeterminate, or unverified outputs are not published
