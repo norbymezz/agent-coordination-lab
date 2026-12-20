@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import time
+from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Callable
 
@@ -31,7 +32,7 @@ from coordinator.execution_record import (
 from coordinator.implementations.registry import Registry
 from coordinator.plan import Plan
 from coordinator.runtime_context import RuntimeContext
-from coordinator.validator import validate_plan
+from coordinator.validator import resolve_operation_parameters, validate_plan, _matches_type
 from coordinator.verification import (
     VerificationContextView, VerificationEffectsView, VerificationEvaluator,
     VerificationRequest,
@@ -158,13 +159,48 @@ class Executor:
             if definition is None:
                 terminal_status = "validation_failed"
                 break
+            try:
+                resolved_parameters = resolve_operation_parameters(
+                    operation.parameters, execution_context.operation_results,
+                )
+            except (TypeError, ValueError):
+                terminal_status = "validation_failed"
+                break
+            resolved_operation = replace(
+                operation, parameters=resolved_parameters,
+            )
             stage_result = self._execute_operation(
-                operation, definition, execution_context, runtime_context,
+                resolved_operation, definition, execution_context, runtime_context,
                 deadline=deadline,
             )
             if stage_result is not None:
                 terminal_status = stage_result
                 break
+            latest_verification = next(
+                (
+                    item for item in reversed(self._execution_record.verification_results)
+                    if item.plan_operation_id == operation.id
+                ),
+                None,
+            )
+            if latest_verification is None or latest_verification.status != "verified":
+                terminal_status = "not_verifiable"
+                break
+            public_result = {}
+            for result_field in definition.result_schema.fields:
+                if result_field.name not in operation_result_data:
+                    terminal_status = "execution_failed"
+                    break
+                value = operation_result_data[result_field.name]
+                if not _matches_type(value, result_field.data_type):
+                    terminal_status = "execution_failed"
+                    break
+                public_result[result_field.name] = value
+            if terminal_status != "success":
+                break
+            execution_context = execution_context.with_operation_result(
+                operation.id, public_result,
+            )
             interruption = self._acknowledge_pending_interruption()
             if interruption is not None:
                 terminal_status = interruption
@@ -347,9 +383,10 @@ class Executor:
             return "execution_failed"
 
         response = dispatch.response
+        operation_result_data = response.data if hasattr(response.data, "items") else {}
         operation_result = OperationResult(
             plan_operation_id=plan_operation_id, execution_status=response.status,
-            data=response.data if hasattr(response.data, "items") else {},
+            data=operation_result_data,
             evidence={"items": response.evidence},
             error=(str(response.error) if response.error is not None else None),
         )
