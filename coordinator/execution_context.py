@@ -80,6 +80,7 @@ def build_execution_context(
     environment: Mapping[str, Any] | None = None,
     observations: Mapping[str, Any] | None = None,
     evidence_sources: Mapping[str, Any] | None = None,
+    operation_results: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> ExecutionContext:
     """Validate and defensively freeze the explicit execution context."""
     return ExecutionContext(
@@ -89,4 +90,5 @@ def build_execution_context(
         environment={} if environment is None else environment,
         observations={} if observations is None else observations,
         evidence_sources={} if evidence_sources is None else evidence_sources,
+        operation_results={} if operation_results is None else operation_results,
     )
