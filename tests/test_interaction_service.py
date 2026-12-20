@@ -691,5 +691,26 @@ class ApplicationInteractionServiceTests(unittest.TestCase):
         request = self.request_manager.get_request(result.request_id)
         self.assertEqual(request.status, "executing")
 
+    def test_describe_plan_delegates_to_catalog_resolver(self):
+        result = self.service.submit_request(
+            self.session.session_id,
+            (
+                "Crear una diapositiva de PowerPoint a partir de un archivo "
+                'de texto input_path="source.txt" '
+                'output_path="result.pptx"'
+            ),
+        )
+
+        definitions = self.service.describe_plan(result.plan)
+
+        self.assertEqual(len(definitions), 1)
+        self.assertEqual(
+            definitions[0].operation_id,
+            "create_slide_from_text",
+        )
+
+    def test_describe_plan_returns_none_without_plan(self):
+        self.assertIsNone(self.service.describe_plan(None))
+
 if __name__ == "__main__":
     unittest.main()

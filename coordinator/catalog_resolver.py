@@ -6,7 +6,10 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 
-from coordinator.catalog import get_operation_definition
+from coordinator.catalog import (
+    OperationDefinition,
+    get_operation_definition,
+)
 from coordinator.plan import Plan, PlanOperation
 from coordinator.request_interpreter import RequestInterpretation
 from coordinator.validator import ValidationResult, validate_plan
@@ -100,3 +103,29 @@ class CatalogResolver:
             plan=plan,
             validation=validation,
         )
+
+    def describe_plan(
+        self,
+        plan: Plan,
+    ) -> tuple[OperationDefinition, ...]:
+        """Return catalog definitions for the operations in a plan."""
+
+        if not isinstance(plan, Plan):
+            raise TypeError("plan must be a Plan.")
+
+        definitions = []
+
+        for operation in plan.operations:
+            definition = get_operation_definition(
+                operation.operation
+            )
+
+            if definition is None:
+                raise ValueError(
+                    f"Unknown catalog operation: "
+                    f"{operation.operation!r}."
+                )
+
+            definitions.append(definition)
+
+        return tuple(definitions)

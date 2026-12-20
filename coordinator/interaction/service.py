@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-import math
-from datetime import datetime
 from dataclasses import dataclass
+from datetime import datetime
+import math
 
+from coordinator.catalog import OperationDefinition
 from coordinator.catalog_resolver import CatalogResolver
 from coordinator.context_factory import ContextFactory
 from coordinator.coordinator import Coordinator
@@ -20,8 +21,10 @@ from coordinator.interaction.plan_approval import (
     PlanApprovalMismatchError,
     PlanApprovalNotFoundError,
 )
+
 from coordinator.interaction.request_manager import RequestManager
 from coordinator.interaction.run_ownership import RunOwnershipRegistry
+from coordinator.plan import Plan
 from coordinator.request_interpreter import (
     RequestInterpretation,
     RequestInterpreter,
@@ -573,3 +576,14 @@ class ApplicationInteractionService:
     def create_session(self) -> Session:
         """Create a new interaction session."""
         return self._request_manager.create_session()
+
+    def describe_plan(
+        self,
+        plan: Plan | None,
+    ) -> tuple[OperationDefinition, ...] | None:
+        """Return catalog descriptions for a plan, when available."""
+
+        if plan is None:
+            return None
+
+        return self._catalog_resolver.describe_plan(plan)

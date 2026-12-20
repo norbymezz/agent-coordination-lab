@@ -375,6 +375,20 @@ La colección interna de solicitudes de la sesión no se expone.
 }
 ```
 
+`plan_description` es una proyección informativa independiente de `plan`.
+Es `null` cuando todavía no existe un plan. Cuando existe, contiene un
+objeto con `operations`, una entrada por operación, en el mismo orden
+del plan.
+
+Cada entrada contiene:
+- `operation`: identificador de la operación del catálogo.
+- `description`: descripción semántica.
+- `parameters`: parámetros definidos en el catálogo, con `name`,
+  `data_type`, `required` y `description`.
+
+Esta información no modifica el plan canónico ni forma parte de su
+aprobación o digest.
+
 `plan` puede ser `null` cuando todavía no existe un plan.
 
 Las operaciones conservan su orden. Los parámetros se transmiten como valores JSON.

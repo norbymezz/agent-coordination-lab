@@ -550,6 +550,11 @@ class InteractionRequestHandler(BaseHTTPRequestHandler):
             "question": request.question,
             "missing_parameters": list(request.missing_parameters),
             "plan": self._plan_dto(request.plan),
+            "plan_description": self._plan_description_dto(
+                self.server.application.interaction_service.describe_plan(
+                    request.plan
+                )
+            ),
             "run_id": request.run_id,
             "error_code": request.error_code,
             "created_at": self._datetime(request.created_at),
@@ -570,6 +575,32 @@ class InteractionRequestHandler(BaseHTTPRequestHandler):
                 }
                 for operation in plan.operations
             ],
+        }
+
+    def _plan_description_dto(
+        self,
+        definitions: tuple[Any, ...] | None,
+    ) -> dict[str, Any] | None:
+        if definitions is None:
+            return None
+
+        return {
+            "operations": [
+                {
+                    "operation": definition.operation_id,
+                    "description": definition.description,
+                    "parameters": [
+                        {
+                            "name": parameter.name,
+                            "data_type": parameter.data_type,
+                            "required": parameter.required,
+                            "description": parameter.description,
+                        }
+                        for parameter in definition.parameters
+                    ],
+                }
+                for definition in definitions
+            ]
         }
 
     def _approval_dto(self, approval: Any) -> dict[str, Any]:

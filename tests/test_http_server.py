@@ -309,6 +309,8 @@ class InteractionHTTPIntegrationTests(unittest.TestCase):
             request_data["status"],
             "awaiting_parameters",
         )
+        self.assertIsNone(request_data["plan"])
+        self.assertIsNone(request_data["plan_description"])
         self.assertEqual(
             request_data["missing_parameters"],
             ["input_path", "output_path"],
@@ -327,7 +329,7 @@ class InteractionHTTPIntegrationTests(unittest.TestCase):
             retrieved["status"],
             "awaiting_parameters",
         )
-
+        self.assertIsNone(retrieved["plan_description"])
         # 4. Provide the missing parameters.
         status, updated = self._request(
             (
@@ -347,7 +349,7 @@ class InteractionHTTPIntegrationTests(unittest.TestCase):
         self.assertEqual(updated["request_id"], request_id)
         self.assertEqual(updated["status"], "awaiting_approval")
 
-        # 5. Verify that the plan is available.
+        # 5. Verify the operational plan.
         self.assertIsNotNone(updated["plan"])
         self.assertIn("plan_id", updated["plan"])
         self.assertGreater(
@@ -355,9 +357,68 @@ class InteractionHTTPIntegrationTests(unittest.TestCase):
             0,
         )
 
-        # 6. Verify that no execution was started.
+        operation = updated["plan"]["operations"][0]
+
+        self.assertEqual(
+            operation["operation"],
+            "create_slide_from_text",
+        )
+        self.assertEqual(
+            operation["parameters"],
+            {
+                "input_path": "source.txt",
+                "output_path": "result.pptx",
+            },
+        )
+
+        # 6. Verify the informational description.
+        description = updated["plan_description"]
+
+        self.assertIsNotNone(description)
+        self.assertEqual(len(description["operations"]), 1)
+
+        described_operation = description["operations"][0]
+
+        self.assertEqual(
+            described_operation["operation"],
+            "create_slide_from_text",
+        )
+        self.assertIn(
+            "PowerPoint slide",
+            described_operation["description"],
+        )
+        self.assertEqual(
+            [
+                parameter["name"]
+                for parameter in described_operation["parameters"]
+            ],
+            ["input_path", "output_path"],
+        )
+
+        self.assertTrue(
+            all(
+                parameter["data_type"] == "string"
+                and parameter["required"] is True
+                and parameter["description"]
+                for parameter in described_operation["parameters"]
+            )
+        )
+
+        # 7. Verify the GET endpoint returns the same description.
+        status, retrieved = self._request(
+            f"/v1/sessions/{session_id}/requests/{request_id}",
+        )
+
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            retrieved["plan_description"],
+            description,
+        )
+
+        # 8. Verify that no execution was started.
         self.coordinator.create_execution.assert_not_called()
         self.coordinator.execute.assert_not_called()
+
 
     def test_request_cannot_be_accessed_from_another_session(self) -> None:
         status, first_session = self._request(
