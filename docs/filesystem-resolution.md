@@ -17,7 +17,7 @@ python run_http_server.py
 
 En Windows, los directorios se separan con punto y coma. En otros sistemas se utiliza el separador de rutas propio de la plataforma.
 
-Cada directorio debe existir y ser accesible cuando se inicia la aplicación. Si la variable está vacía, la búsqueda no recorre el sistema de archivos y no encuentra recursos. No se habilita implícitamente el disco completo ni el directorio personal.
+Cada directorio configurado debe existir y ser un directorio cuando se inicia la aplicación. Las subcarpetas que el proceso no pueda recorrer pueden quedar fuera de los resultados. Si la variable está vacía, la búsqueda no recorre el sistema de archivos y no encuentra recursos. No se habilita implícitamente el disco completo ni el directorio personal.
 
 También se puede proporcionar la configuración directamente al construir `CoordinatorApplicationConfig` mediante `filesystem_allowed_roots`.
 
@@ -46,7 +46,7 @@ Los resultados se representan mediante `ResourceReference` de tipo `file`. El id
 
 El resolver no interpreta lenguaje natural, no construye planes y no solicita aprobación. Los filtros deben llegar declarados en `InformationRequirement.constraints`.
 
-La aplicación conecta esta capacidad con el objetivo inicial de creación de diapositivas y enlaza el archivo resuelto con el parámetro de entrada de la operación de extracción. Esta declaración de objetivo es configuración de composición; el proveedor y el resolver de archivos son independientes del objetivo.
+La aplicación conecta esta capacidad con el objetivo inicial de creación de diapositivas y enlaza el archivo resuelto con el parámetro de entrada de la operación de extracción. Si el usuario proporciona explícitamente `input_path`, ese valor se conserva y no se ejecuta la búsqueda. Esta declaración de objetivo es configuración de composición; el proveedor y el resolver de archivos son independientes del objetivo.
 
 ## Límites de esta etapa
 
