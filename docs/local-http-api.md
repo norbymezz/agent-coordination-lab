@@ -195,7 +195,7 @@ servicio reconoce una ruta absoluta de Windows para el destino cuando se
 formula, por ejemplo, como:
 
 ```text
-Guardá la presentación en D:\\Documentos\\ventas.pptx
+Guardá la presentación en D:\Documentos\ventas.pptx
 ```
 
 También se mantiene la sintaxis explícita `output_path="..."`. La extracción
