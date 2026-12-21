@@ -83,6 +83,44 @@ class InteractionRequestResolutionContextTests(unittest.TestCase):
             second,
         )
 
+    def test_context_can_be_updated_without_changing_request_status(self) -> None:
+        request = self.requests.create_request(
+            self.session.session_id,
+            "Find a source document.",
+        )
+        requirement = InformationRequirement(
+            requirement_id="source",
+            description="Source text document",
+            kind="file",
+        )
+        context = ResolutionContext(requirements=(requirement,))
+
+        updated = self.requests.update_resolution_context(
+            request.request_id,
+            context,
+        )
+
+        self.assertIs(updated, request)
+        self.assertEqual(updated.status, "received")
+        self.assertIs(updated.resolution_context, context)
+
+    def test_invalid_context_update_does_not_mutate_request(self) -> None:
+        request = self.requests.create_request(
+            self.session.session_id,
+            "Find a source document.",
+        )
+        original_context = request.resolution_context
+        original_updated_at = request.updated_at
+
+        with self.assertRaises(TypeError):
+            self.requests.update_resolution_context(
+                request.request_id,
+                {"requirements": ()},
+            )
+
+        self.assertIs(request.resolution_context, original_context)
+        self.assertEqual(request.updated_at, original_updated_at)
+
     def test_invalid_resolution_context_does_not_mutate_request(self) -> None:
         request = self.requests.create_request(
             self.session.session_id,
