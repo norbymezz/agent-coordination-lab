@@ -179,3 +179,8 @@ The prototype does not include dynamic agent discovery, autonomous task negotiat
 ## Guiding principle
 
 Keep the coordinator and specialized agents sufficiently independent that agents can later be replaced, extended, or combined without redesigning the entire experiment. Use formal messages for execution and independently observable evidence for verification.
+
+
+## Local filesystem information resolution
+
+The interaction application can search for files under explicitly configured directories. Set `FILESYSTEM_ALLOWED_ROOTS` before starting `run_http_server.py`; in Windows, separate multiple roots with semicolons. An empty setting disables filesystem search. The initial goal uses this read-only capability to locate a `.txt` source file. See [filesystem resolution](docs/filesystem-resolution.md) for filters, limits, and current boundaries.
