@@ -11,6 +11,7 @@ from coordinator.information_resolution import (
     ResolutionCandidate,
     ResolutionContext,
     ResolutionResult,
+    ResolutionSelection,
     ResolvedInformation,
     ResourceReference,
 )
@@ -22,12 +23,13 @@ from coordinator.request_interpreter import RequestInterpreter
 
 class StaticInformationResolver(InformationResolver):
     def __init__(self, result):
-        self.result = result
+        self.results = list(result) if isinstance(result, list) else [result]
         self.calls = []
 
     def resolve(self, requirements, context):
         self.calls.append((requirements, context))
-        return self.result
+        index = min(len(self.calls) - 1, len(self.results) - 1)
+        return self.results[index]
 
 
 class InteractionInformationResolutionTests(unittest.TestCase):
@@ -144,26 +146,81 @@ class InteractionInformationResolutionTests(unittest.TestCase):
         self.assertEqual(request.resolution_context.candidates, context.candidates)
         self.assertIsNone(result.plan)
 
-    def test_selection_response_preserves_candidates_for_follow_up_resolution(self):
+    def test_selection_response_resumes_resolution_and_builds_plan(self):
+        reference_a = ResourceReference("file", "file-a")
+        reference_b = ResourceReference("file", "file-b")
+        candidates = (
+            ResolutionCandidate("source-file", reference_a, "informe.txt"),
+            ResolutionCandidate("source-file", reference_b, "resumen.txt"),
+        )
+        ambiguous_context = ResolutionContext(
+            requirements=(self.source_requirement,),
+            candidates=candidates,
+        )
+        resolved_context = ResolutionContext(
+            requirements=(self.source_requirement,),
+            candidates=candidates,
+            selections=(ResolutionSelection("source-file", reference_b),),
+            resolved_information=(
+                ResolvedInformation(
+                    "source-file", r"C:\docs\resumen.txt", reference_b
+                ),
+            ),
+        )
+        resolver = StaticInformationResolver([
+            ResolutionResult(
+                status="ambiguous", context=ambiguous_context,
+                question="Encontré dos archivos. ¿Cuál querés usar?",
+            ),
+            ResolutionResult(status="resolved", context=resolved_context),
+        ])
+        service = self._build_service(resolver)
+        initial = service.submit_request(
+            self.session.session_id,
+            (
+                "Crear una diapositiva de PowerPoint a partir de un archivo "
+                'de texto output_path="result.pptx"'
+            ),
+        )
+
+        result = service.respond_to_request(
+            initial.request_id, "el segundo de los archivos que encontraste"
+        )
+
+        request = self.request_manager.get_request(initial.request_id)
+        expected_selection = ResolutionSelection("source-file", reference_b)
+        self.assertEqual(result.status, "awaiting_approval")
+        self.assertIsNotNone(result.plan)
+        self.assertEqual(
+            result.plan.operations[0].parameters["input_path"],
+            r"C:\docs\resumen.txt",
+        )
+        self.assertEqual(len(resolver.calls), 2)
+        self.assertEqual(resolver.calls[1][1].selections, (expected_selection,))
+        self.assertEqual(request.resolution_context.candidates, candidates)
+        self.assertEqual(request.resolution_context.selections, (expected_selection,))
+        self.assertEqual(
+            request.responses,
+            ["el segundo de los archivos que encontraste"],
+        )
+
+    def test_invalid_candidate_selection_keeps_context_and_does_not_rerun(self):
         context = ResolutionContext(
             requirements=(self.source_requirement,),
             candidates=(
                 ResolutionCandidate(
-                    "source-file",
-                    ResourceReference("file", "file-a"),
+                    "source-file", ResourceReference("file", "file-a"),
                     "informe.txt",
                 ),
                 ResolutionCandidate(
-                    "source-file",
-                    ResourceReference("file", "file-b"),
+                    "source-file", ResourceReference("file", "file-b"),
                     "resumen.txt",
                 ),
             ),
         )
         resolver = StaticInformationResolver(
             ResolutionResult(
-                status="ambiguous",
-                context=context,
+                status="ambiguous", context=context,
                 question="Encontré dos archivos. ¿Cuál querés usar?",
             )
         )
@@ -176,16 +233,11 @@ class InteractionInformationResolutionTests(unittest.TestCase):
             ),
         )
 
-        result = service.respond_to_request(
-            initial.request_id,
-            "el segundo",
-        )
+        result = service.respond_to_request(initial.request_id, "el tercero")
 
         request = self.request_manager.get_request(initial.request_id)
         self.assertEqual(result.status, "awaiting_parameters")
-        self.assertEqual(result.question, initial.question)
-        self.assertEqual(request.responses, ["el segundo"])
-        self.assertEqual(request.resolution_context.candidates, context.candidates)
+        self.assertEqual(request.resolution_context, context)
         self.assertEqual(len(resolver.calls), 1)
 
     def test_unavailable_information_rejects_request(self):
