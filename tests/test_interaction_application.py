@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 from coordinator.application import CoordinatorApplicationConfig
+from coordinator.filesystem_resolution import FileSystemInformationResolver
 from coordinator.interaction.application import InteractionApplication
 from coordinator.interaction.plan_approval import PlanApprovalManager
 from coordinator.interaction.request_manager import RequestManager
@@ -38,6 +41,15 @@ class InteractionApplicationTests(unittest.TestCase):
             app.interaction_service,
             ApplicationInteractionService,
         )
+        self.assertIsInstance(
+            app.information_resolver,
+            FileSystemInformationResolver,
+        )
+        self.assertIs(
+            app.interaction_service._information_resolver,
+            app.information_resolver,
+        )
+        self.assertEqual(app.goal_definitions.keys(), {"create_powerpoint_from_text_file"})
 
         self.assertIs(
             app.request_manager._session_manager,
@@ -70,6 +82,25 @@ class InteractionApplicationTests(unittest.TestCase):
             consent_provider=app.consent_provider,
         )
         self.assertIs(app.coordinator, coordinator)
+
+    @patch("coordinator.interaction.application.build_coordinator")
+    def test_uses_only_configured_filesystem_roots(self, build_coordinator: Mock) -> None:
+        coordinator = Mock()
+        build_coordinator.return_value = coordinator
+        with tempfile.TemporaryDirectory() as directory:
+            config = CoordinatorApplicationConfig(
+                content_agent_url="http://localhost:8001",
+                powerpoint_agent_url="http://localhost:8002",
+                verification_agent_url="http://localhost:8003",
+                filesystem_allowed_roots=(directory,),
+            )
+
+            app = InteractionApplication(config)
+
+        self.assertEqual(
+            app.filesystem_resource_provider.allowed_roots,
+            (Path(directory).resolve(),),
+        )
 
     @patch("coordinator.interaction.application.build_coordinator")
     def test_shutdown_delegates_to_coordinator(
