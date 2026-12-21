@@ -1,4 +1,4 @@
-""""Deterministic interpretation of the initial console request."""
+"""Deterministic interpretation of the initial console request."""
 
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ class RequestInterpreter:
     OPERATION_ID = "create_powerpoint_from_text_file"
 
     _PARAMETER_PATTERN = re.compile(
-        r'\\b(input_path|output_path)\\s*=\\s*(?:"([^"]+)"|\\'([^\\']+)\\'|([^\\s]+))',
+        r'\\b(input_path|output_path)\\s*=\\s*(?:"([^"]+)"|\'([^\']+)\'|([^\s]+))',
         re.IGNORECASE,
     )
     # Accept both labelled destinations and ordinary spoken instructions such
