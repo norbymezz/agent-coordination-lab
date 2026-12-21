@@ -41,18 +41,10 @@ class InteractionApplicationTests(unittest.TestCase):
             app.interaction_service,
             ApplicationInteractionService,
         )
-        self.assertIsInstance(
-            app.information_resolver,
-            FileSystemInformationResolver,
-        )
-        self.assertIs(
-            app.interaction_service._information_resolver,
-            app.information_resolver,
-        )
-        self.assertEqual(
-            set(app.goal_definitions),
-            {"create_powerpoint_from_text_file"},
-        )
+        self.assertIsNone(app.information_resolver)
+        self.assertIsNone(app.goal_definitions)
+        self.assertIsNone(app.interaction_service._information_resolver)
+        self.assertEqual(app.interaction_service._goal_definitions, {})
 
         self.assertIs(
             app.request_manager._session_manager,
@@ -207,6 +199,18 @@ class InteractionApplicationTests(unittest.TestCase):
         self.assertEqual(
             app.filesystem_resource_provider.allowed_roots,
             (Path(directory).resolve(),),
+        )
+        self.assertIsInstance(
+            app.information_resolver,
+            FileSystemInformationResolver,
+        )
+        self.assertIn(
+            "create_powerpoint_from_text_file",
+            app.goal_definitions,
+        )
+        self.assertIs(
+            app.interaction_service._information_resolver,
+            app.information_resolver,
         )
 
     @patch("coordinator.interaction.application.build_coordinator")
