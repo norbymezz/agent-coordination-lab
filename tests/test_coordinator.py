@@ -256,7 +256,7 @@ def _valid_coordinated_plan(plan_id="plan-follow-up"):
             PlanOperation(
                 id="first",
                 operation="create_slide_from_text",
-                parameters={"input_path": "first.txt", "output_path": "first.pptx"},
+                parameters={"content": {"title": "First", "summary": "Summary", "key_points": []}, "output_path": "first.pptx"},
             ),
         ],
     )
