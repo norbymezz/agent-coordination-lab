@@ -382,6 +382,19 @@ La colección interna de solicitudes de la sesión no se expone.
   "status": "awaiting_approval",
   "question": null,
   "missing_parameters": [],
+  "interpretation": {
+    "operation_id": "create_powerpoint_from_text_file",
+    "parameters": {
+      "output_path": "D:/output/result.pptx"
+    }
+  },
+  "resolution_context": {
+    "requirements": [],
+    "resolved_information": [],
+    "candidates": [],
+    "selections": [],
+    "attempts": []
+  },
   "plan": {
     "plan_id": "plan-id",
     "operations": [
@@ -398,6 +411,21 @@ La colección interna de solicitudes de la sesión no se expone.
   "updated_at": "ISO-8601"
 }
 ```
+
+`interpretation` expone la interpretación registrada para la solicitud:
+- `operation_id`: identificador de la operación o objetivo reconocido, o `null`.
+- `parameters`: parámetros extraídos explícitamente del texto original y las respuestas acumuladas.
+
+`resolution_context` expone la evidencia acumulada por el mecanismo de resolución de información:
+- `requirements`: requisitos declarados, con identificador, descripción, tipo, restricciones y obligatoriedad.
+- `resolved_information`: valores resueltos y, cuando existe, la referencia tipada al recurso que los originó.
+- `candidates`: recursos candidatos considerados.
+- `selections`: candidatos seleccionados.
+- `attempts`: resultados y mensajes de los intentos de resolución.
+
+La API no agrega una inferencia de procedencia. Los clientes pueden comparar los parámetros explícitos con los valores resueltos y consultar las referencias disponibles. Si la evidencia no permite determinar el origen de un valor, deben presentarlo como no determinado.
+
+Estos campos son informativos y de solo lectura. No permiten modificar el contexto, seleccionar recursos arbitrarios ni alterar el plan.
 
 `plan_description` es una proyección informativa independiente de `plan`.
 Es `null` cuando todavía no existe un plan. Cuando existe, contiene un
