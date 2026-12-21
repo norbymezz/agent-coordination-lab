@@ -144,6 +144,50 @@ class InteractionInformationResolutionTests(unittest.TestCase):
         self.assertEqual(request.resolution_context.candidates, context.candidates)
         self.assertIsNone(result.plan)
 
+    def test_selection_response_preserves_candidates_for_follow_up_resolution(self):
+        context = ResolutionContext(
+            requirements=(self.source_requirement,),
+            candidates=(
+                ResolutionCandidate(
+                    "source-file",
+                    ResourceReference("file", "file-a"),
+                    "informe.txt",
+                ),
+                ResolutionCandidate(
+                    "source-file",
+                    ResourceReference("file", "file-b"),
+                    "resumen.txt",
+                ),
+            ),
+        )
+        resolver = StaticInformationResolver(
+            ResolutionResult(
+                status="ambiguous",
+                context=context,
+                question="Encontré dos archivos. ¿Cuál querés usar?",
+            )
+        )
+        service = self._build_service(resolver)
+        initial = service.submit_request(
+            self.session.session_id,
+            (
+                "Crear una diapositiva de PowerPoint a partir de un archivo "
+                'de texto output_path="result.pptx"'
+            ),
+        )
+
+        result = service.respond_to_request(
+            initial.request_id,
+            "el segundo",
+        )
+
+        request = self.request_manager.get_request(initial.request_id)
+        self.assertEqual(result.status, "awaiting_parameters")
+        self.assertEqual(result.question, initial.question)
+        self.assertEqual(request.responses, ["el segundo"])
+        self.assertEqual(request.resolution_context.candidates, context.candidates)
+        self.assertEqual(len(resolver.calls), 1)
+
     def test_unavailable_information_rejects_request(self):
         context = ResolutionContext(
             requirements=(self.source_requirement,),
