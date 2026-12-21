@@ -41,7 +41,9 @@ class FixedHttpAgentWorkflowInvokerTests(unittest.TestCase):
         response = self.invoker(request, 10)
 
         self.assertEqual(response.status, "succeeded")
-        self.assertEqual(response.data["content"], CONTENT)
+        self.assertEqual(response.data["content"]["title"], CONTENT["title"])
+        self.assertEqual(response.data["content"]["summary"], CONTENT["summary"])
+        self.assertEqual(response.data["content"]["key_points"], tuple(CONTENT["key_points"]))
         self.assertTrue(response.data["input_path"].replace("\\", "/").endswith("input.txt"))
         self.adapter.extract_content.assert_called_once()
         self.adapter.create_slide.assert_not_called()
