@@ -361,12 +361,20 @@ class InteractionTestbench:
         if not self._ready():
             return
         result = self._call(
-            "GET solicitud / ejecución",
-            lambda: self.client.get_execution(self.session_id, self.request_id),
+            "GET solicitud",
+            lambda: self.client.get_request(self.session_id, self.request_id),
         )
-        if result is not None:
-            self._show_request(result)
-            self._refresh_consents()
+        if result is None:
+            return
+        if result.get("status") == "executing":
+            execution = self._call(
+                "GET ejecución",
+                lambda: self.client.get_execution(self.session_id, self.request_id),
+            )
+            if execution is not None:
+                result = execution
+        self._show_request(result)
+        self._refresh_consents()
 
     def _refresh_consents(self) -> None:
         if not self.client or not self.session_id:
