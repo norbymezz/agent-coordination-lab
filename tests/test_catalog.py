@@ -183,7 +183,7 @@ class OperationCatalogTests(unittest.TestCase):
         self.assertEqual(definition.operation_id, "create_slide_from_text")
         self.assertEqual(
             [parameter.name for parameter in definition.parameters],
-            ["input_path", "output_path"],
+            ["content", "output_path"],
         )
         self.assertEqual(
             definition.implementations[0].implementation_id,
@@ -191,6 +191,26 @@ class OperationCatalogTests(unittest.TestCase):
         )
         self.assertTrue(definition.authorization_requirements[0].consent_required)
 
+
+    def test_extraction_operation_exposes_structured_content_for_references(self):
+        from coordinator.catalog import get_operation_definition
+
+        definition = get_operation_definition("extract_slide_content")
+
+        self.assertIsNotNone(definition)
+        assert definition is not None
+        self.assertEqual(
+            [parameter.name for parameter in definition.parameters],
+            ["input_path"],
+        )
+        self.assertEqual(
+            [(field.name, field.data_type) for field in definition.result_schema.fields],
+            [("content", "object"), ("input_path", "string")],
+        )
+        self.assertEqual(
+            definition.implementations[0].implementation_id,
+            "fixed_http_agent_workflow",
+        )
 
     def test_catalog_identifiers_are_non_empty_and_unique(self) -> None:
         from coordinator.catalog import OPERATION_CATALOG
