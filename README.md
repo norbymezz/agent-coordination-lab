@@ -188,3 +188,26 @@ The interaction application can search for files under explicitly configured dir
 ## Request interpretation
 
 The supported request interpretation rules and current limitations are documented in [Request Interpreter](docs/request-interpreter.md).
+
+## Interaction testbench
+
+A standalone Tkinter client is available to exercise the local interaction HTTP API
+without involving GhostLLM:
+
+```powershell
+python run_interaction_testbench.py
+```
+
+Start `run_http_server.py` first. Enter the server URL and the Bearer token printed
+by the server, then connect to create a session. The testbench can submit requests,
+answer parameter questions, inspect the interpreted operation and resolution
+evidence, approve or reject plans, start or cancel executions, and answer pending
+consent requests.
+
+The testbench is an HTTP client only. It does not call coordinator services or
+specialized agents directly. Execution status is refreshed on demand. Parameter
+provenance is shown only when supported by the explicit interpretation or
+resolution evidence exposed by the API; otherwise it is marked as undetermined.
+
+The testbench uses Python's standard library and Tkinter; it adds no third-party
+runtime dependency.
