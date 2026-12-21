@@ -45,7 +45,7 @@ class RequestInterpreter:
         r"\b(?:guardar|guarda|guardá|guardarla|guardala|"
         r"salvar|salvala|salvarla)\b"
         r".{0,120}?\ben\s+"
-        r"(?P<path>[A-Za-z]:\\.*?\.pptx)(?=$|[\s,;.!?"'])",
+        r"(?P<path>[A-Za-z]:\\.*?\.pptx)(?=$|[\s,;.!?\"'])",
         re.IGNORECASE | re.DOTALL,
     )
 
