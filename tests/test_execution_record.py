@@ -38,13 +38,16 @@ def valid_plan() -> Plan:
         operations=[
             PlanOperation(
                 id="first",
-                operation="create_slide_from_text",
-                parameters={"input_path": "source.txt", "output_path": "first.pptx"},
+                operation="extract_slide_content",
+                parameters={"input_path": "source.txt"},
             ),
             PlanOperation(
                 id="second",
                 operation="create_slide_from_text",
-                parameters={"input_path": "other.txt", "output_path": "second.pptx"},
+                parameters={
+                    "content": {"$ref": "first.content"},
+                    "output_path": "second.pptx",
+                },
             ),
         ],
     )
