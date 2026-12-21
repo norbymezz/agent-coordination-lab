@@ -150,14 +150,19 @@ class ApplicationInteractionService:
                 interpretation,
                 request,
             )
+            resolved_operation_parameters = {}
             if information_outcome is not None:
-                if information_outcome[0] == "pending":
+                outcome, effective_interpretation, resolved_operation_parameters = (
+                    information_outcome
+                )
+                if outcome in ("pending", "rejected"):
                     return self._to_result(request)
-                if information_outcome[0] == "rejected":
-                    return self._to_result(request)
-                interpretation = information_outcome[1]
+                interpretation = effective_interpretation
 
-            resolution = self._catalog_resolver.resolve(interpretation)
+            resolution = self._catalog_resolver.resolve(
+                interpretation,
+                resolved_parameters=resolved_operation_parameters,
+            )
 
             if resolution.missing_parameters:
                 question = self._build_missing_parameters_question(
@@ -577,7 +582,11 @@ class ApplicationInteractionService:
         self,
         interpretation: RequestInterpretation,
         request: InteractionRequest,
-    ) -> tuple[str, RequestInterpretation | None] | None:
+    ) -> tuple[
+        str,
+        RequestInterpretation | None,
+        dict[tuple[str, str], object],
+    ] | None:
         """Resolve declared goal information before catalog plan construction.
 
         Returns None for legacy goals, ("pending", None) when user input is
@@ -621,7 +630,7 @@ class ApplicationInteractionService:
                 question=question,
                 resolution_context=result.context,
             )
-            return ("pending", None)
+            return ("pending", None, {})
 
         if result.status == "unavailable":
             self._request_manager.transition_request(
@@ -631,7 +640,7 @@ class ApplicationInteractionService:
                 resolution_context=result.context,
                 error_code="information_unavailable",
             )
-            return ("rejected", None)
+            return ("rejected", None, {})
 
         resolved_by_id = {
             item.requirement_id: item
@@ -657,20 +666,16 @@ class ApplicationInteractionService:
             )
             return ("pending", None)
 
-        parameters = dict(interpretation.parameters)
+        resolved_parameters = {}
         for binding in goal.parameter_bindings:
             information = resolved_by_id.get(binding.requirement_id)
             if information is None:
                 continue
-            parameters.setdefault(binding.parameter_name, information.value)
+            resolved_parameters[
+                (binding.operation_id, binding.parameter_name)
+            ] = information.value
 
-        return (
-            "resolved",
-            RequestInterpretation(
-                operation_id=interpretation.operation_id,
-                parameters=parameters,
-            ),
-        )
+        return ("resolved", interpretation, resolved_parameters)
 
     def _cancel_if_execution_not_started(self, run_id: str) -> None:
         """Cancel only when the Coordinator confirms the run is still created."""
