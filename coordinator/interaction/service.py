@@ -607,11 +607,7 @@ class ApplicationInteractionService:
                 "information_resolver must return a ResolutionResult."
             )
 
-        self._request_manager.transition_request(
-            request.request_id,
-            request.status,
-            resolution_context=result.context,
-        )
+        request.resolution_context = result.context
 
         if result.status in ("ambiguous", "needs_user_input"):
             question = result.question or result.message or (
