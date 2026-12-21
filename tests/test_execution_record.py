@@ -341,7 +341,7 @@ class ExecutionRecordTests(unittest.TestCase):
         event = record.events[-1]
         self.assertEqual(event.event_type, "dispatch_started")
         self.assertEqual(event.plan_operation_id, "first")
-        self.assertEqual(event.operation_id, "create_slide_from_text")
+        self.assertEqual(event.operation_id, "extract_slide_content")
         self.assertEqual(event.implementation_id, "powerpoint_com")
         with self.assertRaises(ValueError):
             record.record_event(
