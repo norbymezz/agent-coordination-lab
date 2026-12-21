@@ -148,9 +148,8 @@ class InteractionRequestHandler(BaseHTTPRequestHandler):
             if not self._verify_ownership(request, session_id):
                 return
 
-            service.refresh_execution(request_id)
+            snapshot = service.refresh_execution_snapshot(request_id)
             request = service.get_request(request_id)
-            snapshot = service.get_execution_snapshot(request_id)
             payload = self._request_dto(request)
             payload["execution"] = self._execution_snapshot_dto(snapshot)
 
