@@ -220,9 +220,20 @@ class ApplicationInteractionService:
 
         self._request_manager.add_response(request_id, text)
 
-        if request.resolution_context.requirements:
+        context = request.resolution_context
+        resolved_requirement_ids = {
+            item.requirement_id for item in context.resolved_information
+        }
+        unresolved_requirements = tuple(
+            requirement
+            for requirement in context.requirements
+            if requirement.required
+            and requirement.requirement_id not in resolved_requirement_ids
+        )
+
+        if unresolved_requirements:
             selection = self._interpret_resolution_selection(
-                text, request.resolution_context
+                text, context
             )
             if selection is None:
                 return self._to_result(request)
@@ -281,7 +292,22 @@ class ApplicationInteractionService:
             )
             if interpretation.operation_id is None:
                 return self._to_result(request)
-            resolution = self._catalog_resolver.resolve(interpretation)
+            resolved_operation_parameters = {}
+            information_outcome = self._resolve_goal_information(
+                interpretation, request
+            )
+            if information_outcome is not None:
+                outcome, effective_interpretation, resolved_operation_parameters = (
+                    information_outcome
+                )
+                if outcome in ("pending", "rejected"):
+                    return self._to_result(request)
+                interpretation = effective_interpretation
+
+            resolution = self._catalog_resolver.resolve(
+                interpretation,
+                resolved_parameters=resolved_operation_parameters,
+            )
             if resolution.missing_parameters:
                 question = self._build_missing_parameters_question(
                     resolution.missing_parameters
