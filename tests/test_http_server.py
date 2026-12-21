@@ -357,16 +357,18 @@ class InteractionHTTPIntegrationTests(unittest.TestCase):
             0,
         )
 
-        operation = updated["plan"]["operations"][0]
+        extraction, creation = updated["plan"]["operations"]
 
+        self.assertEqual(extraction["operation"], "extract_slide_content")
         self.assertEqual(
-            operation["operation"],
-            "create_slide_from_text",
+            extraction["parameters"],
+            {"input_path": "source.txt"},
         )
+        self.assertEqual(creation["operation"], "create_slide_from_text")
         self.assertEqual(
-            operation["parameters"],
+            creation["parameters"],
             {
-                "input_path": "source.txt",
+                "content": {"$ref": "read-source.content"},
                 "output_path": "result.pptx",
             },
         )
@@ -375,32 +377,29 @@ class InteractionHTTPIntegrationTests(unittest.TestCase):
         description = updated["plan_description"]
 
         self.assertIsNotNone(description)
-        self.assertEqual(len(description["operations"]), 1)
+        self.assertEqual(len(description["operations"]), 2)
+        described_extraction, described_creation = description["operations"]
 
-        described_operation = description["operations"][0]
-
+        self.assertEqual(described_extraction["operation"], "extract_slide_content")
         self.assertEqual(
-            described_operation["operation"],
-            "create_slide_from_text",
+            [parameter["name"] for parameter in described_extraction["parameters"]],
+            ["input_path"],
         )
-        self.assertIn(
-            "PowerPoint slide",
-            described_operation["description"],
+        self.assertEqual(described_creation["operation"], "create_slide_from_text")
+        self.assertIn("PowerPoint slide", described_creation["description"])
+        self.assertEqual(
+            [parameter["name"] for parameter in described_creation["parameters"]],
+            ["content", "output_path"],
         )
         self.assertEqual(
-            [
-                parameter["name"]
-                for parameter in described_operation["parameters"]
-            ],
-            ["input_path", "output_path"],
+            [parameter["data_type"] for parameter in described_creation["parameters"]],
+            ["object", "string"],
         )
-
         self.assertTrue(
             all(
-                parameter["data_type"] == "string"
-                and parameter["required"] is True
-                and parameter["description"]
-                for parameter in described_operation["parameters"]
+                parameter["required"] is True and parameter["description"]
+                for operation in description["operations"]
+                for parameter in operation["parameters"]
             )
         )
 
