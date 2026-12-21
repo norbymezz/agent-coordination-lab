@@ -428,7 +428,7 @@ class ApplicationInteractionServiceTests(unittest.TestCase):
         result = self._create_approved_request(service)
 
         request = self.request_manager.get_request(result.request_id)
-        request.plan.operations[0].parameters["output_path"] = "changed.pptx"
+        request.plan.operations[1].parameters["output_path"] = "changed.pptx"
 
         started = service.start_execution(result.request_id)
 
