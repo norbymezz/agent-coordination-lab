@@ -334,7 +334,7 @@ class ExecutionRecordTests(unittest.TestCase):
         record.record_event(
             "dispatch_started",
             plan_operation_id="first",
-            operation_id="create_slide_from_text",
+            operation_id="extract_slide_content",
             implementation_id="powerpoint_com",
             data={"attempt": 1},
         )
@@ -360,7 +360,7 @@ class ExecutionRecordTests(unittest.TestCase):
 
     def test_stage_results_are_scoped_to_known_plan_operations(self) -> None:
         record, _ = started_record()
-        result = StageResult(plan_operation_id="first", operation_id="create_slide_from_text")
+        result = StageResult(plan_operation_id="first", operation_id="extract_slide_content")
         record.record_stage_result("authorization", result)
         self.assertEqual(record.authorization_results, (result,))
         with self.assertRaises(ValueError):
