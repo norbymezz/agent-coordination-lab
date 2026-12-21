@@ -49,7 +49,10 @@ class InteractionApplicationTests(unittest.TestCase):
             app.interaction_service._information_resolver,
             app.information_resolver,
         )
-        self.assertEqual(app.goal_definitions.keys(), {"create_powerpoint_from_text_file"})
+        self.assertEqual(
+            set(app.goal_definitions),
+            {"create_powerpoint_from_text_file"},
+        )
 
         self.assertIs(
             app.request_manager._session_manager,
@@ -82,6 +85,44 @@ class InteractionApplicationTests(unittest.TestCase):
             consent_provider=app.consent_provider,
         )
         self.assertIs(app.coordinator, coordinator)
+
+    @patch("coordinator.interaction.application.build_coordinator")
+    def test_resolves_source_file_and_builds_plan(
+        self,
+        build_coordinator: Mock,
+    ) -> None:
+        coordinator = Mock()
+        build_coordinator.return_value = coordinator
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.txt"
+            source.write_text("Texto de prueba", encoding="utf-8")
+            config = CoordinatorApplicationConfig(
+                content_agent_url="http://localhost:8001",
+                powerpoint_agent_url="http://localhost:8002",
+                verification_agent_url="http://localhost:8003",
+                filesystem_allowed_roots=(directory,),
+            )
+            app = InteractionApplication(config)
+            session = app.interaction_service.create_session()
+
+            result = app.interaction_service.submit_request(
+                session.session_id,
+                (
+                    "Crear una diapositiva de PowerPoint a partir de un "
+                    'archivo de texto output_path="result.pptx"'
+                ),
+            )
+
+        self.assertEqual(result.status, "awaiting_approval")
+        self.assertIsNotNone(result.plan)
+        self.assertEqual(
+            result.plan.operations[0].parameters["input_path"],
+            str(source.resolve()),
+        )
+        self.assertEqual(
+            result.plan.operations[1].parameters["output_path"],
+            "result.pptx",
+        )
 
     @patch("coordinator.interaction.application.build_coordinator")
     def test_uses_only_configured_filesystem_roots(self, build_coordinator: Mock) -> None:
