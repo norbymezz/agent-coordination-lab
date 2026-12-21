@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Literal
 
+from coordinator.information_resolution import ResolutionContext
+
 if TYPE_CHECKING:
     from coordinator.catalog_resolver import CatalogResolution
     from coordinator.plan import Plan
@@ -151,6 +153,9 @@ class InteractionRequest:
     interpretation: RequestInterpretation | None = None
     plan: Plan | None = None
     missing_parameters: tuple[str, ...] = ()
+    resolution_context: ResolutionContext = field(
+        default_factory=ResolutionContext
+    )
     question: str | None = None
     run_id: str | None = None
     error_code: str | None = None
@@ -185,6 +190,11 @@ class InteractionRequest:
             "rejected",
         }:
             raise ValueError("Invalid request status.")
+
+        if not isinstance(self.resolution_context, ResolutionContext):
+            raise TypeError(
+                "resolution_context must be a ResolutionContext."
+            )
 
         self.missing_parameters = tuple(self.missing_parameters)
         if not all(
