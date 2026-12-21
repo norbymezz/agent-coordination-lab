@@ -218,6 +218,12 @@ class ApplicationInteractionService:
 
         self._request_manager.add_response(request_id, text)
 
+        # Contextual candidate selection is handled by the next interaction
+        # increment. Until then, do not reinterpret a resource-selection reply
+        # as a set of technical operation parameters.
+        if request.resolution_context.requirements:
+            return self._to_result(request)
+
         combined_text = "\n".join(
             [request.original_text, *request.responses]
         )
