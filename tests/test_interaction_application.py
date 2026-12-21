@@ -125,6 +125,46 @@ class InteractionApplicationTests(unittest.TestCase):
         )
 
     @patch("coordinator.interaction.application.build_coordinator")
+    def test_ambiguous_files_can_be_selected_and_resolved(
+        self,
+        build_coordinator: Mock,
+    ) -> None:
+        coordinator = Mock()
+        build_coordinator.return_value = coordinator
+        with tempfile.TemporaryDirectory() as directory:
+            first = Path(directory) / "first.txt"
+            second = Path(directory) / "second.txt"
+            first.write_text("Primero", encoding="utf-8")
+            second.write_text("Segundo", encoding="utf-8")
+            config = CoordinatorApplicationConfig(
+                content_agent_url="http://localhost:8001",
+                powerpoint_agent_url="http://localhost:8002",
+                verification_agent_url="http://localhost:8003",
+                filesystem_allowed_roots=(directory,),
+            )
+            app = InteractionApplication(config)
+            session = app.interaction_service.create_session()
+            initial = app.interaction_service.submit_request(
+                session.session_id,
+                (
+                    "Crear una diapositiva de PowerPoint a partir de un "
+                    'archivo de texto output_path="result.pptx"'
+                ),
+            )
+
+            self.assertEqual(initial.status, "awaiting_parameters")
+            selected = app.interaction_service.respond_to_request(
+                initial.request_id,
+                "el segundo",
+            )
+
+        self.assertEqual(selected.status, "awaiting_approval")
+        self.assertEqual(
+            selected.plan.operations[0].parameters["input_path"],
+            str(second.resolve()),
+        )
+
+    @patch("coordinator.interaction.application.build_coordinator")
     def test_explicit_source_path_does_not_require_filesystem_search(
         self,
         build_coordinator: Mock,
