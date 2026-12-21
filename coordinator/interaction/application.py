@@ -65,9 +65,6 @@ class InteractionApplication:
         self.filesystem_resource_provider = FileSystemResourceProvider(
             config.filesystem_allowed_roots
         )
-        self.information_resolver = FileSystemInformationResolver(
-            self.filesystem_resource_provider
-        )
 
         # One Coordinator instance for the lifetime of this application.
         self.coordinator = build_coordinator(
