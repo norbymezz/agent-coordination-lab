@@ -86,6 +86,14 @@ class PlanApprovalManager:
         approved = self._approved_plans.get(request_id)
         return approved.approval if approved is not None else None
 
+    def revoke(self, request_id: str) -> bool:
+        """Remove a previously registered approval, if any."""
+
+        if not isinstance(request_id, str) or not request_id.strip():
+            raise ValueError("request_id must be a non-empty string.")
+
+        return self._approved_plans.pop(request_id, None) is not None
+
     def verify(self, request_id: str, plan: Plan) -> bool:
         """Verify that a plan still matches the approved snapshot."""
 

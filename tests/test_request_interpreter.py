@@ -64,6 +64,12 @@ class RequestInterpreterTests(unittest.TestCase):
                 r"bar Guarda el archivo en D:\Control por voz-prueba\Ventas.pptx",
                 r"D:\Control por voz-prueba\Ventas.pptx",
             ),
+            (
+                "Crear una diapositiva de PowerPoint a partir de un archivo de texto. "
+                "Quiero que guardes el archivo en "
+                "D:/control por voz-prueba/salida/ventas.pptx",
+                "D:/control por voz-prueba/salida/ventas.pptx",
+            ),
         )
 
         for request, expected_path in requests_and_expected:
@@ -126,6 +132,25 @@ class RequestInterpreterTests(unittest.TestCase):
         self.assertEqual(result.parameters["input_path"], "source.txt")
         self.assertEqual(result.parameters["output_path"], "result.pptx")
 
+    def test_correction_does_not_cancel_valid_request(self):
+        request = (
+            "Crear una diapositiva de PowerPoint a partir de un archivo de texto.\n"
+            "Quiero que guardes el archivo en D:\\control por voz-prueba\\ventas.\n"
+            "No, no, me equivoqué.\n"
+            "Quiero que guardes el archivo en "
+            "D:/control por voz-prueba/salida/ventas.pptx"
+        )
+
+        result = self.interpreter.interpret(request)
+
+        self.assertEqual(
+            result.operation_id,
+            "create_powerpoint_from_text_file",
+        )
+        self.assertEqual(
+            result.parameters["output_path"],
+            "D:/control por voz-prueba/salida/ventas.pptx",
+        )
 
 if __name__ == "__main__":
     unittest.main()

@@ -489,6 +489,63 @@ class ApplicationInteractionServiceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.service.approve_request(result.request_id)
 
+    def test_reject_request_rejects_pending_plan(self):
+        result = self.service.submit_request(
+            self.session.session_id,
+            (
+                "Crear una diapositiva de PowerPoint a partir de un archivo "
+                'de texto input_path="source.txt" '
+                'output_path="result.pptx"'
+            ),
+        )
+
+        rejected = self.service.reject_request(result.request_id)
+
+        request = self.request_manager.get_request(result.request_id)
+
+        self.assertEqual(rejected.status, "rejected")
+        self.assertEqual(rejected.error_code, "plan_rejected")
+        self.assertEqual(request.status, "rejected")
+        self.assertIsNone(self.session.current_request_id)
+        self.assertIsNone(
+            self.service.get_plan_approval(result.request_id)
+        )
+
+    def test_reject_request_revokes_previous_approval(self):
+        result = self.service.submit_request(
+            self.session.session_id,
+            (
+                "Crear una diapositiva de PowerPoint a partir de un archivo "
+                'de texto input_path="source.txt" '
+                'output_path="result.pptx"'
+            ),
+        )
+
+        self.service.approve_request(result.request_id)
+
+        self.assertIsNotNone(
+            self.service.get_plan_approval(result.request_id)
+        )
+
+        rejected = self.service.reject_request(result.request_id)
+
+        self.assertEqual(rejected.status, "rejected")
+        self.assertIsNone(
+            self.service.get_plan_approval(result.request_id)
+        )
+
+    def test_reject_request_rejects_request_in_wrong_state(self):
+        result = self.service.submit_request(
+            self.session.session_id,
+            "Crear una diapositiva de PowerPoint a partir de un archivo de texto.",
+        )
+
+        with self.assertRaises(ValueError):
+            self.service.reject_request(result.request_id)
+
+        request = self.request_manager.get_request(result.request_id)
+        self.assertEqual(request.status, "awaiting_parameters")
+
     def test_get_plan_approval_returns_none_before_approval(self) -> None:
         result = self.service.submit_request(
             self.session.session_id,
@@ -819,6 +876,36 @@ class ApplicationInteractionServiceTests(unittest.TestCase):
 
     def test_describe_plan_returns_none_without_plan(self):
         self.assertIsNone(self.service.describe_plan(None))
+
+    def test_spoken_output_path_with_correction_completes_request(self):
+        initial = self.service.submit_request(
+            self.session.session_id,
+            (
+                "Crear una diapositiva de PowerPoint a partir de un archivo "
+                'de texto input_path="C:\\docs\\source.txt".'
+            ),
+        )
+
+        self.service.respond_to_request(
+            initial.request_id,
+            "Quiero que guardes el archivo en "
+            "D:\\control por voz-prueba\\ventas.",
+        )
+
+        result = self.service.respond_to_request(
+            initial.request_id,
+            "No, no, me equivoqué. Quiero que guardes el archivo en "
+            "D:/control por voz-prueba/salida/ventas.pptx",
+        )
+
+        self.assertEqual(result.status, "awaiting_approval")
+        self.assertEqual(result.missing_parameters, ())
+        self.assertIsNotNone(result.plan)
+
+        self.assertEqual(
+            result.plan.operations[1].parameters["output_path"],
+            "D:/control por voz-prueba/salida/ventas.pptx",
+        )
 
 if __name__ == "__main__":
     unittest.main()

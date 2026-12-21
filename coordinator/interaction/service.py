@@ -453,6 +453,30 @@ class ApplicationInteractionService:
 
         return self._to_result(request)
 
+    def reject_request(self, request_id: str) -> InteractionResult:
+        """Reject a pending plan and revoke any registered approval."""
+
+        request = self._request_manager.get_request(request_id)
+
+        if request.status != "awaiting_approval":
+            raise ValueError(
+                "The request is not awaiting approval."
+            )
+
+        if request.plan is None:
+            raise ValueError(
+                "The request has no plan to reject."
+            )
+
+        self._request_manager.transition_request(
+            request_id,
+            "rejected",
+            error_code="plan_rejected",
+        )
+        self._plan_approval_manager.revoke(request_id)
+
+        return self._to_result(request)
+
     def get_plan_approval(
         self,
         request_id: str,

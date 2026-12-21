@@ -200,6 +200,7 @@ class InteractionRequestHandler(BaseHTTPRequestHandler):
             and parts[5] in {
                 "responses",
                 "approval",
+                "rejection",
                 "execution",
             }
         ):
@@ -297,6 +298,27 @@ class InteractionRequestHandler(BaseHTTPRequestHandler):
                 )
 
             self._send_json(200, self._approval_dto(approval))
+            return
+
+        # POST /v1/sessions/{session_id}/requests/{request_id}/rejection
+        if (
+            len(parts) == 6
+            and parts[:2] == ["v1", "sessions"]
+            and parts[3] == "requests"
+            and parts[5] == "rejection"
+        ):
+            self._require_empty_object(payload)
+
+            session_id, request_id = parts[2], parts[4]
+            request = service.get_request(request_id)
+
+            if not self._verify_ownership(request, session_id):
+                return
+
+            service.reject_request(request_id)
+            request = service.get_request(request_id)
+
+            self._send_json(200, self._request_dto(request))
             return
 
         # POST /v1/sessions/{session_id}/requests/{request_id}/execution

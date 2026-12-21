@@ -184,3 +184,7 @@ Keep the coordinator and specialized agents sufficiently independent that agents
 ## Local filesystem information resolution
 
 The interaction application can search for files under explicitly configured directories. Set `FILESYSTEM_ALLOWED_ROOTS` before starting `run_http_server.py`; in Windows, separate multiple roots with semicolons. An empty setting disables filesystem search. The initial goal uses this read-only capability to locate a `.txt` source file. See [filesystem resolution](docs/filesystem-resolution.md) for filters, limits, and current boundaries.
+
+## Request interpretation
+
+The supported request interpretation rules and current limitations are documented in [Request Interpreter](docs/request-interpreter.md).

@@ -217,7 +217,31 @@ La respuesta incluye:
 
 La aprobación del plan no inicia la ejecución. Son operaciones independientes.
 
-### 5.5. Ejecución
+### 5.5. Rechazo del plan
+
+```http
+POST /v1/sessions/{session_id}/requests/{request_id}/rejection
+```
+
+Cuerpo:
+
+```json
+{}
+```
+
+Respuesta: `200 OK`, con el DTO actualizado de la solicitud.
+
+La respuesta incluye:
+- status: rejected
+- error_code: plan_rejected
+
+El rechazo requiere que la solicitud pertenezca a la sesión indicada y se encuentre en estado awaiting_approval.
+
+Si existía una aprobación registrada, esta se revoca.
+
+El rechazo no inicia ni cancela una ejecución. Es una operación diferente de la cancelación de una ejecución activa.
+
+### 5.6. Ejecución
 
 Inicio:
 
@@ -253,7 +277,7 @@ Respuesta: `200 OK`.
 
 Esta operación actualiza el estado de la solicitud a partir del estado real de la ejecución administrada por el Coordinator.
 
-### 5.6. Cancelación
+### 5.7. Cancelación
 
 ```http
 POST /v1/sessions/{session_id}/requests/{request_id}/execution/cancellation
@@ -283,7 +307,7 @@ Si la cancelación no puede aceptarse, se devuelve `409 Conflict`.
 
 La cancelación se delega al Coordinator. La API no implementa una política de cancelación independiente.
 
-### 5.7. Consentimientos
+### 5.8. Consentimientos
 
 Consulta de consentimientos pendientes:
 

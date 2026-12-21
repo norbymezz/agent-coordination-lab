@@ -27,7 +27,6 @@ class RequestInterpretation:
             self, "parameters", MappingProxyType(dict(self.parameters))
         )
 
-
 class RequestInterpreter:
     """Recognize only explicitly supported request goals."""
 
@@ -41,11 +40,14 @@ class RequestInterpreter:
     # as "Guarda el archivo en D:/.../salida.pptx". The path is captured only
     # when it is a Windows drive path ending in .pptx.
     _NATURAL_OUTPUT_PATH_PATTERN = re.compile(
-        r"(?:\b(?:archivo|ruta)\s+de\s+salida\b.*?"
-        r"|\b(?:guarda|guardar|guardá|guarde)\s+"
-        r"(?:el\s+)?(?:archivo\s+)?(?:en\s+)?(?:la\s+)?(?:carpeta\s+)?)"
-        r"([A-Za-z]:[\\/]"
-        r"(?:(?!\b(?:archivo|ruta)\s+de\s+salida\b).)*?\.pptx)\b",
+        r"(?:"
+        r"\b(?:archivo|ruta)\s+de\s+salida\b.*?"
+        r"|"
+        r"\b(?:guarda|guardar|guardá|guarde|guardes)\s+"
+        r"(?:el\s+)?(?:archivo\s+)?(?:en\s+)?"
+        r"(?:la\s+)?(?:carpeta\s+)?"
+        r")"
+        r"([A-Za-z]:[\\/][^\r\n]*?\.pptx)\b",
         re.IGNORECASE | re.DOTALL,
     )
 
@@ -72,7 +74,6 @@ class RequestInterpreter:
     )
 
     _NEGATION_TERMS = (
-        "no",
         "nunca",
         "jamas",
         "cancelar",
@@ -104,7 +105,10 @@ class RequestInterpreter:
         if not normalized:
             return RequestInterpretation(operation_id=None)
 
-        if self._contains_term(normalized, self._NEGATION_TERMS):
+        if (
+            re.search(r"\bno\s+(?:quiero|deseo|necesito)\b", normalized)
+            or self._contains_term(normalized, self._NEGATION_TERMS)
+        ):
             return RequestInterpretation(operation_id=None)
 
         mentions_slide = self._contains_term(

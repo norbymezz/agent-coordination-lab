@@ -463,6 +463,39 @@ class InteractionHTTPIntegrationTests(unittest.TestCase):
         self.assertEqual(status, 201)
         return data["session_id"]
 
+    def _create_approval_ready_request(self):
+        session_id = self._create_test_session()
+
+        status, request_data = self._request(
+            f"/v1/sessions/{session_id}/requests",
+            method="POST",
+            payload={
+                "text": (
+                    "Crear una diapositiva de PowerPoint "
+                    "a partir de un archivo de texto."
+                )
+            },
+        )
+        self.assertEqual(status, 201)
+
+        request_id = request_data["request_id"]
+
+        status, updated = self._request(
+            f"/v1/sessions/{session_id}/requests/"
+            f"{request_id}/responses",
+            method="POST",
+            payload={
+                "text": (
+                    'input_path="source.txt" '
+                    'output_path="result.pptx"'
+                )
+            },
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(updated["status"], "awaiting_approval")
+
+        return session_id, request_id
+
     def _open_test_consent(self, session_id: str):
         return self.server.application.consent_broker.open_request(
             owner_session_id=session_id,
@@ -875,6 +908,101 @@ class InteractionHTTPIntegrationTests(unittest.TestCase):
             error["error"]["code"],
             "execution_not_cancellable",
         )
+
+    def test_plan_can_be_rejected_over_http(self) -> None:
+        session_id, request_id = (
+            self._create_approval_ready_request()
+        )
+
+        # Aprobar primero permite verificar que el rechazo
+        # también revoca una aprobación ya registrada.
+        status, approval = self._request(
+            f"/v1/sessions/{session_id}/requests/"
+            f"{request_id}/approval",
+            method="POST",
+            payload={},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(approval["status"], "approved")
+
+        status, rejected = self._request(
+            f"/v1/sessions/{session_id}/requests/"
+            f"{request_id}/rejection",
+            method="POST",
+            payload={},
+        )
+
+        self.assertEqual(status, 200)
+        self.assertEqual(rejected["request_id"], request_id)
+        self.assertEqual(rejected["status"], "rejected")
+        self.assertEqual(rejected["error_code"], "plan_rejected")
+
+        service = self.server.application.interaction_service
+        self.assertIsNone(service.get_plan_approval(request_id))
+
+        status, session = self._request(
+            f"/v1/sessions/{session_id}",
+        )
+        self.assertEqual(status, 200)
+        self.assertIsNone(session["current_request_id"])
+
+    def test_rejection_requires_owner_session(self) -> None:
+        owner_session_id, request_id = (
+            self._create_approval_ready_request()
+        )
+        other_session_id = self._create_test_session()
+
+        status, error = self._request(
+            f"/v1/sessions/{other_session_id}/requests/"
+            f"{request_id}/rejection",
+            method="POST",
+            payload={},
+        )
+
+        self.assertEqual(status, 403)
+        self.assertEqual(error["error"]["code"], "forbidden")
+
+        status, request_data = self._request(
+            f"/v1/sessions/{owner_session_id}/requests/{request_id}",
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(request_data["status"], "awaiting_approval")
+
+    def test_rejection_requires_awaiting_approval_state(self) -> None:
+        session_id = self._create_test_session()
+
+        status, request_data = self._request(
+            f"/v1/sessions/{session_id}/requests",
+            method="POST",
+            payload={
+                "text": (
+                    "Crear una diapositiva de PowerPoint "
+                    "a partir de un archivo de texto."
+                )
+            },
+        )
+        self.assertEqual(status, 201)
+
+        request_id = request_data["request_id"]
+
+        status, error = self._request(
+            f"/v1/sessions/{session_id}/requests/"
+            f"{request_id}/rejection",
+            method="POST",
+            payload={},
+        )
+
+        self.assertEqual(status, 409)
+        self.assertEqual(
+            error["error"]["code"],
+            "operation_conflict",
+        )
+
+        status, unchanged = self._request(
+            f"/v1/sessions/{session_id}/requests/{request_id}",
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(unchanged["status"], "awaiting_parameters")
 
 
 class LoopbackValidationTests(unittest.TestCase):
