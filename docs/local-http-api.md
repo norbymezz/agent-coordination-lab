@@ -190,6 +190,21 @@ Cuerpo:
 
 Respuesta: `200 OK`.
 
+La respuesta puede expresarse en lenguaje natural. En el alcance inicial, el
+servicio reconoce una ruta absoluta de Windows para el destino cuando se
+formula, por ejemplo, como:
+
+```text
+Guardá la presentación en D:\\Documentos\\ventas.pptx
+```
+
+También se mantiene la sintaxis explícita `output_path="..."`. La extracción
+conversacional actual está limitada a destinos Windows que terminan en
+`.pptx`; no resuelve todavía referencias relativas como «la carpeta de
+salida», nombres separados de la carpeta, ni destinos ambiguos. El texto
+reconocido se conserva literalmente: no se corrigen automáticamente nombres
+de carpetas ni errores de transcripción.
+
 ### 5.4. Aprobación del plan
 
 ```http
