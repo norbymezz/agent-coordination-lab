@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 import math
+import re
+import unicodedata
 
 from coordinator.catalog import OperationDefinition
 from coordinator.catalog_resolver import CatalogResolver
@@ -21,6 +23,7 @@ from coordinator.information_resolution import (
     InformationResolver,
     ResolutionContext,
     ResolutionResult,
+    ResolutionSelection,
 )
 from coordinator.interaction.plan_approval import (
     PlanApprovalManager,
@@ -212,70 +215,194 @@ class ApplicationInteractionService:
         request = self._request_manager.get_request(request_id)
 
         if request.status != "awaiting_parameters":
-            raise ValueError(
-                "The request is not awaiting parameters."
-            )
+            raise ValueError("The request is not awaiting parameters.")
 
         self._request_manager.add_response(request_id, text)
 
-        # Contextual candidate selection is handled by the next interaction
-        # increment. Until then, do not reinterpret a resource-selection reply
-        # as a set of technical operation parameters.
         if request.resolution_context.requirements:
+            selection = self._interpret_resolution_selection(
+                text, request.resolution_context
+            )
+            if selection is None:
+                return self._to_result(request)
+
+            context = request.resolution_context
+            updated_context = ResolutionContext(
+                requirements=context.requirements,
+                resolved_information=tuple(
+                    item for item in context.resolved_information
+                    if item.requirement_id != selection.requirement_id
+                ),
+                candidates=context.candidates,
+                selections=tuple(
+                    item for item in context.selections
+                    if item.requirement_id != selection.requirement_id
+                ) + (selection,),
+                attempts=context.attempts,
+            )
+            self._request_manager.update_resolution_context(
+                request_id, updated_context
+            )
+
+            try:
+                interpretation = request.interpretation
+                if interpretation is None:
+                    return self._to_result(request)
+                information_outcome = self._resolve_goal_information(
+                    interpretation, request
+                )
+                if information_outcome is None:
+                    return self._to_result(request)
+                outcome, effective_interpretation, resolved_parameters = (
+                    information_outcome
+                )
+                if outcome in ("pending", "rejected"):
+                    return self._to_result(request)
+                resolution = self._catalog_resolver.resolve(
+                    effective_interpretation,
+                    resolved_parameters=resolved_parameters,
+                )
+                self._apply_catalog_resolution(
+                    request_id, effective_interpretation, resolution
+                )
+            except Exception:
+                self._request_manager.transition_request(
+                    request_id, "failed", error_code="internal_error"
+                )
             return self._to_result(request)
 
         combined_text = "\n".join(
             [request.original_text, *request.responses]
         )
-
         try:
             interpretation = self._request_interpreter.interpret(
                 combined_text
             )
-
             if interpretation.operation_id is None:
                 return self._to_result(request)
-
             resolution = self._catalog_resolver.resolve(interpretation)
-
             if resolution.missing_parameters:
                 question = self._build_missing_parameters_question(
                     resolution.missing_parameters
                 )
                 self._request_manager.transition_request(
-                    request_id,
-                    "awaiting_parameters",
+                    request_id, "awaiting_parameters",
                     interpretation=interpretation,
                     missing_parameters=resolution.missing_parameters,
                     question=question,
                 )
-
             elif resolution.resolved:
                 self._request_manager.transition_request(
-                    request_id,
-                    "awaiting_approval",
+                    request_id, "awaiting_approval",
                     interpretation=interpretation,
                     plan=resolution.plan,
-                    missing_parameters=(),
-                    question=None,
+                    missing_parameters=(), question=None,
                 )
-
             else:
                 self._request_manager.transition_request(
-                    request_id,
-                    "rejected",
+                    request_id, "rejected",
                     interpretation=interpretation,
                     error_code=resolution.error_code or "resolution_failed",
                 )
-
         except Exception:
             self._request_manager.transition_request(
-                request_id,
-                "failed",
-                error_code="internal_error",
+                request_id, "failed", error_code="internal_error"
+            )
+        return self._to_result(request)
+
+    @staticmethod
+    def _normalize_selection_text(text: str) -> str:
+        normalized = unicodedata.normalize("NFKD", text.casefold())
+        return "".join(
+            char for char in normalized
+            if not unicodedata.combining(char)
+        )
+
+    def _interpret_resolution_selection(
+        self,
+        text: str,
+        context: ResolutionContext,
+    ) -> ResolutionSelection | None:
+        """Match a reply to one candidate already present in request context."""
+        normalized = self._normalize_selection_text(text)
+        candidates_by_requirement = {}
+        for candidate in context.candidates:
+            candidates_by_requirement.setdefault(
+                candidate.requirement_id, []
+            ).append(candidate)
+
+        ordinal_values = {
+            "primer": 1, "primero": 1, "primera": 1,
+            "segundo": 2, "segunda": 2,
+            "tercer": 3, "tercero": 3, "tercera": 3,
+            "cuarto": 4, "cuarta": 4,
+            "quinto": 5, "quinta": 5,
+            "1": 1, "2": 2, "3": 3, "4": 4, "5": 5,
+        }
+        ordinal_match = re.search(
+            r"\b(primer[oa]?|segund[oa]|tercer[oa]?|cuart[oa]|quint[oa]|[1-5])\b",
+            normalized,
+        )
+        if ordinal_match:
+            groups = [
+                (requirement_id, values)
+                for requirement_id, values in candidates_by_requirement.items()
+                if values
+            ]
+            if len(groups) != 1:
+                return None
+            requirement_id, candidates = groups[0]
+            index = ordinal_values[ordinal_match.group(1)]
+            if index > len(candidates):
+                return None
+            candidate = candidates[index - 1]
+            return ResolutionSelection(
+                requirement_id, candidate.resource_reference
             )
 
-        return self._to_result(request)
+        matches = []
+        for requirement_id, candidates in candidates_by_requirement.items():
+            for candidate in candidates:
+                description = self._normalize_selection_text(
+                    candidate.description
+                )
+                if description and description in normalized:
+                    matches.append((requirement_id, candidate))
+        if len(matches) != 1:
+            return None
+        requirement_id, candidate = matches[0]
+        return ResolutionSelection(
+            requirement_id, candidate.resource_reference
+        )
+
+    def _apply_catalog_resolution(
+        self,
+        request_id: str,
+        interpretation: RequestInterpretation,
+        resolution,
+    ) -> None:
+        if resolution.missing_parameters:
+            self._request_manager.transition_request(
+                request_id, "awaiting_parameters",
+                interpretation=interpretation,
+                missing_parameters=resolution.missing_parameters,
+                question=self._build_missing_parameters_question(
+                    resolution.missing_parameters
+                ),
+            )
+        elif resolution.resolved:
+            self._request_manager.transition_request(
+                request_id, "awaiting_approval",
+                interpretation=interpretation,
+                plan=resolution.plan,
+                missing_parameters=(), question=None,
+            )
+        else:
+            self._request_manager.transition_request(
+                request_id, "rejected",
+                interpretation=interpretation,
+                error_code=resolution.error_code or "resolution_failed",
+            )
 
     def approve_request(self, request_id: str) -> InteractionResult:
         """Register explicit approval without starting execution."""
