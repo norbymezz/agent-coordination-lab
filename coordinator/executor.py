@@ -168,7 +168,9 @@ class Executor:
                     operation.parameters, execution_context.operation_results,
                 )
             except (TypeError, ValueError):
-                terminal_status = "validation_failed"
+                # The plan passed static validation; a reference that cannot
+                # be resolved now is a runtime dependency failure.
+                terminal_status = "execution_failed"
                 break
             resolved_operation = replace(
                 operation, parameters=resolved_parameters,
