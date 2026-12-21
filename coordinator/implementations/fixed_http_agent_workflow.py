@@ -1,11 +1,12 @@
-"""Invoker for the first create_slide_from_text implementation."""
+"""HTTP-backed invokers for the extraction and slide-creation operations."""
 
 from __future__ import annotations
 
 import math
 import time
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from coordinator.adapters.http import HttpAgentAdapter
 from coordinator.invocation import InvocationRequest, InvocationResponse
@@ -16,7 +17,7 @@ from coordinator.implementations.registry import (
 
 
 class FixedHttpAgentWorkflowInvoker:
-    """Extract slide content and create a slide; verification remains separate."""
+    """Dispatch one catalog operation to its corresponding specialized agent."""
 
     def __init__(self, adapter: HttpAgentAdapter | None = None) -> None:
         self._adapter = adapter or HttpAgentAdapter()
@@ -33,53 +34,71 @@ class FixedHttpAgentWorkflowInvoker:
             or timeout_seconds <= 0
         ):
             raise ValueError("timeout_seconds must be a positive finite number.")
-        if request.operation_id != "create_slide_from_text":
-            raise ValueError("Unsupported operation for fixed_http_agent_workflow.")
 
+        deadline = time.monotonic() + float(timeout_seconds)
+        if request.operation_id == "extract_slide_content":
+            return self._extract(request, deadline)
+        if request.operation_id == "create_slide_from_text":
+            return self._create(request, deadline)
+        raise ValueError("Unsupported operation for fixed_http_agent_workflow.")
+
+    def _extract(self, request: InvocationRequest, deadline: float) -> InvocationResponse:
         input_path = request.parameters.get("input_path")
-        output_path = request.parameters.get("output_path")
         if not isinstance(input_path, str) or not input_path.strip():
             raise ValueError("input_path must be a non-empty string.")
-        if not isinstance(output_path, str) or not output_path.strip():
-            raise ValueError("output_path must be a non-empty string.")
-
         content_url = self._required_url(
             request.implementation_config, "content_agent_url"
         )
-        powerpoint_url = self._required_url(
-            request.implementation_config, "powerpoint_agent_url"
-        )
         source = str(Path(input_path).expanduser().resolve())
-        target = str(Path(output_path).expanduser().resolve())
-
-        deadline = time.monotonic() + float(timeout_seconds)
         content = self._adapter.extract_content(
             content_url, source, self._remaining(deadline)
         )
         self._validate_content(content)
+        return InvocationResponse(
+            status="succeeded",
+            data={"content": content, "input_path": source},
+            evidence=("content_agent_returned_structured_content",),
+        )
+
+    def _create(self, request: InvocationRequest, deadline: float) -> InvocationResponse:
+        content = request.parameters.get("content")
+        output_path = request.parameters.get("output_path")
+        if not isinstance(content, Mapping):
+            raise ValueError("content must be a structured mapping.")
+        if not isinstance(output_path, str) or not output_path.strip():
+            raise ValueError("output_path must be a non-empty string.")
+        normalized_content = dict(content)
+        self._validate_content(normalized_content)
+        powerpoint_url = self._required_url(
+            request.implementation_config, "powerpoint_agent_url"
+        )
+        target = str(Path(output_path).expanduser().resolve())
         slide = self._adapter.create_slide(
-            powerpoint_url, content, target, self._remaining(deadline)
+            powerpoint_url, normalized_content, target, self._remaining(deadline)
         )
         if slide.get("status") == "error":
             return InvocationResponse(
                 status="failed",
-                data={"content": content, "powerpoint": slide, "output_path": target},
-                evidence=("content_agent_returned_structured_content",),
+                data={
+                    "content": normalized_content,
+                    "powerpoint": slide,
+                    "output_path": target,
+                },
+                evidence=("verified_content_received_by_powerpoint_operation",),
                 error={"code": "powerpoint_agent_reported_failure"},
             )
         if slide.get("status") != "success":
             raise ValueError("PowerPoint Agent returned an invalid slide result.")
-
         return InvocationResponse(
             status="succeeded",
             data={
-                "content": content,
+                "content": normalized_content,
                 "powerpoint": slide,
                 "output_path": target,
                 "output_size_bytes": Path(target).stat().st_size,
             },
             evidence=(
-                "content_agent_returned_structured_content",
+                "verified_content_received_by_powerpoint_operation",
                 "powerpoint_agent_reported_slide_creation",
             ),
         )
@@ -99,7 +118,7 @@ class FixedHttpAgentWorkflowInvoker:
         return remaining
 
     @staticmethod
-    def _validate_content(content: dict[str, Any]) -> None:
+    def _validate_content(content: Mapping[str, Any]) -> None:
         title = content.get("title")
         summary = content.get("summary")
         points = content.get("key_points")
@@ -115,9 +134,8 @@ class FixedHttpAgentWorkflowInvoker:
             raise ValueError("Content Agent returned no slide body content.")
 
 
-
 class FixedHttpAgentWorkflowAvailabilityProbe:
-    """Check both agents required by slide creation; verification is separate."""
+    """Check health of both agent services used by the composed workflow."""
 
     def __init__(self, adapter: HttpAgentAdapter | None = None) -> None:
         self._adapter = adapter or HttpAgentAdapter()
@@ -183,7 +201,7 @@ def build_fixed_http_agent_workflow_definition(
     priority: int,
     adapter: HttpAgentAdapter | None = None,
 ) -> ImplementationDefinition:
-    """Build the registered definition for the initial two-agent slide workflow."""
+    """Build the shared invoker for content extraction and slide creation."""
     shared_adapter = adapter or HttpAgentAdapter()
     configuration = {
         "content_agent_url": ConfigFieldDefinition("string", required=True),
