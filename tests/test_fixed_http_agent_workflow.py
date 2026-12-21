@@ -68,6 +68,28 @@ class FixedHttpAgentWorkflowInvokerTests(unittest.TestCase):
         self.assertEqual(self.adapter.create_slide.call_args.args[1], CONTENT)
         self.adapter.verify_artifact.assert_not_called()
 
+    def test_creation_normalizes_immutable_referenced_key_points(self):
+        content = {
+            "title": "Title",
+            "summary": "Summary",
+            "key_points": ("Point one", "Point two"),
+        }
+        request = InvocationRequest(
+            "create_slide_from_text",
+            "create",
+            {"content": content, "output_path": "output/result.pptx"},
+            self.configuration,
+        )
+        with patch(
+            "coordinator.implementations.fixed_http_agent_workflow.Path.stat",
+            return_value=Mock(st_size=123),
+        ):
+            response = self.invoker(request, 10)
+
+        self.assertEqual(response.status, "succeeded")
+        sent_content = self.adapter.create_slide.call_args.args[1]
+        self.assertEqual(sent_content["key_points"], ["Point one", "Point two"])
+
     def test_rejects_another_operation(self):
         request = InvocationRequest(
             "other", "step-1", {}, self.configuration,
