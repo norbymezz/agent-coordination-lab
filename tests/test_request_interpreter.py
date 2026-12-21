@@ -13,13 +13,13 @@ class RequestInterpreterTests(unittest.TestCase):
         result = self.interpreter.interpret(
             "Crear una diapositiva de PowerPoint desde un archivo de texto"
         )
-        self.assertEqual(result.operation_id, "create_slide_from_text")
+        self.assertEqual(result.operation_id, "create_powerpoint_from_text_file")
 
     def test_recognizes_accented_and_case_variants(self):
         result = self.interpreter.interpret(
             "GENERAR una DIAPOSITIVA de PowerPoint desde un archivo de texto"
         )
-        self.assertEqual(result.operation_id, "create_slide_from_text")
+        self.assertEqual(result.operation_id, "create_powerpoint_from_text_file")
 
     def test_extracts_explicit_path_parameters(self):
         result = self.interpreter.interpret(
@@ -83,7 +83,7 @@ class RequestInterpreterTests(unittest.TestCase):
 
         self.assertEqual(
             result.operation_id,
-            "create_slide_from_text",
+            "create_powerpoint_from_text_file",
         )
         self.assertEqual(result.parameters["input_path"], "source.txt")
         self.assertEqual(result.parameters["output_path"], "result.pptx")
