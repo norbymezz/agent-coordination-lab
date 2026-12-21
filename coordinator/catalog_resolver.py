@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
+from typing import Any, Mapping
 
 from coordinator.catalog import (
     OperationDefinition,
@@ -37,6 +38,8 @@ class CatalogResolver:
     def resolve(
         self,
         interpretation: RequestInterpretation,
+        *,
+        resolved_parameters: Mapping[tuple[str, str], Any] | None = None,
     ) -> CatalogResolution:
         if not isinstance(interpretation, RequestInterpretation):
             raise TypeError("interpretation must be a RequestInterpretation.")
@@ -48,6 +51,34 @@ class CatalogResolver:
             )
 
         supplied = dict(interpretation.parameters)
+        bound_parameters = dict(resolved_parameters or {})
+
+        if goal_id == POWERPOINT_FROM_TEXT_GOAL:
+            operation_parameters = {
+                "extract_slide_content": {"input_path"},
+                "create_slide_from_text": {"output_path"},
+            }
+        else:
+            definition = get_operation_definition(goal_id)
+            operation_parameters = {
+                goal_id: (
+                    {parameter.name for parameter in definition.parameters}
+                    if definition is not None
+                    else set()
+                )
+            }
+
+        for target, value in bound_parameters.items():
+            if (
+                not isinstance(target, tuple)
+                or len(target) != 2
+                or target[0] not in operation_parameters
+                or target[1] not in operation_parameters[target[0]]
+            ):
+                return CatalogResolution(
+                    plan=None, validation=None, error_code="unknown_parameter",
+                )
+            supplied.setdefault(target[1], value)
 
         if goal_id == POWERPOINT_FROM_TEXT_GOAL:
             declared = {"input_path", "output_path"}
