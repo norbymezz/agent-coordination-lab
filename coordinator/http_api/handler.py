@@ -148,10 +148,13 @@ class InteractionRequestHandler(BaseHTTPRequestHandler):
             if not self._verify_ownership(request, session_id):
                 return
 
-            result = service.refresh_execution(request_id)
+            service.refresh_execution(request_id)
             request = service.get_request(request_id)
+            snapshot = service.get_execution_snapshot(request_id)
+            payload = self._request_dto(request)
+            payload["execution"] = self._execution_snapshot_dto(snapshot)
 
-            self._send_json(200, self._request_dto(request))
+            self._send_json(200, payload)
             return
 
         # GET /v1/sessions/{session_id}/consents
@@ -677,6 +680,62 @@ class InteractionRequestHandler(BaseHTTPRequestHandler):
         if value is None or isinstance(value, (str, int, float, bool)):
             return value
         return str(value)
+
+    def _execution_snapshot_dto(self, snapshot: Any) -> dict[str, Any]:
+        record = snapshot.execution
+        return {
+            "run_id": snapshot.run_id,
+            "lifecycle": snapshot.lifecycle,
+            "result": snapshot.result,
+            "failure_code": snapshot.failure_code,
+            "created_at": self._datetime(snapshot.created_at),
+            "start_requested_at": (
+                self._datetime(snapshot.start_requested_at)
+                if snapshot.start_requested_at is not None else None
+            ),
+            "started_at": (
+                self._datetime(snapshot.started_at)
+                if snapshot.started_at is not None else None
+            ),
+            "finished_at": (
+                self._datetime(snapshot.finished_at)
+                if snapshot.finished_at is not None else None
+            ),
+            "record": None if record is None else {
+                "status": record.status,
+                "operation_results": [
+                    {
+                        "plan_operation_id": item.plan_operation_id,
+                        "execution_status": item.execution_status,
+                        "data": self._json_compatible(item.data),
+                        "evidence": self._json_compatible(item.evidence),
+                        "error": item.error,
+                    }
+                    for item in record.operation_results
+                ],
+                "verification_results": [
+                    {
+                        "plan_operation_id": item.plan_operation_id,
+                        "status": item.status,
+                        "evidence": list(item.evidence),
+                        "errors": list(item.errors),
+                    }
+                    for item in record.verification_results
+                ],
+                "events": [
+                    {
+                        "sequence": item.sequence,
+                        "timestamp": self._datetime(item.timestamp),
+                        "event_type": item.event_type,
+                        "plan_operation_id": item.plan_operation_id,
+                        "operation_id": item.operation_id,
+                        "implementation_id": item.implementation_id,
+                        "data": self._json_compatible(item.data),
+                    }
+                    for item in record.events
+                ],
+            },
+        }
 
     def _plan_dto(self, plan: Any) -> dict[str, Any] | None:
         if plan is None:
