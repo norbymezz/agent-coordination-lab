@@ -34,18 +34,18 @@ class RequestInterpreter:
     OPERATION_ID = "create_powerpoint_from_text_file"
 
     _PARAMETER_PATTERN = re.compile(
-        r'\\b(input_path|output_path)\\s*=\\s*(?:"([^"]+)"|\'([^\']+)\'|([^\s]+))',
+        r'\b(input_path|output_path)\s*=\s*(?:"([^"]+)"|\'([^\']+)\'|([^\s]+))',
         re.IGNORECASE,
     )
     # Accept both labelled destinations and ordinary spoken instructions such
     # as "Guarda el archivo en D:/.../salida.pptx". The path is captured only
     # when it is a Windows drive path ending in .pptx.
     _NATURAL_OUTPUT_PATH_PATTERN = re.compile(
-        r"(?:\\b(?:archivo|ruta)\\s+de\\s+salida\\b.*?"
-        r"|\\b(?:guarda|guardar|guardá|guarde)\\s+"
-        r"(?:el\\s+)?(?:archivo\\s+)?(?:en\\s+)?(?:la\\s+)?(?:carpeta\\s+)?)"
-        r"([A-Za-z]:[\\\\/]"
-        r"(?:(?!\\b(?:archivo|ruta)\\s+de\\s+salida\\b).)*?\\.pptx)\\b",
+        r"(?:\b(?:archivo|ruta)\s+de\s+salida\b.*?"
+        r"|\b(?:guarda|guardar|guardá|guarde)\s+"
+        r"(?:el\s+)?(?:archivo\s+)?(?:en\s+)?(?:la\s+)?(?:carpeta\s+)?)"
+        r"([A-Za-z]:[\\/]"
+        r"(?:(?!\b(?:archivo|ruta)\s+de\s+salida\b).)*?\.pptx)\b",
         re.IGNORECASE | re.DOTALL,
     )
 
@@ -91,7 +91,7 @@ class RequestInterpreter:
     @staticmethod
     def _contains_term(text: str, terms: tuple[str, ...]) -> bool:
         return any(
-            re.search(rf"\\b{re.escape(term)}\\b", text)
+            re.search(rf"\b{re.escape(term)}\b", text)
             for term in terms
         )
 
