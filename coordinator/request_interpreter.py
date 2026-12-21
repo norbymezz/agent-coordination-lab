@@ -38,6 +38,14 @@ class RequestInterpreter:
         r'\b(input_path|output_path)\s*=\s*(?:"([^"]+)"|\'([^\']+)\'|([^\s]+))',
         re.IGNORECASE,
     )
+    # A pending output path may be supplied as natural speech rather than
+    # the internal output_path=... syntax. Capture a Windows drive path
+    # through its .pptx extension, including directory names with spaces.
+    _NATURAL_OUTPUT_PATH_PATTERN = re.compile(
+        r"\b(?:archivo|ruta)\s+de\s+salida\b"
+        r".*?([A-Za-z]:[\\/].*?\.pptx)\b",
+        re.IGNORECASE | re.DOTALL,
+    )
 
     _SLIDE_TERMS = (
         "diapositiva",
@@ -123,6 +131,17 @@ class RequestInterpreter:
                 if group is not None
             )
             parameters[name] = value
+
+        # Prefer explicit machine-style parameters. Otherwise accept a
+        # clearly labelled natural-language output destination.
+        if "output_path" not in parameters:
+            natural_paths = list(
+                self._NATURAL_OUTPUT_PATH_PATTERN.finditer(request)
+            )
+            if natural_paths:
+                parameters["output_path"] = natural_paths[-1].group(1).rstrip(
+                    ".,;:!?)\\"'"
+                )
 
         return RequestInterpretation(
             operation_id=self.OPERATION_ID,
