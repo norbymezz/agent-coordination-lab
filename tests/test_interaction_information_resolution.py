@@ -48,7 +48,7 @@ class InteractionInformationResolutionTests(unittest.TestCase):
             parameter_bindings=(
                 GoalParameterBinding(
                     requirement_id="source-file",
-                    operation_id="read-source",
+                    operation_id="extract_slide_content",
                     parameter_name="input_path",
                 ),
             ),
