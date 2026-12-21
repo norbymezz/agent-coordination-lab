@@ -201,12 +201,15 @@ class WindowsConditionCheckersTests(unittest.TestCase):
         self.definition = get_operation_definition("create_slide_from_text")
 
     def test_builds_all_catalog_condition_checkers(self):
+        from coordinator.catalog import OPERATION_CATALOG
+
         expected = {
             condition.condition_id
+            for definition in OPERATION_CATALOG.values()
             for group in (
-                self.definition.preconditions.environment,
-                self.definition.preconditions.resources,
-                self.definition.preconditions.application,
+                definition.preconditions.environment,
+                definition.preconditions.resources,
+                definition.preconditions.application,
             )
             for condition in group
         }
@@ -422,6 +425,44 @@ class HttpVerificationProviderTests(unittest.TestCase):
                 )
             )
         )
+
+
+class ExtractionVerificationTests(unittest.TestCase):
+    def test_extraction_result_schema_is_verified_without_powerpoint_agent(self):
+        from coordinator.catalog import get_operation_definition
+
+        adapter = FakeVerificationAdapter()
+        provider = HttpVerificationProvider("http://localhost:8767", adapter)
+        definition = get_operation_definition("extract_slide_content")
+        content = {
+            "title": "Title",
+            "summary": "Summary",
+            "key_points": ("Point one",),
+        }
+        request = VerificationRequest(
+            plan_operation_id="read-source",
+            operation_id="extract_slide_content",
+            resolved_parameters={"input_path": "source.txt"},
+            verification=definition.verification,
+            effects=VerificationEffectsView(),
+            operation_result=OperationResult(
+                plan_operation_id="read-source",
+                execution_status="succeeded",
+                data={"content": content, "input_path": "source.txt"},
+            ),
+            context=VerificationContextView(
+                observations={}, evidence_sources={},
+            ),
+            control_view_provider=Control(),
+        )
+
+        result = provider.verify(request, 2.0)
+
+        self.assertEqual(
+            [(item.criterion_id, item.status) for item in result.observations],
+            [("content_schema_valid", "satisfied")],
+        )
+        self.assertEqual(adapter.calls, [])
 
 
 if __name__ == "__main__":
