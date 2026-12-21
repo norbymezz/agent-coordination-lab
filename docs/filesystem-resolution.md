@@ -11,7 +11,7 @@ La capacidad es de solo lectura. No crea, modifica, mueve ni elimina archivos.
 La búsqueda se limita a los directorios configurados explícitamente. El servidor HTTP recibe esa configuración mediante la variable de entorno:
 
 ```powershell
-$env:FILESYSTEM_ALLOWED_ROOTS = "D:\\Proyectos;D:\\Documentos"
+$env:FILESYSTEM_ALLOWED_ROOTS = "D:\Proyectos;D:\Documentos"
 python run_http_server.py
 ```
 
