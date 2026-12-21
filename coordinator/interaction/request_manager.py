@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from uuid import uuid4
 
+from coordinator.information_resolution import ResolutionContext
 from coordinator.interaction.models import (
     ACTIVE_REQUEST_STATUSES,
     TERMINAL_REQUEST_STATUSES,
@@ -133,6 +134,7 @@ class RequestManager:
         interpretation: object = _UNSET,
         plan: object = _UNSET,
         missing_parameters: object = _UNSET,
+        resolution_context: object = _UNSET,
         question: object = _UNSET,
         run_id: object = _UNSET,
         error_code: object = _UNSET,
@@ -147,6 +149,14 @@ class RequestManager:
             )
 
         # Validate all supplied values before mutating the request.
+        validated_resolution_context = _UNSET
+        if resolution_context is not _UNSET:
+            if not isinstance(resolution_context, ResolutionContext):
+                raise TypeError(
+                    "resolution_context must be a ResolutionContext."
+                )
+            validated_resolution_context = resolution_context
+
         validated_missing_parameters = _UNSET
         if missing_parameters is not _UNSET:
             validated_missing_parameters = tuple(missing_parameters)
@@ -179,6 +189,9 @@ class RequestManager:
                 )
 
         # Apply changes only after every validation has succeeded.
+        if validated_resolution_context is not _UNSET:
+            request.resolution_context = validated_resolution_context
+
         if validated_missing_parameters is not _UNSET:
             request.missing_parameters = validated_missing_parameters
 
