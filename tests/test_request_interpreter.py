@@ -36,6 +36,18 @@ class RequestInterpreterTests(unittest.TestCase):
             "C:\\docs\\result.pptx",
         )
 
+    def test_extracts_natural_language_windows_output_path(self):
+        result = self.interpreter.interpret(
+            "Crear una diapositiva de PowerPoint a partir de un archivo de texto. "
+            "El archivo de salida debería ser "
+            "D:/Control por voz-prueba/salida/ventas.pptx"
+        )
+
+        self.assertEqual(
+            result.parameters["output_path"],
+            "D:/Control por voz-prueba/salida/ventas.pptx",
+        )
+
     def test_does_not_infer_unsupported_operations(self):
         result = self.interpreter.interpret(
             "Abrir Word y escribir un documento"
