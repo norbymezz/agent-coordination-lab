@@ -1,4 +1,3 @@
-
 import unittest
 
 from coordinator.request_interpreter import RequestInterpreter
@@ -48,6 +47,33 @@ class RequestInterpreterTests(unittest.TestCase):
             "D:/Control por voz-prueba/salida/ventas.pptx",
         )
 
+    def test_extracts_output_path_from_spoken_save_instruction(self):
+        requests_and_expected = (
+            (
+                "Crear una diapositiva de PowerPoint a partir de un archivo de texto. "
+                "Guarda el archivo en D:/control por voz-prueba/salida/ventas.pptx",
+                "D:/control por voz-prueba/salida/ventas.pptx",
+            ),
+            (
+                "Crear una diapositiva de PowerPoint a partir de un archivo de texto. "
+                "Guarda el archivo en la carpeta D:/control por voz-prueba/salida/ventas.pptx",
+                "D:/control por voz-prueba/salida/ventas.pptx",
+            ),
+            (
+                r"Crear una diapositiva de PowerPoint a partir de un archivo de texto. "
+                r"bar Guarda el archivo en D:\Control por voz-prueba\Ventas.pptx",
+                r"D:\Control por voz-prueba\Ventas.pptx",
+            ),
+        )
+
+        for request, expected_path in requests_and_expected:
+            with self.subTest(request=request):
+                result = self.interpreter.interpret(request)
+                self.assertEqual(
+                    result.parameters["output_path"],
+                    expected_path,
+                )
+
     def test_does_not_infer_unsupported_operations(self):
         result = self.interpreter.interpret(
             "Abrir Word y escribir un documento"
@@ -91,7 +117,7 @@ class RequestInterpreterTests(unittest.TestCase):
             "input_path='source.txt' output_path='result.pptx'"
         )
 
-        result = RequestInterpreter().interpret(request)
+        result = self.interpreter.interpret(request)
 
         self.assertEqual(
             result.operation_id,
