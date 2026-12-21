@@ -272,6 +272,30 @@ class ApplicationInteractionServiceTests(unittest.TestCase):
             "Crear una diapositiva de PowerPoint a partir de un archivo de texto.",
         )
 
+    def test_natural_language_output_path_completes_request(self) -> None:
+        initial = self.service.submit_request(
+            self.session.session_id,
+            "Crear una diapositiva de PowerPoint a partir de un archivo de texto.",
+        )
+
+        self.service.respond_to_request(
+            initial.request_id,
+            'input_path="C:\\\\docs\\\\source.txt"',
+        )
+        result = self.service.respond_to_request(
+            initial.request_id,
+            "El archivo de salida debería ser "
+            "D:/Control por voz-prueba/salida/ventas.pptx",
+        )
+
+        self.assertEqual(result.status, "awaiting_approval")
+        self.assertEqual(result.missing_parameters, ())
+        self.assertIsNotNone(result.plan)
+        self.assertEqual(
+            result.plan.operations[1].parameters["output_path"],
+            "D:/Control por voz-prueba/salida/ventas.pptx",
+        )
+
     def test_irrelevant_response_preserves_pending_request(self) -> None:
         initial = self.service.submit_request(
             self.session.session_id,
