@@ -24,6 +24,7 @@ from coordinator.information_resolution import (
     ResolutionContext,
     ResolutionResult,
     ResolutionSelection,
+    ResolvedInformation,
 )
 from coordinator.interaction.plan_approval import (
     PlanApprovalManager,
@@ -734,8 +735,17 @@ class ApplicationInteractionService:
         goal = self._goal_definitions[interpretation.operation_id]
         context = request.resolution_context
         if not context.requirements:
+            explicitly_supplied = tuple(
+                ResolvedInformation(
+                    requirement_id=binding.requirement_id,
+                    value=interpretation.parameters[binding.parameter_name],
+                )
+                for binding in goal.parameter_bindings
+                if binding.parameter_name in interpretation.parameters
+            )
             context = ResolutionContext(
                 requirements=goal.information_requirements,
+                resolved_information=explicitly_supplied,
             )
 
         result = self._information_resolver.resolve(
