@@ -16,6 +16,12 @@ from coordinator.interaction.models import (
     RequestStatus,
     Session,
 )
+from coordinator.information_resolution import (
+    GoalDefinition,
+    InformationResolver,
+    ResolutionContext,
+    ResolutionResult,
+)
 from coordinator.interaction.plan_approval import (
     PlanApprovalManager,
     PlanApprovalMismatchError,
@@ -56,6 +62,8 @@ class ApplicationInteractionService:
         context_factory: ContextFactory | None = None,
         run_ownership: RunOwnershipRegistry | None = None,
         execution_timeout_seconds: float = 120.0,
+        goal_definitions: dict[str, GoalDefinition] | None = None,
+        information_resolver: InformationResolver | None = None,
     ) -> None:
         if not isinstance(request_manager, RequestManager):
             raise TypeError("request_manager must be a RequestManager.")
@@ -77,6 +85,25 @@ class ApplicationInteractionService:
         self._request_manager = request_manager
         self._request_interpreter = request_interpreter
         self._catalog_resolver = catalog_resolver
+        if (goal_definitions is None) != (information_resolver is None):
+            raise ValueError(
+                "goal_definitions and information_resolver must be provided together."
+            )
+        self._goal_definitions = dict(goal_definitions or {})
+        if not all(
+            isinstance(key, str)
+            and isinstance(value, GoalDefinition)
+            and key == value.goal_id
+            for key, value in self._goal_definitions.items()
+        ):
+            raise TypeError(
+                "goal_definitions must map goal identifiers to matching GoalDefinition values."
+            )
+        if information_resolver is not None and not isinstance(
+            information_resolver, InformationResolver
+        ):
+            raise TypeError("information_resolver must be an InformationResolver.")
+        self._information_resolver = information_resolver
         self._plan_approval_manager = (
             plan_approval_manager or PlanApprovalManager()
         )
@@ -119,6 +146,17 @@ class ApplicationInteractionService:
 
         try:
             interpretation = self._request_interpreter.interpret(text)
+            information_outcome = self._resolve_goal_information(
+                interpretation,
+                request,
+            )
+            if information_outcome is not None:
+                if information_outcome[0] == "pending":
+                    return self._to_result(request)
+                if information_outcome[0] == "rejected":
+                    return self._to_result(request)
+                interpretation = information_outcome[1]
+
             resolution = self._catalog_resolver.resolve(interpretation)
 
             if resolution.missing_parameters:
@@ -534,6 +572,109 @@ class ApplicationInteractionService:
             )
 
         return self._to_result(request)
+
+    def _resolve_goal_information(
+        self,
+        interpretation: RequestInterpretation,
+        request: InteractionRequest,
+    ) -> tuple[str, RequestInterpretation | None] | None:
+        """Resolve declared goal information before catalog plan construction.
+
+        Returns None for legacy goals, ("pending", None) when user input is
+        required, ("rejected", None) for an unavailable requirement, or
+        ("resolved", effective_interpretation) when all required information
+        has been bound to operation parameters.
+        """
+        if (
+            self._information_resolver is None
+            or interpretation.operation_id not in self._goal_definitions
+        ):
+            return None
+
+        goal = self._goal_definitions[interpretation.operation_id]
+        context = request.resolution_context
+        if not context.requirements:
+            context = ResolutionContext(
+                requirements=goal.information_requirements,
+            )
+
+        result = self._information_resolver.resolve(
+            goal.information_requirements,
+            context,
+        )
+        if not isinstance(result, ResolutionResult):
+            raise TypeError(
+                "information_resolver must return a ResolutionResult."
+            )
+
+        self._request_manager.transition_request(
+            request.request_id,
+            request.status,
+            resolution_context=result.context,
+        )
+
+        if result.status in ("ambiguous", "needs_user_input"):
+            question = result.question or result.message or (
+                "Necesito que aclares la información solicitada."
+            )
+            self._request_manager.transition_request(
+                request.request_id,
+                "awaiting_parameters",
+                interpretation=interpretation,
+                missing_parameters=(),
+                question=question,
+                resolution_context=result.context,
+            )
+            return ("pending", None)
+
+        if result.status == "unavailable":
+            self._request_manager.transition_request(
+                request.request_id,
+                "rejected",
+                interpretation=interpretation,
+                resolution_context=result.context,
+                error_code="information_unavailable",
+            )
+            return ("rejected", None)
+
+        resolved_by_id = {
+            item.requirement_id: item
+            for item in result.context.resolved_information
+        }
+        missing = tuple(
+            requirement.requirement_id
+            for requirement in goal.information_requirements
+            if requirement.required
+            and requirement.requirement_id not in resolved_by_id
+        )
+        if missing:
+            self._request_manager.transition_request(
+                request.request_id,
+                "awaiting_parameters",
+                interpretation=interpretation,
+                missing_parameters=(),
+                question=(
+                    "No pude resolver toda la información necesaria: "
+                    + ", ".join(missing)
+                ),
+                resolution_context=result.context,
+            )
+            return ("pending", None)
+
+        parameters = dict(interpretation.parameters)
+        for binding in goal.parameter_bindings:
+            information = resolved_by_id.get(binding.requirement_id)
+            if information is None:
+                continue
+            parameters.setdefault(binding.parameter_name, information.value)
+
+        return (
+            "resolved",
+            RequestInterpretation(
+                operation_id=interpretation.operation_id,
+                parameters=parameters,
+            ),
+        )
 
     def _cancel_if_execution_not_started(self, run_id: str) -> None:
         """Cancel only when the Coordinator confirms the run is still created."""
