@@ -139,18 +139,20 @@ class ApplicationInteractionServiceTests(unittest.TestCase):
         self.assertEqual(result.missing_parameters, ())
         self.assertIsNone(result.error_code)
 
-        self.assertEqual(len(result.plan.operations), 1)
-        operation = result.plan.operations[0]
+        self.assertEqual(len(result.plan.operations), 2)
+        extraction, creation = result.plan.operations
+        self.assertEqual(extraction.operation, "extract_slide_content")
         self.assertEqual(
-            operation.operation,
-            "create_slide_from_text",
-        )
-        self.assertEqual(
-            operation.parameters["input_path"],
+            extraction.parameters["input_path"],
             "C:\\docs\\source.txt",
         )
+        self.assertEqual(creation.operation, "create_slide_from_text")
         self.assertEqual(
-            operation.parameters["output_path"],
+            creation.parameters["content"],
+            {"$ref": "read-source.content"},
+        )
+        self.assertEqual(
+            creation.parameters["output_path"],
             "C:\\docs\\result.pptx",
         )
         self.assertEqual(
@@ -703,10 +705,9 @@ class ApplicationInteractionServiceTests(unittest.TestCase):
 
         definitions = self.service.describe_plan(result.plan)
 
-        self.assertEqual(len(definitions), 1)
         self.assertEqual(
-            definitions[0].operation_id,
-            "create_slide_from_text",
+            [item.operation_id for item in definitions],
+            ["extract_slide_content", "create_slide_from_text"],
         )
 
     def test_describe_plan_returns_none_without_plan(self):
