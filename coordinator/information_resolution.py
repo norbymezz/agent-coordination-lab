@@ -54,12 +54,27 @@ class InformationRequirement:
 
 
 @dataclass(frozen=True)
+class GoalParameterBinding:
+    """Map resolved goal information to one operation parameter."""
+
+    requirement_id: str
+    operation_id: str
+    parameter_name: str
+
+    def __post_init__(self) -> None:
+        _require_non_empty_string(self.requirement_id, "requirement_id")
+        _require_non_empty_string(self.operation_id, "operation_id")
+        _require_non_empty_string(self.parameter_name, "parameter_name")
+
+
+@dataclass(frozen=True)
 class GoalDefinition:
     """Minimal declarative description of a goal and its information needs."""
 
     goal_id: str
     description: str
     information_requirements: tuple[InformationRequirement, ...]
+    parameter_bindings: tuple[GoalParameterBinding, ...] = ()
 
     def __post_init__(self) -> None:
         _require_non_empty_string(self.goal_id, "goal_id")
@@ -72,7 +87,23 @@ class GoalDefinition:
         identifiers = [item.requirement_id for item in requirements]
         if len(identifiers) != len(set(identifiers)):
             raise ValueError("Information requirement identifiers must be unique.")
+
+        bindings = tuple(self.parameter_bindings)
+        if not all(isinstance(item, GoalParameterBinding) for item in bindings):
+            raise TypeError(
+                "parameter_bindings must contain GoalParameterBinding values."
+            )
+        known_requirements = set(identifiers)
+        if any(item.requirement_id not in known_requirements for item in bindings):
+            raise ValueError("A parameter binding refers to an unknown requirement.")
+        targets = [
+            (item.operation_id, item.parameter_name) for item in bindings
+        ]
+        if len(targets) != len(set(targets)):
+            raise ValueError("An operation parameter can have only one binding.")
+
         object.__setattr__(self, "information_requirements", requirements)
+        object.__setattr__(self, "parameter_bindings", bindings)
 
 
 @dataclass(frozen=True)
