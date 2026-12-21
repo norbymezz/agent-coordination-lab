@@ -624,7 +624,10 @@ class ApplicationInteractionService:
             raise ValueError(
                 "Information resolver returned a context for different requirements."
             )
-        request.resolution_context = result.context
+        self._request_manager.update_resolution_context(
+            request.request_id,
+            result.context,
+        )
 
         if result.status in ("ambiguous", "needs_user_input"):
             question = result.question or result.message or (
