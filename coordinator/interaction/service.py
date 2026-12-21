@@ -589,10 +589,8 @@ class ApplicationInteractionService:
     ] | None:
         """Resolve declared goal information before catalog plan construction.
 
-        Returns None for legacy goals, ("pending", None) when user input is
-        required, ("rejected", None) for an unavailable requirement, or
-        ("resolved", effective_interpretation) when all required information
-        has been bound to operation parameters.
+        Returns None for legacy goals, a pending/rejected outcome when
+        resolution cannot continue, or resolved operation-parameter bindings.
         """
         if (
             self._information_resolver is None
@@ -616,6 +614,10 @@ class ApplicationInteractionService:
                 "information_resolver must return a ResolutionResult."
             )
 
+        if result.context.requirements != goal.information_requirements:
+            raise ValueError(
+                "Information resolver returned a context for different requirements."
+            )
         request.resolution_context = result.context
 
         if result.status in ("ambiguous", "needs_user_input"):
@@ -664,7 +666,7 @@ class ApplicationInteractionService:
                 ),
                 resolution_context=result.context,
             )
-            return ("pending", None)
+            return ("pending", None, {})
 
         resolved_parameters = {}
         for binding in goal.parameter_bindings:
