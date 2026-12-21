@@ -61,6 +61,14 @@ class InteractionApplication:
             owner_session_resolver=self.run_ownership.resolve,
         )
 
+        # Validate and prepare filesystem access before starting Coordinator workers.
+        self.filesystem_resource_provider = FileSystemResourceProvider(
+            config.filesystem_allowed_roots
+        )
+        self.information_resolver = FileSystemInformationResolver(
+            self.filesystem_resource_provider
+        )
+
         # One Coordinator instance for the lifetime of this application.
         self.coordinator = build_coordinator(
             config,
@@ -90,13 +98,6 @@ class InteractionApplication:
                 ),
             )
         }
-        self.filesystem_resource_provider = FileSystemResourceProvider(
-            config.filesystem_allowed_roots
-        )
-        self.information_resolver = FileSystemInformationResolver(
-            self.filesystem_resource_provider
-        )
-
         self.interaction_service = ApplicationInteractionService(
             request_manager=self.request_manager,
             request_interpreter=RequestInterpreter(),
