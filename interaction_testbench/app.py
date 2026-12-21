@@ -139,7 +139,7 @@ class InteractionTestbench:
         plan_frame.pack(fill="both", expand=True, pady=(8, 0))
         self.plan_text = self._text_area(plan_frame, height=9)
 
-        evidence_frame = ttk.LabelFrame(right, text="Interpretación y resolución", padding=6)
+        evidence_frame = ttk.LabelFrame(right, text="Interpretación, resolución y ejecución", padding=6)
         evidence_frame.pack(fill="both", expand=True)
         self.evidence_text = self._text_area(evidence_frame, height=13)
 
@@ -366,7 +366,7 @@ class InteractionTestbench:
         )
         if result is None:
             return
-        if result.get("status") == "executing":
+        if result.get("run_id"):
             execution = self._call(
                 "GET ejecución",
                 lambda: self.client.get_execution(self.session_id, self.request_id),
@@ -469,6 +469,7 @@ class InteractionTestbench:
             _pretty({
                 "interpretation": data.get("interpretation"),
                 "resolution_context": data.get("resolution_context"),
+                "execution": data.get("execution"),
                 "responses": data.get("responses", []),
             }),
         )
