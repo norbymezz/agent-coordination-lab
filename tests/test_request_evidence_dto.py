@@ -111,5 +111,60 @@ class RequestEvidenceDtoTests(unittest.TestCase):
         self.assertIsNone(self.handler._interpretation_dto(None))
 
 
+    def test_execution_snapshot_dto_exposes_operation_and_verification_results(self) -> None:
+        from datetime import datetime, timezone
+        from types import SimpleNamespace
+
+        now = datetime.now(timezone.utc)
+        operation_result = SimpleNamespace(
+            plan_operation_id="create-slide",
+            execution_status="succeeded",
+            data={"output_path": "D:/output/result.pptx"},
+            evidence={"artifact_exists": True},
+            error=None,
+        )
+        verification_result = SimpleNamespace(
+            plan_operation_id="create-slide",
+            status="verified",
+            evidence=("The output file exists.",),
+            errors=(),
+        )
+        event = SimpleNamespace(
+            sequence=1,
+            timestamp=now,
+            event_type="operation_result_updated",
+            plan_operation_id="create-slide",
+            operation_id="create_slide_from_text",
+            implementation_id="powerpoint-com",
+            data={"execution_status": "succeeded"},
+        )
+        record = SimpleNamespace(
+            status="success",
+            operation_results=(operation_result,),
+            verification_results=(verification_result,),
+            events=(event,),
+        )
+        snapshot = SimpleNamespace(
+            run_id="run-1",
+            lifecycle="finished",
+            result="succeeded",
+            failure_code=None,
+            created_at=now,
+            start_requested_at=now,
+            started_at=now,
+            finished_at=now,
+            execution=record,
+        )
+
+        result = self.handler._execution_snapshot_dto(snapshot)
+
+        self.assertEqual(result["record"]["operation_results"][0]["data"]["output_path"],
+                         "D:/output/result.pptx")
+        self.assertEqual(result["record"]["verification_results"][0]["status"], "verified")
+        self.assertEqual(result["record"]["events"][0]["event_type"],
+                         "operation_result_updated")
+        json.dumps(result, ensure_ascii=False, allow_nan=False)
+
+
 if __name__ == "__main__":
     unittest.main()
