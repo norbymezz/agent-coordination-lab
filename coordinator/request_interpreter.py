@@ -32,7 +32,7 @@ class RequestInterpretation:
 class RequestInterpreter:
     """Recognize only explicitly supported request patterns."""
 
-    OPERATION_ID = "create_slide_from_text"
+    OPERATION_ID = "create_powerpoint_from_text_file"
 
     _PARAMETER_PATTERN = re.compile(
         r'\b(input_path|output_path)\s*=\s*(?:"([^"]+)"|\'([^\']+)\'|([^\s]+))',
