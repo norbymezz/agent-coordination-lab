@@ -97,10 +97,12 @@ class ConsoleConsentProvider:
         print("CONSENT REQUIRED")
         print(f"Operation: {request.operation_id}")
         print(f"Authorization: {requirement.description}")
-        print(f"Source file to be read: {input_path}")
-        print(f"Destination file to be created: {output_path}")
-        print("Application effect: PowerPoint will open a presentation.")
-        print("The destination file will persist after execution.")
+        if request.operation_id == "extract_slide_content":
+            print(f"Source file to be read: {input_path}")
+        elif request.operation_id == "create_slide_from_text":
+            print(f"Destination file to be created: {output_path}")
+            print("Application effect: PowerPoint will open a presentation.")
+            print("The destination file will persist after execution.")
 
         for effect in (
             *request.effects.state_changes,
@@ -288,6 +290,32 @@ class HttpVerificationProvider:
         request: VerificationRequest,
         timeout_seconds: float,
     ) -> VerificationEvidence:
+        if request.operation_id == "extract_slide_content":
+            content = request.operation_result.data.get("content")
+            valid = (
+                isinstance(content, Mapping)
+                and isinstance(content.get("title"), str)
+                and bool(content.get("title", "").strip())
+                and isinstance(content.get("summary"), str)
+                and isinstance(content.get("key_points"), list)
+                and all(isinstance(item, str) for item in content.get("key_points", []))
+                and (
+                    bool(content.get("summary", "").strip())
+                    or any(item.strip() for item in content.get("key_points", []))
+                )
+            )
+            return VerificationEvidence(
+                observations=tuple(
+                    VerificationObservation(
+                        criterion.criterion_id,
+                        "satisfied" if valid else "not_satisfied",
+                        evidence_refs=("execution_result:content_schema",),
+                    )
+                    for criterion in request.verification.criteria
+                ),
+                diagnostics=("content_result_schema_checked",),
+            )
+
         if request.operation_id != "create_slide_from_text":
             return self._unknown_evidence(
                 request, "verification_operation_not_supported"
