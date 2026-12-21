@@ -33,7 +33,10 @@ completed successfully and its verification status is
 `verified`, the Executor creates a new context containing only the fields
 declared in that operation's result schema. The next operation receives that
 new context. Failed, indeterminate, or unverified outputs are not published
-for reference resolution.
+for reference resolution. If a reference cannot be resolved at runtime (for
+example, because its source operation failed), execution stops with
+`execution_failed`; static plan validation has already completed at that
+point.
 
 The complete invocation result remains available in the `ExecutionRecord`
 for verification and audit. The context's `operation_results` scope is the
