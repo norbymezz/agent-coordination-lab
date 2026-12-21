@@ -43,7 +43,8 @@ class RequestInterpreter:
     # through its .pptx extension, including directory names with spaces.
     _NATURAL_OUTPUT_PATH_PATTERN = re.compile(
         r"\b(?:archivo|ruta)\s+de\s+salida\b"
-        r".*?([A-Za-z]:[\\/].*?\.pptx)\b",
+        r"(?:(?!\b(?:archivo|ruta)\s+de\s+salida\b).)*?"
+        r"([A-Za-z]:[\\/].*?\.pptx)\b",
         re.IGNORECASE | re.DOTALL,
     )
 
