@@ -4,7 +4,16 @@
 import unittest
 from datetime import datetime, timezone
 
-from coordinator.catalog_resolver import CatalogResolver
+from coordinator.catalog_resolver import CatalogResolver, POWERPOINT_FROM_TEXT_GOAL
+from coordinator.information_resolution import (
+    GoalDefinition,
+    GoalParameterBinding,
+    InformationRequirement,
+    InformationResolver,
+    ResolutionContext,
+    ResolutionResult,
+    ResolvedInformation,
+)
 from coordinator.interaction.request_manager import (
     ActiveRequestError,
     RequestManager,
@@ -301,6 +310,73 @@ class ApplicationInteractionServiceTests(unittest.TestCase):
         self.assertEqual(
             result.plan.operations[1].parameters["output_path"],
             "D:\\control por voz-prueba\\salida\\ventas.pptx",
+        )
+
+    def test_spoken_output_path_is_resolved_after_goal_information(self) -> None:
+        requirement = InformationRequirement(
+            requirement_id="source-file",
+            description="archivo de texto de origen",
+            kind="file",
+        )
+        source = ResolvedInformation(
+            requirement_id="source-file",
+            value="C:\\docs\\source.txt",
+        )
+
+        class ExistingSourceResolver(InformationResolver):
+            def resolve(self, requirements, context):
+                return ResolutionResult(
+                    status="resolved",
+                    context=ResolutionContext(
+                        requirements=requirements,
+                        resolved_information=context.resolved_information or (source,),
+                        candidates=context.candidates,
+                        selections=context.selections,
+                        attempts=context.attempts,
+                    ),
+                )
+
+        goal = GoalDefinition(
+            goal_id=POWERPOINT_FROM_TEXT_GOAL,
+            description="Crear una diapositiva a partir de un archivo de texto",
+            information_requirements=(requirement,),
+            parameter_bindings=(
+                GoalParameterBinding(
+                    requirement_id="source-file",
+                    operation_id="extract_slide_content",
+                    parameter_name="input_path",
+                ),
+            ),
+        )
+        service = ApplicationInteractionService(
+            request_manager=self.request_manager,
+            request_interpreter=RequestInterpreter(),
+            catalog_resolver=CatalogResolver(),
+            goal_definitions={POWERPOINT_FROM_TEXT_GOAL: goal},
+            information_resolver=ExistingSourceResolver(),
+        )
+
+        initial = service.submit_request(
+            self.session.session_id,
+            "Crear una diapositiva de PowerPoint a partir de un archivo de texto.",
+        )
+        self.assertEqual(initial.status, "awaiting_parameters")
+        self.assertEqual(initial.missing_parameters, ("output_path",))
+
+        result = service.respond_to_request(
+            initial.request_id,
+            "Guarda el archivo en D:/control por voz-prueba/salida/ventas.pptx",
+        )
+
+        self.assertEqual(result.status, "awaiting_approval")
+        self.assertEqual(result.missing_parameters, ())
+        self.assertEqual(
+            result.plan.operations[0].parameters["input_path"],
+            "C:\\docs\\source.txt",
+        )
+        self.assertEqual(
+            result.plan.operations[1].parameters["output_path"],
+            "D:/control por voz-prueba/salida/ventas.pptx",
         )
 
     def test_irrelevant_response_preserves_pending_request(self) -> None:
