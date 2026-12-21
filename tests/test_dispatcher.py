@@ -17,7 +17,7 @@ from coordinator.runtime_context import build_runtime_context
 
 class DispatcherTests(unittest.TestCase):
     def setUp(self):
-        self.operation = get_operation_definition("create_slide_from_text")
+        self.operation = get_operation_definition("extract_slide_content")
         self.assertIsNotNone(self.operation)
         self.context = build_runtime_context({}, {})
 
