@@ -4,6 +4,7 @@ import unittest
 
 from coordinator.information_resolution import (
     GoalDefinition,
+    GoalParameterBinding,
     InformationRequirement,
     InformationResolver,
     ResolutionAttempt,
@@ -69,6 +70,55 @@ class GoalDefinitionTests(unittest.TestCase):
         requirement = InformationRequirement("source", "Source", "file")
         with self.assertRaises(ValueError):
             GoalDefinition("goal", "Description", (requirement, requirement))
+
+
+    def test_goal_declares_information_to_operation_parameter_bindings(self):
+        source = InformationRequirement("source", "Source file", "file")
+        output = InformationRequirement("output", "Output file", "file")
+        bindings = (
+            GoalParameterBinding("source", "extract_slide_content", "input_path"),
+            GoalParameterBinding("output", "create_slide_from_text", "output_path"),
+        )
+        goal = GoalDefinition(
+            "create_slide",
+            "Create a slide from a source file.",
+            (source, output),
+            parameter_bindings=bindings,
+        )
+
+        self.assertEqual(goal.parameter_bindings, bindings)
+
+    def test_goal_rejects_binding_to_unknown_requirement(self):
+        with self.assertRaises(ValueError):
+            GoalDefinition(
+                "goal",
+                "Description",
+                (InformationRequirement("source", "Source", "file"),),
+                parameter_bindings=(
+                    GoalParameterBinding("missing", "operation", "input"),
+                ),
+            )
+
+    def test_goal_rejects_duplicate_operation_parameter_bindings(self):
+        source = InformationRequirement("source", "Source", "file")
+        with self.assertRaises(ValueError):
+            GoalDefinition(
+                "goal",
+                "Description",
+                (source,),
+                parameter_bindings=(
+                    GoalParameterBinding("source", "operation", "input"),
+                    GoalParameterBinding("source", "operation", "input"),
+                ),
+            )
+
+    def test_goal_normalizes_parameter_bindings_to_tuple(self):
+        source = InformationRequirement("source", "Source", "file")
+        binding = GoalParameterBinding("source", "operation", "input")
+        goal = GoalDefinition(
+            "goal", "Description", (source,), parameter_bindings=[binding]
+        )
+        self.assertEqual(goal.parameter_bindings, (binding,))
 
 
 class ResolutionContextTests(unittest.TestCase):
