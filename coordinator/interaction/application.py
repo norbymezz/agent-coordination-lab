@@ -77,27 +77,35 @@ class InteractionApplication:
 
         self.context_factory = ContextFactory(config)
 
-        # Goal information is declared separately from operation parameters.
-        source_requirement = InformationRequirement(
-            requirement_id="source-file",
-            description="archivo de texto de origen",
-            kind="file",
-            constraints={"extensions": (".txt",)},
-        )
-        self.goal_definitions = {
-            POWERPOINT_FROM_TEXT_GOAL: GoalDefinition(
-                goal_id=POWERPOINT_FROM_TEXT_GOAL,
-                description="Crear una diapositiva a partir de un archivo de texto",
-                information_requirements=(source_requirement,),
-                parameter_bindings=(
-                    GoalParameterBinding(
-                        requirement_id="source-file",
-                        operation_id="extract_slide_content",
-                        parameter_name="input_path",
-                    ),
-                ),
+        # Activate goal-level resource discovery only when roots are explicitly enabled.
+        # With no roots, preserve the existing parameter-resolution interaction flow.
+        self.goal_definitions = None
+        self.information_resolver = None
+        if config.filesystem_allowed_roots:
+            source_requirement = InformationRequirement(
+                requirement_id="source-file",
+                description="archivo de texto de origen",
+                kind="file",
+                constraints={"extensions": (".txt",)},
             )
-        }
+            self.goal_definitions = {
+                POWERPOINT_FROM_TEXT_GOAL: GoalDefinition(
+                    goal_id=POWERPOINT_FROM_TEXT_GOAL,
+                    description="Crear una diapositiva a partir de un archivo de texto",
+                    information_requirements=(source_requirement,),
+                    parameter_bindings=(
+                        GoalParameterBinding(
+                            requirement_id="source-file",
+                            operation_id="extract_slide_content",
+                            parameter_name="input_path",
+                        ),
+                    ),
+                )
+            }
+            self.information_resolver = FileSystemInformationResolver(
+                self.filesystem_resource_provider
+            )
+
         self.interaction_service = ApplicationInteractionService(
             request_manager=self.request_manager,
             request_interpreter=RequestInterpreter(),
