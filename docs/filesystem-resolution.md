@@ -17,7 +17,7 @@ python run_http_server.py
 
 En Windows, los directorios se separan con punto y coma. En otros sistemas se utiliza el separador de rutas propio de la plataforma.
 
-Cada directorio configurado debe existir y ser un directorio cuando se inicia la aplicación. Las subcarpetas que el proceso no pueda recorrer pueden quedar fuera de los resultados. Si la variable está vacía, la búsqueda no recorre el sistema de archivos y no encuentra recursos. No se habilita implícitamente el disco completo ni el directorio personal.
+Cada directorio configurado debe existir y ser un directorio cuando se inicia la aplicación. Las subcarpetas que el proceso no pueda recorrer pueden quedar fuera de los resultados. Si la variable está vacía, la búsqueda no recorre el sistema de archivos y la aplicación no activa el `InformationResolver` de archivos. En ese caso conserva el flujo anterior de solicitud de parámetros, para que el usuario pueda proporcionar explícitamente la ruta. No se habilita implícitamente el disco completo ni el directorio personal.
 
 También se puede proporcionar la configuración directamente al construir `CoordinatorApplicationConfig` mediante `filesystem_allowed_roots`.
 
@@ -59,4 +59,4 @@ La aplicación conecta esta capacidad con el objetivo inicial de creación de di
 
 ## Verificación
 
-Las pruebas automatizadas cubren filtros, aislamiento respecto de directorios no habilitados, resultados únicos y ambiguos, ausencia de resultados y conexión del resolver con la aplicación de interacción. La ejecución de esas pruebas en el entorno Windows del proyecto queda pendiente de validación local.
+Las pruebas automatizadas cubren filtros, aislamiento respecto de directorios no habilitados, resultados únicos y ambiguos, ausencia de resultados, conexión del resolver cuando hay directorios configurados y conservación del flujo anterior cuando no los hay. La ejecución de esas pruebas en el entorno Windows del proyecto queda pendiente de validación local.
