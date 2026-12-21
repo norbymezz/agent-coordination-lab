@@ -12,7 +12,7 @@ from typing import Any, Mapping
 
 @dataclass(frozen=True, slots=True)
 class RequestInterpretation:
-    """Candidate semantic operation and explicitly extracted parameters."""
+    """Candidate goal or operation identifier and explicitly extracted parameters."""
 
     operation_id: str | None
     parameters: Mapping[str, Any] = field(default_factory=dict)
@@ -30,7 +30,7 @@ class RequestInterpretation:
 
 
 class RequestInterpreter:
-    """Recognize only explicitly supported request patterns."""
+    """Recognize only explicitly supported request goals."""
 
     OPERATION_ID = "create_powerpoint_from_text_file"
 
