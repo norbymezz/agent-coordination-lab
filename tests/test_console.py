@@ -144,7 +144,11 @@ class ConsoleApplicationTests(unittest.TestCase):
         parameters = plan.operations[0].parameters
 
         self.assertEqual(parameters["input_path"], "source.txt")
-        self.assertEqual(parameters["output_path"], "result.pptx")
+        self.assertEqual(plan.operations[1].parameters["output_path"], "result.pptx")
+        self.assertEqual(
+            plan.operations[1].parameters["content"],
+            {"$ref": "read-source.content"},
+        )
 
     def test_unrecognized_request_does_not_create_coordinator(self):
         self.inputs = ["Abrir el navegador"]
@@ -275,7 +279,11 @@ class ConsoleApplicationTests(unittest.TestCase):
         parameters = plan.operations[0].parameters
 
         self.assertEqual(parameters["input_path"], "source.txt")
-        self.assertEqual(parameters["output_path"], "result.pptx")
+        self.assertEqual(plan.operations[1].parameters["output_path"], "result.pptx")
+        self.assertEqual(
+            plan.operations[1].parameters["content"],
+            {"$ref": "read-source.content"},
+        )
 
     def test_run_id_is_preserved_when_status_polling_fails(self):
         self.inputs = [self.valid_request(), "yes"]
