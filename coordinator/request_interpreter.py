@@ -1,4 +1,3 @@
-
 """Deterministic interpretation of the initial console request."""
 
 from __future__ import annotations
@@ -30,13 +29,24 @@ class RequestInterpretation:
 
 
 class RequestInterpreter:
-    """Recognize only explicitly supported request patterns."""
+    """Recognize the supported operation and its currently supported parameters."""
 
     OPERATION_ID = "create_slide_from_text"
 
     _PARAMETER_PATTERN = re.compile(
         r'\b(input_path|output_path)\s*=\s*(?:"([^"]+)"|\'([^\']+)\'|([^\s]+))',
         re.IGNORECASE,
+    )
+
+    # Initial conversational form for a Windows PowerPoint destination.
+    # The extension provides a reliable boundary while allowing spaces in
+    # directory and file names.
+    _NATURAL_OUTPUT_PATH_PATTERN = re.compile(
+        r"\b(?:guardar|guarda|guardá|guardarla|guardala|"
+        r"salvar|salvala|salvarla)\b"
+        r".{0,120}?\ben\s+"
+        r"(?P<path>[A-Za-z]:\\.*?\.pptx)(?=$|[\s,;!?])",
+        re.IGNORECASE | re.DOTALL,
     )
 
     _SLIDE_TERMS = (
@@ -123,6 +133,15 @@ class RequestInterpreter:
                 if group is not None
             )
             parameters[name] = value
+
+        # A follow-up may express the destination conversationally rather
+        # than repeating the operation and using output_path=...
+        if "output_path" not in parameters:
+            natural_match = self._NATURAL_OUTPUT_PATH_PATTERN.search(request)
+            if natural_match is not None:
+                parameters["output_path"] = natural_match.group("path").rstrip(
+                    ".,;!?"
+                )
 
         return RequestInterpretation(
             operation_id=self.OPERATION_ID,
