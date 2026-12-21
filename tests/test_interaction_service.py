@@ -123,6 +123,35 @@ class ApplicationInteractionServiceTests(unittest.TestCase):
             result.request_id,
         )
 
+    def test_natural_language_response_resolves_missing_output_path(self) -> None:
+        result = self.service.submit_request(
+            self.session.session_id,
+            (
+                "Crear una diapositiva de PowerPoint a partir de un archivo "
+                'de texto input_path="D:\\entrada\\informe.txt"'
+            ),
+        )
+
+        self.assertEqual(result.status, "awaiting_parameters")
+        self.assertEqual(result.missing_parameters, ("output_path",))
+
+        result = self.service.respond_to_request(
+            result.request_id,
+            "Guardá la presentación en D:\\salida\\ventas.pptx",
+        )
+
+        self.assertEqual(result.status, "awaiting_approval")
+        self.assertEqual(result.missing_parameters, ())
+        self.assertIsNotNone(result.plan)
+        self.assertEqual(
+            result.plan.operations[0].parameters["input_path"],
+            "D:\\entrada\\informe.txt",
+        )
+        self.assertEqual(
+            result.plan.operations[0].parameters["output_path"],
+            "D:\\salida\\ventas.pptx",
+        )
+
     def test_complete_request_produces_plan_pending_approval(self) -> None:
         result = self.service.submit_request(
             self.session.session_id,
