@@ -160,30 +160,24 @@ OPERATION_CATALOG: Mapping[str, OperationDefinition] = MappingProxyType(
         "create_slide_from_text": OperationDefinition(
             operation_id="create_slide_from_text",
             description=(
-                "Create one PowerPoint slide from a local UTF-8 text file. "
-                "The first non-empty line becomes the title, the first prose "
-                "paragraph becomes the summary, and explicitly marked list "
-                "items become key points."
+                "Create one PowerPoint slide from structured content produced "
+                "by a preceding content-extraction operation."
             ),
             parameters=[
                 ParameterDefinition(
-                    name="input_path",
-                    data_type="string",
+                    name="content",
+                    data_type="object",
                     required=True,
-                    description="Path to the source UTF-8 text file.",
+                    description="Structured slide content returned by extract_slide_content.",
                 ),
                 ParameterDefinition(
                     name="output_path",
                     data_type="string",
                     required=True,
-                    description=(
-                        "Destination path for the new .pptx file. "
-                        "An existing file is not overwritten."
-                    ),
+                    description="Destination path for the new .pptx file. Existing files are not overwritten.",
                 ),
             ],
             required_capabilities=[
-                "text_content_extraction",
                 "powerpoint_slide_creation",
                 "pptx_artifact_verification",
             ],
@@ -211,10 +205,6 @@ OPERATION_CATALOG: Mapping[str, OperationDefinition] = MappingProxyType(
                     )
                 ],
                 resources=[
-                    ConditionDefinition(
-                        condition_id="source_file_readable",
-                        description="The source text file exists and is readable.",
-                    ),
                     ConditionDefinition(
                         condition_id="destination_file_absent",
                         description="The destination file does not already exist.",
@@ -257,11 +247,8 @@ OPERATION_CATALOG: Mapping[str, OperationDefinition] = MappingProxyType(
             ),
             authorization_requirements=[
                 AuthorizationRequirement(
-                    requirement_id="source_read_destination_write",
-                    description=(
-                        "The user or calling process is authorized to read the source file "
-                        "and create the destination file."
-                    ),
+                    requirement_id="destination_write",
+                    description="The user or calling process is authorized to create the destination PowerPoint file.",
                     consent_required=True,
                 )
             ],
@@ -296,6 +283,65 @@ OPERATION_CATALOG: Mapping[str, OperationDefinition] = MappingProxyType(
                     "and body text. Does not verify visual rendering, layout fidelity, "
                     "or the live PowerPoint window state."
                 ),
+            ),
+        ),
+        "extract_slide_content": OperationDefinition(
+            operation_id="extract_slide_content",
+            description=(
+                "Read a local UTF-8 text file and return structured slide content: "
+                "title, summary, and key points."
+            ),
+            parameters=[
+                ParameterDefinition(
+                    name="input_path",
+                    data_type="string",
+                    required=True,
+                    description="Path to the source UTF-8 text file.",
+                ),
+            ],
+            required_capabilities=["text_content_extraction"],
+            result_schema=ResultSchema(
+                fields=[
+                    FieldDefinition(
+                        name="content",
+                        data_type="object",
+                        required=True,
+                        description="Structured title, summary, and key points extracted from the source.",
+                    ),
+                    FieldDefinition(
+                        name="input_path",
+                        data_type="string",
+                        required=True,
+                        description="Absolute path of the source text file.",
+                    ),
+                ]
+            ),
+            preconditions=Preconditions(
+                resources=[
+                    ConditionDefinition(
+                        condition_id="source_file_readable",
+                        description="The source text file exists and is readable.",
+                    )
+                ]
+            ),
+            effects=Effects(),
+            authorization_requirements=[
+                AuthorizationRequirement(
+                    requirement_id="source_read",
+                    description="The user or calling process is authorized to read the source text file.",
+                    consent_required=True,
+                )
+            ],
+            implementations=[ImplementationReference("fixed_http_agent_workflow")],
+            verification=VerificationDefinition(
+                criteria=(
+                    VerificationCriterion(
+                        "content_schema_valid",
+                        "The extracted content contains a non-empty title, a summary string, and a list of string key points.",
+                    ),
+                ),
+                evidence=("The structured result returned by the Content Agent.",),
+                scope="Validates the structured extraction result; does not verify semantic fidelity to the source.",
             ),
         )
     }
