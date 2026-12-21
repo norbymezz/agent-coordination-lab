@@ -19,7 +19,9 @@ where a number is expected.
 
 ## Initial composed workflow: text file to PowerPoint
 
-The first two-operation composition is:
+The deterministic request interpreter identifies the initial goal as
+`create_powerpoint_from_text_file`. The catalog resolver expands that goal
+into the following two-operation plan:
 
 1. `extract_slide_content` receives `input_path`, invokes the Content Agent,
    and returns the structured `content` object (title, summary, and key points).
