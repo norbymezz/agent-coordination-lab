@@ -134,6 +134,10 @@ class ApplicationInteractionServiceTests(unittest.TestCase):
 
         self.assertEqual(result.status, "awaiting_parameters")
         self.assertEqual(result.missing_parameters, ("output_path",))
+        self.assertEqual(
+            result.question,
+            "¿Dónde querés guardar la presentación?",
+        )
 
         result = self.service.respond_to_request(
             result.request_id,
