@@ -7,9 +7,18 @@ from coordinator.application import (
     CoordinatorApplicationConfig,
     build_coordinator,
 )
-from coordinator.catalog_resolver import CatalogResolver
+from coordinator.catalog_resolver import CatalogResolver, POWERPOINT_FROM_TEXT_GOAL
 from coordinator.consent import ConsentBroker
 from coordinator.context_factory import ContextFactory
+from coordinator.filesystem_resolution import (
+    FileSystemInformationResolver,
+    FileSystemResourceProvider,
+)
+from coordinator.information_resolution import (
+    GoalDefinition,
+    GoalParameterBinding,
+    InformationRequirement,
+)
 from coordinator.interaction.plan_approval import PlanApprovalManager
 from coordinator.interaction.request_manager import RequestManager
 from coordinator.interaction.run_ownership import RunOwnershipRegistry
@@ -60,6 +69,34 @@ class InteractionApplication:
 
         self.context_factory = ContextFactory(config)
 
+        # Goal information is declared separately from operation parameters.
+        source_requirement = InformationRequirement(
+            requirement_id="source-file",
+            description="archivo de texto de origen",
+            kind="file",
+            constraints={"extensions": (".txt",)},
+        )
+        self.goal_definitions = {
+            POWERPOINT_FROM_TEXT_GOAL: GoalDefinition(
+                goal_id=POWERPOINT_FROM_TEXT_GOAL,
+                description="Crear una diapositiva a partir de un archivo de texto",
+                information_requirements=(source_requirement,),
+                parameter_bindings=(
+                    GoalParameterBinding(
+                        requirement_id="source-file",
+                        operation_id="extract_slide_content",
+                        parameter_name="input_path",
+                    ),
+                ),
+            )
+        }
+        self.filesystem_resource_provider = FileSystemResourceProvider(
+            config.filesystem_allowed_roots
+        )
+        self.information_resolver = FileSystemInformationResolver(
+            self.filesystem_resource_provider
+        )
+
         self.interaction_service = ApplicationInteractionService(
             request_manager=self.request_manager,
             request_interpreter=RequestInterpreter(),
@@ -69,6 +106,8 @@ class InteractionApplication:
             context_factory=self.context_factory,
             run_ownership=self.run_ownership,
             execution_timeout_seconds=execution_timeout_seconds,
+            goal_definitions=self.goal_definitions,
+            information_resolver=self.information_resolver,
         )
 
     def shutdown(self, *, wait: bool = True) -> None:
