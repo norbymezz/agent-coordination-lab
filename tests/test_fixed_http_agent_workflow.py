@@ -1,7 +1,7 @@
 """Tests for the first HTTP-backed operation invoker."""
 
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from coordinator.implementations.fixed_http_agent_workflow import (
     FixedHttpAgentWorkflowInvoker,
@@ -36,10 +36,16 @@ class FixedHttpAgentWorkflowInvokerTests(unittest.TestCase):
         )
 
     def test_extracts_then_creates_and_returns_unverified_invocation_result(self):
-        response = self.invoker(self.request, 10)
+        # The HTTP adapter is mocked, so no local artifact exists for stat().
+        with patch(
+            "coordinator.implementations.fixed_http_agent_workflow.Path.stat",
+            return_value=Mock(st_size=123),
+        ):
+            response = self.invoker(self.request, 10)
 
         self.assertEqual(response.status, "succeeded")
         self.assertEqual(response.data["content"]["title"], "Title")
+        self.assertEqual(response.data["output_size_bytes"], 123)
         self.assertTrue(
             response.data["output_path"].replace("\\", "/").endswith(
                 "output/result.pptx"
