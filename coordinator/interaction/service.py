@@ -550,6 +550,12 @@ class ApplicationInteractionService:
     def _build_missing_parameters_question(
         missing_parameters: tuple[str, ...],
     ) -> str:
+        if missing_parameters == ("output_path",):
+            return "¿Dónde querés guardar la presentación?"
+
+        if missing_parameters == ("input_path",):
+            return "¿Qué archivo de texto querés utilizar?"
+
         names = ", ".join(missing_parameters)
         return f"¿Podés indicar los siguientes parámetros: {names}?"
 
