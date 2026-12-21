@@ -205,9 +205,11 @@ evidence, approve or reject plans, start or cancel executions, and answer pendin
 consent requests.
 
 The testbench is an HTTP client only. It does not call coordinator services or
-specialized agents directly. Execution status is refreshed on demand. Parameter
-provenance is shown only when supported by the explicit interpretation or
-resolution evidence exposed by the API; otherwise it is marked as undetermined.
+specialized agents directly. Execution status and results are refreshed on demand.
+The execution view includes operation outputs, evidence, independent verification
+results, and recorded events. Parameter provenance is shown only when supported by
+the explicit interpretation or resolution evidence exposed by the API; otherwise
+it is marked as undetermined.
 
 The testbench uses Python's standard library and Tkinter; it adds no third-party
 runtime dependency.
