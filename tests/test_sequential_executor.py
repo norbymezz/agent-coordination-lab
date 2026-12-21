@@ -286,7 +286,7 @@ class SequentialExecutorTests(unittest.TestCase):
             timeout_seconds=30,
         )
 
-        self.assertEqual(result.status, "validation_failed")
+        self.assertEqual(result.status, "execution_failed")
         self.assertEqual(calls, ["first"])
 
     def test_interrupted_invocation_leaves_verification_for_coordinator_follow_up(self):
