@@ -297,7 +297,7 @@ class HttpVerificationProvider:
                 and isinstance(content.get("title"), str)
                 and bool(content.get("title", "").strip())
                 and isinstance(content.get("summary"), str)
-                and isinstance(content.get("key_points"), list)
+                and isinstance(content.get("key_points"), (list, tuple))
                 and all(isinstance(item, str) for item in content.get("key_points", []))
                 and (
                     bool(content.get("summary", "").strip())
