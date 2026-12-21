@@ -179,11 +179,11 @@ class SequentialExecutorTests(unittest.TestCase):
             operations=[
                 PlanOperation(
                     "first", "create_slide_from_text",
-                    {"input_path": "first.txt", "output_path": "first.pptx"},
+                    {"content": {"title": "First", "summary": "Summary", "key_points": []}, "output_path": "first.pptx"},
                 ),
                 PlanOperation(
                     "second", "create_slide_from_text",
-                    {"input_path": "second.txt", "output_path": "second.pptx"},
+                    {"content": {"title": "Second", "summary": "Summary", "key_points": []}, "output_path": "second.pptx"},
                 ),
             ],
         )
@@ -214,6 +214,14 @@ class SequentialExecutorTests(unittest.TestCase):
 
         def invoker(request, timeout):
             calls.append(dict(request.parameters))
+            if request.operation_id == "extract_slide_content":
+                return InvocationResponse(
+                    "succeeded",
+                    data={
+                        "content": {"title": "Extracted", "summary": "Text", "key_points": ["Point"]},
+                        "input_path": "source.txt",
+                    },
+                )
             output_path = request.parameters["output_path"]
             return InvocationResponse(
                 "succeeded",
@@ -225,13 +233,13 @@ class SequentialExecutorTests(unittest.TestCase):
             plan_id="plan-sequential",
             operations=[
                 PlanOperation(
-                    "first", "create_slide_from_text",
-                    {"input_path": "source.txt", "output_path": "first.pptx"},
+                    "first", "extract_slide_content",
+                    {"input_path": "source.txt"},
                 ),
                 PlanOperation(
                     "second", "create_slide_from_text",
                     {
-                        "input_path": {"$ref": "first.output_path"},
+                        "content": {"$ref": "first.content"},
                         "output_path": "second.pptx",
                     },
                 ),
@@ -247,7 +255,7 @@ class SequentialExecutorTests(unittest.TestCase):
         )
 
         self.assertEqual(result.status, "success")
-        self.assertEqual(calls[1]["input_path"], "first.pptx")
+        self.assertEqual(calls[1]["content"]["title"], "Extracted")
 
     def test_failed_operation_result_is_not_published_for_references(self):
         calls = []
@@ -296,7 +304,7 @@ class SequentialExecutorTests(unittest.TestCase):
             operations=[
                 PlanOperation(
                     "first", "create_slide_from_text",
-                    {"input_path": "first.txt", "output_path": "first.pptx"},
+                    {"content": {"title": "First", "summary": "Summary", "key_points": []}, "output_path": "first.pptx"},
                 )
             ],
         )
@@ -339,7 +347,7 @@ class SequentialExecutorTests(unittest.TestCase):
             operations=[
                 PlanOperation(
                     "first", "create_slide_from_text",
-                    {"input_path": "first.txt", "output_path": "first.pptx"},
+                    {"content": {"title": "First", "summary": "Summary", "key_points": []}, "output_path": "first.pptx"},
                 )
             ],
         )
@@ -405,11 +413,11 @@ class SequentialExecutorTests(unittest.TestCase):
             operations=[
                 PlanOperation(
                     "first", "create_slide_from_text",
-                    {"input_path": "first.txt", "output_path": "first.pptx"},
+                    {"content": {"title": "First", "summary": "Summary", "key_points": []}, "output_path": "first.pptx"},
                 ),
                 PlanOperation(
                     "second", "create_slide_from_text",
-                    {"input_path": "second.txt", "output_path": "second.pptx"},
+                    {"content": {"title": "Second", "summary": "Summary", "key_points": []}, "output_path": "second.pptx"},
                 ),
             ],
         )
@@ -469,7 +477,7 @@ class SequentialExecutorTests(unittest.TestCase):
             operations=[
                 PlanOperation(
                     "first", "create_slide_from_text",
-                    {"input_path": "first.txt", "output_path": "first.pptx"},
+                    {"content": {"title": "First", "summary": "Summary", "key_points": []}, "output_path": "first.pptx"},
                 )
             ],
         )
