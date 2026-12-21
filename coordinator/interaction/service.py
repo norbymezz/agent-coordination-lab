@@ -9,7 +9,7 @@ import re
 import unicodedata
 
 from coordinator.catalog import OperationDefinition
-from coordinator.catalog_resolver import CatalogResolver
+from coordinator.catalog_resolver import CatalogResolution, CatalogResolver
 from coordinator.context_factory import ContextFactory
 from coordinator.coordinator import Coordinator
 from coordinator.interaction.models import (
@@ -379,7 +379,7 @@ class ApplicationInteractionService:
         self,
         request_id: str,
         interpretation: RequestInterpretation,
-        resolution,
+        resolution: CatalogResolution,
     ) -> None:
         if resolution.missing_parameters:
             self._request_manager.transition_request(
@@ -751,6 +751,19 @@ class ApplicationInteractionService:
             raise ValueError(
                 "Information resolver returned a context for different requirements."
             )
+        for field_name in (
+            "candidates",
+            "selections",
+            "resolved_information",
+            "attempts",
+        ):
+            previous_values = getattr(context, field_name)
+            returned_values = getattr(result.context, field_name)
+            if any(item not in returned_values for item in previous_values):
+                raise ValueError(
+                    "Information resolver discarded existing resolution context "
+                    f"entries from {field_name}."
+                )
         self._request_manager.update_resolution_context(
             request.request_id,
             result.context,
