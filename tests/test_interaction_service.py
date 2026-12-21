@@ -282,10 +282,17 @@ class ApplicationInteractionServiceTests(unittest.TestCase):
             initial.request_id,
             'input_path="C:\\\\docs\\\\source.txt"',
         )
+        partial = self.service.respond_to_request(
+            initial.request_id,
+            "El archivo de salida debería ser "
+            "D:/Control por voz-prueba/salida/ventas.tptx",
+        )
+        self.assertEqual(partial.status, "awaiting_parameters")
+
         result = self.service.respond_to_request(
             initial.request_id,
             "El archivo de salida debería ser "
-            "D:/Control por voz-prueba/salida/ventas.pptx",
+            "D:\\control por voz-prueba\\salida\\ventas.pptx",
         )
 
         self.assertEqual(result.status, "awaiting_approval")
@@ -293,7 +300,7 @@ class ApplicationInteractionServiceTests(unittest.TestCase):
         self.assertIsNotNone(result.plan)
         self.assertEqual(
             result.plan.operations[1].parameters["output_path"],
-            "D:/Control por voz-prueba/salida/ventas.pptx",
+            "D:\\control por voz-prueba\\salida\\ventas.pptx",
         )
 
     def test_irrelevant_response_preserves_pending_request(self) -> None:
