@@ -223,6 +223,23 @@ class RequestManager:
 
         return request
 
+    def update_resolution_context(
+        self,
+        request_id: str,
+        resolution_context: ResolutionContext,
+    ) -> InteractionRequest:
+        """Replace the accumulated information-resolution context."""
+        if not isinstance(resolution_context, ResolutionContext):
+            raise TypeError(
+                "resolution_context must be a ResolutionContext."
+            )
+
+        request = self.get_request(request_id)
+        request.resolution_context = resolution_context
+        request.updated_at = utc_now()
+        self._session_manager.touch_session(request.session_id)
+        return request
+
     def add_response(
         self,
         request_id: str,
