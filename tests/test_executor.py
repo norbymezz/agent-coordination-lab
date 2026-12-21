@@ -90,12 +90,12 @@ def _context(run_id="run-executor"):
             PlanOperation(
                 id="first",
                 operation="create_slide_from_text",
-                parameters={"input_path": "first.txt", "output_path": "first.pptx"},
+                parameters={"content": {"title": "First", "summary": "Summary", "key_points": []}, "output_path": "first.pptx"},
             ),
             PlanOperation(
                 id="second",
                 operation="create_slide_from_text",
-                parameters={"input_path": "second.txt", "output_path": "second.pptx"},
+                parameters={"content": {"title": "Second", "summary": "Summary", "key_points": []}, "output_path": "second.pptx"},
             ),
         ],
     )
