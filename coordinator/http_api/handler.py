@@ -571,6 +571,12 @@ class InteractionRequestHandler(BaseHTTPRequestHandler):
             "status": self._enum_value(request.status),
             "question": request.question,
             "missing_parameters": list(request.missing_parameters),
+            "interpretation": self._interpretation_dto(
+                request.interpretation
+            ),
+            "resolution_context": self._resolution_context_dto(
+                request.resolution_context
+            ),
             "plan": self._plan_dto(request.plan),
             "plan_description": self._plan_description_dto(
                 self.server.application.interaction_service.describe_plan(
@@ -582,6 +588,95 @@ class InteractionRequestHandler(BaseHTTPRequestHandler):
             "created_at": self._datetime(request.created_at),
             "updated_at": self._datetime(request.updated_at),
         }
+
+    def _interpretation_dto(self, interpretation: Any) -> dict[str, Any] | None:
+        if interpretation is None:
+            return None
+
+        return {
+            "operation_id": interpretation.operation_id,
+            "parameters": self._json_compatible(
+                interpretation.parameters
+            ),
+        }
+
+    def _resource_reference_dto(self, reference: Any) -> dict[str, Any] | None:
+        if reference is None:
+            return None
+
+        return {
+            "resource_type": reference.resource_type,
+            "resource_id": reference.resource_id,
+            "metadata": self._json_compatible(reference.metadata),
+        }
+
+    def _resolution_context_dto(self, context: Any) -> dict[str, Any]:
+        return {
+            "requirements": [
+                {
+                    "requirement_id": item.requirement_id,
+                    "description": item.description,
+                    "kind": item.kind,
+                    "constraints": self._json_compatible(item.constraints),
+                    "required": item.required,
+                }
+                for item in context.requirements
+            ],
+            "resolved_information": [
+                {
+                    "requirement_id": item.requirement_id,
+                    "value": self._json_compatible(item.value),
+                    "resource_reference": self._resource_reference_dto(
+                        item.resource_reference
+                    ),
+                }
+                for item in context.resolved_information
+            ],
+            "candidates": [
+                {
+                    "requirement_id": item.requirement_id,
+                    "description": item.description,
+                    "resource_reference": self._resource_reference_dto(
+                        item.resource_reference
+                    ),
+                }
+                for item in context.candidates
+            ],
+            "selections": [
+                {
+                    "requirement_id": item.requirement_id,
+                    "resource_reference": self._resource_reference_dto(
+                        item.resource_reference
+                    ),
+                }
+                for item in context.selections
+            ],
+            "attempts": [
+                {
+                    "requirement_id": item.requirement_id,
+                    "status": item.status,
+                    "message": item.message,
+                }
+                for item in context.attempts
+            ],
+        }
+
+    def _json_compatible(self, value: Any) -> Any:
+        if isinstance(value, dict):
+            return {
+                str(key): self._json_compatible(item)
+                for key, item in value.items()
+            }
+        if hasattr(value, "items"):
+            return {
+                str(key): self._json_compatible(item)
+                for key, item in value.items()
+            }
+        if isinstance(value, (tuple, list)):
+            return [self._json_compatible(item) for item in value]
+        if value is None or isinstance(value, (str, int, float, bool)):
+            return value
+        return str(value)
 
     def _plan_dto(self, plan: Any) -> dict[str, Any] | None:
         if plan is None:
