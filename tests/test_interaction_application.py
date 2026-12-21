@@ -125,6 +125,32 @@ class InteractionApplicationTests(unittest.TestCase):
         )
 
     @patch("coordinator.interaction.application.build_coordinator")
+    def test_explicit_source_path_does_not_require_filesystem_search(
+        self,
+        build_coordinator: Mock,
+    ) -> None:
+        coordinator = Mock()
+        build_coordinator.return_value = coordinator
+        app = InteractionApplication(self.config)
+        session = app.interaction_service.create_session()
+
+        result = app.interaction_service.submit_request(
+            session.session_id,
+            (
+                "Crear una diapositiva de PowerPoint a partir de un "
+                'archivo de texto input_path="D:\\\\docs\\\\source.txt" '
+                'output_path="D:\\\\docs\\\\result.pptx"'
+            ),
+        )
+
+        self.assertEqual(result.status, "awaiting_approval")
+        self.assertIsNotNone(result.plan)
+        self.assertEqual(
+            result.plan.operations[0].parameters["input_path"],
+            "D:\\\\docs\\\\source.txt",
+        )
+
+    @patch("coordinator.interaction.application.build_coordinator")
     def test_uses_only_configured_filesystem_roots(self, build_coordinator: Mock) -> None:
         coordinator = Mock()
         build_coordinator.return_value = coordinator
