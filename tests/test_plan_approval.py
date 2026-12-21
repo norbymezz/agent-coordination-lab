@@ -22,13 +22,18 @@ class PlanApprovalManagerTests(unittest.TestCase):
             plan_id="plan-001",
             operations=[
                 PlanOperation(
-                    id="operation-1",
+                    id="read-source",
+                    operation="extract_slide_content",
+                    parameters={"input_path": "input.txt"},
+                ),
+                PlanOperation(
+                    id="create-slide",
                     operation="create_slide_from_text",
                     parameters={
-                        "input_path": "input.txt",
+                        "content": {"$ref": "read-source.content"},
                         "output_path": "output.pptx",
                     },
-                )
+                ),
             ],
         )
 
