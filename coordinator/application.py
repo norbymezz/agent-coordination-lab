@@ -32,6 +32,7 @@ class CoordinatorApplicationConfig:
     implementation_priority: int = 100
     follow_up_duration_seconds: float = 5.0
     max_workers: int = 4
+    filesystem_allowed_roots: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         for name in (
@@ -64,6 +65,17 @@ class CoordinatorApplicationConfig:
             or self.max_workers < 1
         ):
             raise ValueError("max_workers must be a positive integer.")
+
+        roots = tuple(self.filesystem_allowed_roots)
+        if not all(isinstance(root, str) and root.strip() for root in roots):
+            raise ValueError(
+                "filesystem_allowed_roots must contain non-empty path strings."
+            )
+        object.__setattr__(
+            self,
+            "filesystem_allowed_roots",
+            tuple(root.strip() for root in roots),
+        )
 
 
 def build_coordinator(
