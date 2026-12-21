@@ -638,6 +638,13 @@ class ApplicationInteractionService:
 
         request = self._request_manager.get_request(request_id)
 
+        if request.status in {"completed", "failed", "cancelled"}:
+            if not request.run_id:
+                raise RuntimeError(
+                    "Terminal execution request has no run_id."
+                )
+            return self._to_result(request)
+
         if request.status != "executing":
             raise ValueError(
                 "The request is not executing."
@@ -761,6 +768,29 @@ class ApplicationInteractionService:
             )
 
         return self._to_result(request)
+
+    def get_execution_snapshot(self, request_id: str):
+        """Return the immutable Coordinator view owned by this request."""
+
+        if self._coordinator is None or self._run_ownership is None:
+            raise RuntimeError("Execution tracking is not configured.")
+
+        request = self._request_manager.get_request(request_id)
+        if not request.run_id:
+            raise ValueError("The request has no execution run.")
+
+        owner_session_id = self._run_ownership.resolve(request.run_id)
+        if owner_session_id != request.session_id:
+            raise PermissionError(
+                "The request session does not own this execution."
+            )
+
+        snapshot = self._coordinator.get_execution(request.run_id)
+        if snapshot.run_id != request.run_id:
+            raise RuntimeError(
+                "Coordinator returned a mismatched execution snapshot."
+            )
+        return snapshot
 
     def _resolve_goal_information(
         self,
