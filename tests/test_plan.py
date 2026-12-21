@@ -10,13 +10,16 @@ class PlanModelTests(unittest.TestCase):
     def test_plan_preserves_operation_order(self) -> None:
         first = PlanOperation(
             id="first",
-            operation="create_slide_from_text",
-            parameters={"input_path": "input.txt", "output_path": "first.pptx"},
+            operation="extract_slide_content",
+            parameters={"input_path": "input.txt"},
         )
         second = PlanOperation(
             id="second",
             operation="create_slide_from_text",
-            parameters={"input_path": "second.txt", "output_path": "second.pptx"},
+            parameters={
+                "content": {"$ref": "first.content"},
+                "output_path": "second.pptx",
+            },
         )
 
         plan = Plan(plan_id="plan-1", operations=[first, second])
