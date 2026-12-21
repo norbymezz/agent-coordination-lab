@@ -141,7 +141,7 @@ class RequestInterpreter:
             )
             if natural_paths:
                 parameters["output_path"] = natural_paths[-1].group(1).rstrip(
-                    ".,;:!?)\\"'"
+                    ".,;:!?)"
                 )
 
         return RequestInterpretation(
