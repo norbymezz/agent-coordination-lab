@@ -68,6 +68,9 @@ class FixedHttpAgentWorkflowInvoker:
         if not isinstance(output_path, str) or not output_path.strip():
             raise ValueError("output_path must be a non-empty string.")
         normalized_content = dict(content)
+        points = normalized_content.get("key_points")
+        if isinstance(points, tuple):
+            normalized_content["key_points"] = list(points)
         self._validate_content(normalized_content)
         powerpoint_url = self._required_url(
             request.implementation_config, "powerpoint_agent_url"
@@ -126,7 +129,7 @@ class FixedHttpAgentWorkflowInvoker:
             not isinstance(title, str)
             or not title.strip()
             or not isinstance(summary, str)
-            or not isinstance(points, list)
+            or not isinstance(points, (list, tuple))
             or not all(isinstance(point, str) for point in points)
         ):
             raise ValueError("Content Agent returned malformed slide content.")
