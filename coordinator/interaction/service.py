@@ -671,7 +671,14 @@ class ApplicationInteractionService:
         self,
         request_id: str,
     ) -> InteractionResult:
-        """Refresh an executing request from its Coordinator snapshot."""
+        """Refresh an executing request and return its interaction state."""
+
+        self.refresh_execution_snapshot(request_id)
+        return self._to_result(self._request_manager.get_request(request_id))
+
+    def refresh_execution_snapshot(self, request_id: str):
+        """Refresh an executing request and return the snapshot used."""
+
 
         if (
             self._coordinator is None
@@ -718,7 +725,7 @@ class ApplicationInteractionService:
             "running",
             "finalizing",
         }:
-            return self._to_result(request)
+            return snapshot
 
         if snapshot.lifecycle != "finished":
             raise RuntimeError(
@@ -767,7 +774,7 @@ class ApplicationInteractionService:
                 f"{snapshot.result!r}."
             )
 
-        return self._to_result(request)
+        return snapshot
 
     def get_execution_snapshot(self, request_id: str):
         """Return the immutable Coordinator view owned by this request."""
