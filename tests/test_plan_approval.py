@@ -65,7 +65,7 @@ class PlanApprovalManagerTests(unittest.TestCase):
     def test_verify_rejects_modified_parameters(self) -> None:
         self.manager.approve("request-001", self.plan)
 
-        self.plan.operations[0].parameters["output_path"] = "changed.pptx"
+        self.plan.operations[1].parameters["output_path"] = "changed.pptx"
 
         with self.assertRaises(PlanApprovalMismatchError):
             self.manager.verify("request-001", self.plan)
@@ -88,12 +88,12 @@ class PlanApprovalManagerTests(unittest.TestCase):
     def test_original_mutation_does_not_change_approved_snapshot(self) -> None:
         self.manager.approve("request-001", self.plan)
 
-        self.plan.operations[0].parameters["output_path"] = "changed.pptx"
+        self.plan.operations[1].parameters["output_path"] = "changed.pptx"
 
         approved_plan = self.manager.get_approved_plan("request-001")
 
         self.assertEqual(
-            approved_plan.operations[0].parameters["output_path"],
+            approved_plan.operations[1].parameters["output_path"],
             "output.pptx",
         )
 
@@ -101,12 +101,12 @@ class PlanApprovalManagerTests(unittest.TestCase):
         self.manager.approve("request-001", self.plan)
 
         approved_plan = self.manager.get_approved_plan("request-001")
-        approved_plan.operations[0].parameters["output_path"] = "changed.pptx"
+        approved_plan.operations[1].parameters["output_path"] = "changed.pptx"
 
         another_copy = self.manager.get_approved_plan("request-001")
 
         self.assertEqual(
-            another_copy.operations[0].parameters["output_path"],
+            another_copy.operations[1].parameters["output_path"],
             "output.pptx",
         )
 
