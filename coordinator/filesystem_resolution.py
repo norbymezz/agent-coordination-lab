@@ -114,6 +114,8 @@ class FileSystemResourceProvider:
                 except ValueError:
                     directories[:] = []
                     continue
+                directories.sort()
+                filenames.sort()
                 if not recursive or depth >= self._max_depth:
                     directories[:] = []
                 else:
@@ -246,11 +248,16 @@ class FileSystemInformationResolver(InformationResolver):
             }
             for reference in found:
                 if reference.resource_id not in known:
+                    relative = reference.metadata.get(
+                        "relative_path", reference.metadata.get("name", reference.resource_id)
+                    )
+                    root = reference.metadata.get("root")
+                    description = f"{relative} ({root})" if root else str(relative)
                     candidates.append(
                         ResolutionCandidate(
                             requirement.requirement_id,
                             reference,
-                            reference.metadata.get("relative_path", reference.metadata.get("name", reference.resource_id)),
+                            description,
                         )
                     )
                     known.add(reference.resource_id)
