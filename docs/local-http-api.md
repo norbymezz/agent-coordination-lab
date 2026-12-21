@@ -275,7 +275,16 @@ GET /v1/sessions/{session_id}/requests/{request_id}/execution
 
 Respuesta: `200 OK`.
 
-Esta operación actualiza el estado de la solicitud a partir del estado real de la ejecución administrada por el Coordinator.
+Esta operación actualiza el estado de la solicitud a partir del estado real de la ejecución administrada por el Coordinator y agrega el objeto `execution` a la respuesta.
+
+`execution` contiene:
+- Identificador y ciclo de vida del run, resultado administrativo, código de fallo y marcas temporales.
+- Estado del registro de ejecución.
+- `operation_results`: estado, datos, evidencia y error de cada operación del plan.
+- `verification_results`: resultado y evidencia de la verificación independiente.
+- `events`: eventos registrados, con secuencia, timestamp, operación y datos.
+
+La consulta también admite ejecuciones que ya alcanzaron un estado terminal, para que el cliente pueda recuperar sus resultados después de la finalización. No permite consultar ejecuciones de otra sesión.
 
 ### 5.7. Cancelación
 
