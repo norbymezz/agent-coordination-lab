@@ -66,6 +66,10 @@ class CoordinatorApplicationConfig:
         ):
             raise ValueError("max_workers must be a positive integer.")
 
+        if isinstance(self.filesystem_allowed_roots, str):
+            raise TypeError(
+                "filesystem_allowed_roots must be a sequence of directory paths, not a string."
+            )
         roots = tuple(self.filesystem_allowed_roots)
         if not all(isinstance(root, str) and root.strip() for root in roots):
             raise ValueError(
