@@ -10,6 +10,7 @@ from urllib.request import Request, urlopen
 from unittest.mock import Mock
 from unittest.mock import patch
 from types import SimpleNamespace
+from datetime import datetime, timezone
 
 from coordinator.interaction.application import InteractionApplication
 from coordinator.application import CoordinatorApplicationConfig
@@ -202,6 +203,19 @@ class InteractionHTTPServerTests(unittest.TestCase):
 
 class InteractionHTTPIntegrationTests(unittest.TestCase):
 
+    def _cancelled_execution_snapshot(self):
+        now = datetime.now(timezone.utc)
+        return SimpleNamespace(
+            run_id="run-123",
+            lifecycle="finished",
+            result="cancelled",
+            failure_code=None,
+            created_at=now,
+            start_requested_at=now,
+            started_at=now,
+            finished_at=now,
+            execution=None,
+        )
     def setUp(self) -> None:
         self.config = CoordinatorApplicationConfig(
             content_agent_url="http://127.0.0.1:8765",
@@ -731,6 +745,15 @@ class InteractionHTTPIntegrationTests(unittest.TestCase):
                 run_id="run-123",
                 lifecycle="created",
             ),
+            self._cancelled_execution_snapshot(),
+            self._cancelled_execution_snapshot(),
+            SimpleNamespace(
+                run_id="run-123",
+                lifecycle="finished",
+                result="cancelled",
+                failure_code=None,
+                execution=None,
+            ),
             SimpleNamespace(
                 run_id="run-123",
                 lifecycle="finished",
@@ -828,6 +851,21 @@ class InteractionHTTPIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(status, 200)
         self.assertEqual(final_request["status"], "cancelled")
+
+        # Repeated GET must return the same terminal execution.
+        status, repeated = self._request(
+            f"/v1/sessions/{session_id}/requests/"
+            f"{request_id}/execution",
+        )
+
+        self.assertEqual(status, 200)
+        self.assertEqual(repeated["status"], "cancelled")
+        self.assertEqual(repeated["execution"]["lifecycle"], "finished")
+        self.assertEqual(repeated["execution"]["result"], "cancelled")
+        self.assertEqual(
+            self.coordinator.get_execution.call_count,
+            3,
+        )
 
     def test_execution_cancellation_rejection_returns_conflict(self) -> None:
         self.coordinator.create_execution.return_value = "run-456"

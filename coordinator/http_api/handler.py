@@ -148,8 +148,11 @@ class InteractionRequestHandler(BaseHTTPRequestHandler):
             if not self._verify_ownership(request, session_id):
                 return
 
-            snapshot = service.refresh_execution_snapshot(request_id)
-            request = service.get_request(request_id)
+            if request.status == "executing":
+                snapshot = service.refresh_execution_snapshot(request_id)
+                request = service.get_request(request_id)
+            else:
+                snapshot = service.get_execution_snapshot(request_id)
             payload = self._request_dto(request)
             payload["execution"] = self._execution_snapshot_dto(snapshot)
 
@@ -171,13 +174,22 @@ class InteractionRequestHandler(BaseHTTPRequestHandler):
                 session_id
             )
 
+            broker = self.server.application.consent_broker
+
+            pending = broker.get_pending(session_id)
+            history = broker.get_history(session_id)
+
             self._send_json(
                 200,
                 {
                     "consents": [
                         self._consent_dto(prompt)
-                        for prompt in prompts
-                    ]
+                        for prompt in pending
+                    ],
+                    "history": [
+                        self._consent_history_dto(request)
+                        for request in history
+                    ],
                 },
             )
             return
@@ -450,6 +462,9 @@ class InteractionRequestHandler(BaseHTTPRequestHandler):
             "operation_id": prompt.operation_id,
             "requirement_id": prompt.requirement_id,
             "requirement_description": prompt.requirement_description,
+            "status": "pending",
+            "created_at": None,
+            "resolved_at": None,
             "effects": [
                 {
                     "description": effect.description,
@@ -896,3 +911,15 @@ class InteractionRequestHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: Any) -> None:
         """Keep the standard HTTP log, without logging request headers."""
         super().log_message(format, *args)
+
+    def _consent_history_dto(self, request: Any) -> dict[str, Any]:
+        return {
+            **self._consent_dto(request.prompt),
+            "status": request.status,
+            "created_at": self._datetime(request.created_at),
+            "resolved_at": (
+                self._datetime(request.resolved_at)
+                if request.resolved_at is not None
+                else None
+            ),
+        }

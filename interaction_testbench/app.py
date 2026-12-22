@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import tkinter as tk
 from tkinter import messagebox, ttk
-
+from datetime import datetime
 from interaction_testbench.client import InteractionApiClient
 
 
@@ -54,6 +54,7 @@ class InteractionTestbench:
         self.approved_request_id: str | None = None
         self.request_data: dict | None = None
         self.consents: list[dict] = []
+        self.consent_history: list[dict] = []
 
         self.base_url_var = tk.StringVar(value="http://127.0.0.1:8780")
         self.token_var = tk.StringVar()
@@ -63,16 +64,52 @@ class InteractionTestbench:
         self.status_var = tk.StringVar(value="Estado: —")
         self.operation_var = tk.StringVar(value="Operación: —")
         self.question_var = tk.StringVar(value="")
+        self.last_refresh_var = tk.StringVar(
+            value="Estado todavía no consultado."
+        )
 
         self._build_ui()
         self._set_action_states()
 
     def _build_ui(self) -> None:
-        outer = ttk.Frame(self.root, padding=10)
-        outer.pack(fill="both", expand=True)
+        container = ttk.Frame(self.root)
+        container.pack(fill="both", expand=True)
+
+        canvas = tk.Canvas(container, highlightthickness=0)
+        scrollbar = ttk.Scrollbar(
+            container,
+            orient="vertical",
+            command=canvas.yview,
+        )
+        canvas.configure(yscrollcommand=scrollbar.set)
+
+        scrollbar.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+
+        outer = ttk.Frame(canvas, padding=10)
+        content_window = canvas.create_window(
+            (0, 0),
+            window=outer,
+            anchor="nw",
+        )
+
+        outer.bind(
+            "<Configure>",
+            lambda event: canvas.configure(
+                scrollregion=canvas.bbox("all")
+            ),
+        )
+        canvas.bind(
+            "<Configure>",
+            lambda event: canvas.itemconfigure(
+                content_window,
+                width=event.width,
+            ),
+        )
 
         connection = ttk.LabelFrame(outer, text="Conexión HTTP", padding=8)
         connection.pack(fill="x")
+
         ttk.Label(connection, text="URL").grid(row=0, column=0, sticky="w")
         ttk.Entry(connection, textvariable=self.base_url_var, width=38).grid(
             row=0, column=1, sticky="ew", padx=(5, 12)
@@ -139,22 +176,62 @@ class InteractionTestbench:
         plan_frame.pack(fill="both", expand=True, pady=(8, 0))
         self.plan_text = self._text_area(plan_frame, height=9)
 
-        evidence_frame = ttk.LabelFrame(right, text="Interpretación, resolución y ejecución", padding=6)
+        evidence_frame = ttk.LabelFrame(
+            right,
+            text="Interpretación, resolución y ejecución",
+            padding=6,
+        )
         evidence_frame.pack(fill="both", expand=True)
+
+        ttk.Button(
+            evidence_frame,
+            text="Copiar JSON",
+            command=self.copy_evidence,
+        ).pack(anchor="e", pady=(0, 5))
+
         self.evidence_text = self._text_area(evidence_frame, height=13)
 
-        consent_frame = ttk.LabelFrame(right, text="Consentimientos pendientes", padding=6)
+        consent_frame = ttk.LabelFrame(
+            right,
+            text="Consentimientos",
+            padding=6,
+        )
         consent_frame.pack(fill="both", expand=True, pady=(8, 0))
-        self.consent_list = tk.Listbox(consent_frame, height=5, exportselection=False)
+
+        ttk.Label(consent_frame, text="Pendientes").pack(anchor="w")
+
+        self.consent_list = tk.Listbox(
+            consent_frame,
+            height=4,
+            exportselection=False,
+        )
         self.consent_list.pack(fill="both", expand=True)
+
         consent_buttons = ttk.Frame(consent_frame)
-        consent_buttons.pack(fill="x", pady=(5, 0))
-        ttk.Button(consent_buttons, text="Autorizar", command=lambda: self.answer_consent("approved")).pack(
-            side="left"
+        consent_buttons.pack(fill="x", pady=(5, 8))
+
+        ttk.Button(
+            consent_buttons,
+            text="Autorizar",
+            command=lambda: self.answer_consent("approved"),
+        ).pack(side="left")
+
+        ttk.Button(
+            consent_buttons,
+            text="Denegar",
+            command=lambda: self.answer_consent("denied"),
+        ).pack(side="left", padx=(6, 0))
+
+        ttk.Separator(consent_frame).pack(fill="x", pady=5)
+
+        ttk.Label(consent_frame, text="Historial").pack(anchor="w")
+
+        self.consent_history_list = tk.Listbox(
+            consent_frame,
+            height=6,
+            exportselection=False,
         )
-        ttk.Button(consent_buttons, text="Denegar", command=lambda: self.answer_consent("denied")).pack(
-            side="left", padx=(6, 0)
-        )
+        self.consent_history_list.pack(fill="both", expand=True)
 
         response_frame = ttk.LabelFrame(outer, text="Respuesta a parámetros", padding=8)
         response_frame.pack(fill="x", pady=(8, 0))
@@ -166,6 +243,18 @@ class InteractionTestbench:
 
         actions = ttk.LabelFrame(outer, text="Acciones explícitas", padding=8)
         actions.pack(fill="x", pady=(8, 0))
+        ttk.Label(
+            actions,
+            textvariable=self.last_refresh_var,
+        ).pack(anchor="w")
+
+        ttk.Label(
+            actions,
+            text=(
+                "Actualice durante una ejecución o después de responder "
+                "un consentimiento. No hay actualización automática."
+            ),
+        ).pack(anchor="w", pady=(0, 5))
         self.approve_button = ttk.Button(actions, text="Aprobar plan", command=self.approve)
         self.reject_button = ttk.Button(actions, text="Rechazar plan", command=self.reject)
         self.execute_button = ttk.Button(actions, text="Ejecutar plan aprobado", command=self.execute)
@@ -201,6 +290,12 @@ class InteractionTestbench:
         widget.delete("1.0", "end")
         widget.insert("1.0", value)
         widget.configure(state="disabled")
+
+    def copy_evidence(self) -> None:
+        content = self.evidence_text.get("1.0", "end-1c")
+        self.root.clipboard_clear()
+        self.root.clipboard_append(content)
+        self._log("Evidencia JSON copiada al portapapeles.")
 
     def _log(self, message: str) -> None:
         self.log_text.configure(state="normal")
@@ -262,13 +357,27 @@ class InteractionTestbench:
         self._replace_text(self.plan_text, "")
         self._replace_text(self.evidence_text, "")
         self.consent_list.delete(0, "end")
+        self.consent_history_list.delete(0, "end")
         self.consents = []
+        self.consent_history = []
+        self.last_refresh_var.set("Estado todavía no consultado.")
 
     def submit(self) -> None:
-        if not self._ready():
+        if not self.client or not self.session_id:
+            messagebox.showwarning(
+                "Sin conexión",
+                "Conecte primero con el servidor.",
+                parent=self.root,
+            )
             return
+
         text = self.request_input.get("1.0", "end").strip()
         if not text:
+            messagebox.showwarning(
+                "Solicitud vacía",
+                "Ingrese el texto de la solicitud.",
+                parent=self.root,
+            )
             return
         result = self._call(
             "POST solicitud",
@@ -366,6 +475,10 @@ class InteractionTestbench:
         )
         if result is None:
             return
+        self.last_refresh_var.set(
+            "Última consulta de estado: "
+            + datetime.now().astimezone().strftime("%H:%M:%S")
+        )
         if result.get("run_id"):
             execution = self._call(
                 "GET ejecución",
@@ -379,18 +492,35 @@ class InteractionTestbench:
     def _refresh_consents(self) -> None:
         if not self.client or not self.session_id:
             return
+
         result = self._call(
             "GET consentimientos",
             lambda: self.client.get_consents(self.session_id),
         )
         if result is None:
             return
+
         self.consents = result.get("consents", [])
+        self.consent_history = result.get("history", [])
+
         self.consent_list.delete(0, "end")
         for item in self.consents:
             self.consent_list.insert(
                 "end",
-                f"{item.get('operation_id')} — {item.get('requirement_description')}",
+                f"{item.get('operation_id')} — "
+                f"{item.get('requirement_description')}",
+            )
+
+        self.consent_history_list.delete(0, "end")
+        for item in self.consent_history:
+            created = item.get("created_at") or "fecha desconocida"
+            resolved = item.get("resolved_at") or "—"
+
+            self.consent_history_list.insert(
+                "end",
+                f"{item.get('operation_id')} — "
+                f"{item.get('status')} | "
+                f"creado: {created} | resuelto: {resolved}",
             )
 
     def answer_consent(self, decision: str) -> None:

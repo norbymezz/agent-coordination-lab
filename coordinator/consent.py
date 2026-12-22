@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from threading import Condition
 from typing import Literal
 from uuid import uuid4
+from datetime import datetime, timezone
 
 from coordinator.authorization import ConsentDecision
 from coordinator.catalog import EffectDefinition
@@ -83,8 +84,10 @@ class _ConsentRequest:
     prompt: ConsentPrompt
     owner_session_id: str
     deadline: float
+    created_at: datetime
     status: ConsentRequestStatus = "pending"
     decision: ConsentDecision | None = None
+    resolved_at: datetime | None = None
 
 
 class ConsentRequestNotPending(RuntimeError):
@@ -135,6 +138,7 @@ class ConsentBroker:
             prompt=prompt,
             owner_session_id=owner_session_id,
             deadline=time.monotonic() + float(timeout_seconds),
+            created_at=datetime.now(timezone.utc),
         )
 
         with self._condition:
@@ -180,6 +184,7 @@ class ConsentBroker:
                 )
 
             request.status = decision
+            request.resolved_at = datetime.now(timezone.utc)
             request.decision = ConsentDecision(decision)
             self._condition.notify_all()
             return request.status
@@ -236,6 +241,7 @@ class ConsentBroker:
             self._expire_request(request)
             if request.status == "pending":
                 request.status = "unavailable"
+                request.resolved_at = datetime.now(timezone.utc)
                 request.decision = ConsentDecision(
                     "unknown", "consent_unavailable"
                 )
@@ -263,9 +269,24 @@ class ConsentBroker:
             and time.monotonic() >= request.deadline
         ):
             request.status = "expired"
+            request.resolved_at = datetime.now(timezone.utc)
             request.decision = ConsentDecision("unknown", "consent_timeout")
             self._condition.notify_all()
 
     def _expire_pending(self) -> None:
         for request in self._requests.values():
             self._expire_request(request)
+
+    def get_history(self, owner_session_id: str) -> tuple[_ConsentRequest, ...]:
+        _required_text(owner_session_id, "owner_session_id")
+
+        with self._condition:
+            for request in self._requests.values():
+                if request.owner_session_id == owner_session_id:
+                    self._expire_request(request)
+
+            return tuple(
+                request
+                for request in self._requests.values()
+                if request.owner_session_id == owner_session_id
+            )
