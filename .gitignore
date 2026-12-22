@@ -8,3 +8,7 @@ venv/
 *.pptx
 
 .venv-py39/
+
+# .NET build output
+**/bin/
+**/obj/
