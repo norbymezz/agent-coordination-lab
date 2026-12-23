@@ -14,8 +14,20 @@ from common.models.operational_models import (
     PROPOSAL_STATUSES,
 )
 
-from common.models.domain_models import to_json
+from common.models.domain_models import (
+    EvidenceReference,
+    SourceReference,
+    TechnicalEntity,
+    TechnicalMember,
+    TechnicalModel,
+    to_json,
+)
 
+from common.models.semantic_models import (
+    SemanticAction,
+    SemanticModel,
+    SemanticParameter,
+)
 
 class OperationalProposalTests(unittest.TestCase):
 
@@ -42,6 +54,58 @@ class OperationalProposalTests(unittest.TestCase):
             authorization_requirements=("Escritura en el destino.",),
             verification_criteria=("El archivo de salida debe existir.",),
         )
+
+    def create_validation_models(self):
+        source = SourceReference(
+            source_id="powerpoint-source",
+            uri="file:///powerpoint",
+            title="PowerPoint Type Library",
+        )
+
+        entity = TechnicalEntity(
+            entity_id="presentation",
+            name="Presentation",
+            kind="class",
+            members=(
+                TechnicalMember(
+                    member_id="presentations_add",
+                    name="Add",
+                    kind="method",
+                ),
+            ),
+        )
+
+        technical_model = TechnicalModel(
+            domain_id="powerpoint",
+            generated_at="2026-12-22T10:00:00Z",
+            sources=(source,),
+            entities=(entity,),
+        )
+
+        action = SemanticAction(
+            action_id="create_presentation",
+            name="Crear presentación",
+            description="Genera una presentación.",
+            parameters=(
+                SemanticParameter(
+                    parameter_id="output_path",
+                    name="Ruta de salida",
+                    description="Destino de la presentación.",
+                    value_type="file_path",
+                    required=True,
+                ),
+            ),
+            technical_entity_refs=("presentation",),
+            technical_member_refs=("presentations_add",),
+        )
+
+        semantic_model = SemanticModel(
+            domain_id="powerpoint",
+            generated_at="2026-12-22T10:00:00Z",
+            actions=(action,),
+        )
+
+        return technical_model, semantic_model
 
     def test_proposal_creation(self):
         proposal = self.create_proposal()
@@ -228,6 +292,598 @@ class OperationalProposalTests(unittest.TestCase):
                 description="Crear un archivo.",
                 status="",
             )
+
+    def test_validate_against_accepts_consistent_models(self):
+        technical_model, semantic_model = (
+            self.create_validation_models()
+        )
+
+        self.create_proposal().validate_against(
+            technical_model,
+            semantic_model,
+        )
+
+    def test_validate_against_rejects_missing_semantic_action_refs(self):
+        technical_model, semantic_model = (
+            self.create_validation_models()
+        )
+
+        proposal = OperationalProposal(
+            proposal_id="proposal-1",
+            operation_id="create_presentation",
+            name="Crear presentación",
+            description="Crear una presentación.",
+        )
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "no semantic action references",
+        ):
+            proposal.validate_against(
+                technical_model,
+                semantic_model,
+            )
+
+    def test_validate_against_rejects_missing_technical_entity_refs(self):
+        technical_model, semantic_model = (
+            self.create_validation_models()
+        )
+
+        proposal = OperationalProposal(
+            proposal_id="proposal-1",
+            operation_id="create_presentation",
+            name="Crear presentación",
+            description="Crear una presentación.",
+            semantic_action_refs=("create_presentation",),
+        )
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "no technical entity references",
+        ):
+            proposal.validate_against(
+                technical_model,
+                semantic_model,
+            )
+
+    def test_validate_against_rejects_unknown_semantic_action(self):
+        technical_model, semantic_model = (
+            self.create_validation_models()
+        )
+
+        proposal = OperationalProposal(
+            proposal_id="proposal-1",
+            operation_id="create_presentation",
+            name="Crear presentación",
+            description="Crear una presentación.",
+            semantic_action_refs=("unknown_action",),
+            technical_entity_refs=("presentation",),
+        )
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "Unknown semantic action",
+        ):
+            proposal.validate_against(
+                technical_model,
+                semantic_model,
+            )
+
+    def test_validate_against_rejects_unsupported_technical_entity(self):
+        technical_model, semantic_model = (
+            self.create_validation_models()
+        )
+
+        proposal = OperationalProposal(
+            proposal_id="proposal-1",
+            operation_id="create_presentation",
+            name="Crear presentación",
+            description="Crear una presentación.",
+            semantic_action_refs=("create_presentation",),
+            technical_entity_refs=("unknown_entity",),
+        )
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "Unknown technical entity",
+        ):
+            proposal.validate_against(
+                technical_model,
+                semantic_model,
+            )
+
+    def test_validate_against_rejects_unsupported_technical_member(self):
+        technical_model, semantic_model = (
+            self.create_validation_models()
+        )
+
+        proposal = OperationalProposal(
+            proposal_id="proposal-1",
+            operation_id="create_presentation",
+            name="Crear presentación",
+            description="Crear una presentación.",
+            semantic_action_refs=("create_presentation",),
+            technical_entity_refs=("presentation",),
+            technical_member_refs=("unknown_member",),
+        )
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "not supported by referenced semantic actions",
+        ):
+            proposal.validate_against(
+                technical_model,
+                semantic_model,
+            )
+
+    def test_validate_against_rejects_member_outside_proposal_entities(self):
+        source = SourceReference(
+            source_id="powerpoint-source",
+            uri="file:///powerpoint",
+            title="PowerPoint Type Library",
+        )
+
+        presentation = TechnicalEntity(
+            entity_id="presentation",
+            name="Presentation",
+            kind="class",
+        )
+
+        slide = TechnicalEntity(
+            entity_id="slide",
+            name="Slide",
+            kind="class",
+            members=(
+                TechnicalMember(
+                    member_id="presentations_add",
+                    name="Add",
+                    kind="method",
+                ),
+            ),
+        )
+
+        technical_model = TechnicalModel(
+            domain_id="powerpoint",
+            generated_at="2026-12-22T10:00:00Z",
+            sources=(source,),
+            entities=(presentation, slide),
+        )
+
+        action = SemanticAction(
+            action_id="create_presentation",
+            name="Crear presentación",
+            description="Genera una presentación.",
+            technical_entity_refs=("presentation", "slide"),
+            technical_member_refs=("presentations_add",),
+        )
+
+        semantic_model = SemanticModel(
+            domain_id="powerpoint",
+            generated_at="2026-12-22T10:00:00Z",
+            actions=(action,),
+        )
+
+        proposal = OperationalProposal(
+            proposal_id="proposal-1",
+            operation_id="create_presentation",
+            name="Crear presentación",
+            description="Crear una presentación.",
+            semantic_action_refs=("create_presentation",),
+            technical_entity_refs=("presentation",),
+            technical_member_refs=("presentations_add",),
+        )
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "does not belong to an entity referenced by proposal",
+        ):
+            proposal.validate_against(
+                technical_model,
+                semantic_model,
+            )
+
+    def test_validate_against_rejects_unsupported_parameter(self):
+        technical_model, semantic_model = (
+            self.create_validation_models()
+        )
+
+        proposal = OperationalProposal(
+            proposal_id="proposal-1",
+            operation_id="create_presentation",
+            name="Crear presentación",
+            description="Crear una presentación.",
+            parameters=(
+                ProposalParameter(
+                    parameter_id="unknown_parameter",
+                    name="Parámetro desconocido",
+                    description="No existe en la acción semántica.",
+                ),
+            ),
+            semantic_action_refs=("create_presentation",),
+            technical_entity_refs=("presentation",),
+        )
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "Proposal parameter is not supported",
+        ):
+            proposal.validate_against(
+                technical_model,
+                semantic_model,
+            )
+
+    def test_validate_against_rejects_unknown_evidence_source(self):
+        technical_model, semantic_model = (
+            self.create_validation_models()
+        )
+
+        proposal = OperationalProposal(
+            proposal_id="proposal-1",
+            operation_id="create_presentation",
+            name="Crear presentación",
+            description="Crear una presentación.",
+            semantic_action_refs=("create_presentation",),
+            technical_entity_refs=("presentation",),
+            evidence=(
+                EvidenceReference(
+                    source_id="missing-source",
+                    locator="some-location",
+                ),
+            ),
+        )
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "Unknown evidence source",
+        ):
+            proposal.validate_against(
+                technical_model,
+                semantic_model,
+            )
+
+    def test_validate_against_rejects_unknown_parameter_evidence_source(self):
+        technical_model, semantic_model = (
+            self.create_validation_models()
+        )
+
+        proposal = OperationalProposal(
+            proposal_id="proposal-1",
+            operation_id="create_presentation",
+            name="Crear presentación",
+            description="Crear una presentación.",
+            parameters=(
+                ProposalParameter(
+                    parameter_id="output_path",
+                    name="Ruta de salida",
+                    description="Destino de la presentación.",
+                    value_type="file_path",
+                    required=True,
+                    evidence=(
+                        EvidenceReference(
+                            source_id="missing-source",
+                            locator="parameter-definition",
+                        ),
+                    ),
+                ),
+            ),
+            semantic_action_refs=("create_presentation",),
+            technical_entity_refs=("presentation",),
+        )
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "Unknown evidence source",
+        ):
+            proposal.validate_against(
+                technical_model,
+                semantic_model,
+            )
+
+    def test_validate_against_rejects_ambiguous_member_across_actions(self):
+        source = SourceReference(
+            source_id="source",
+            uri="file:///workspace",
+            title="Source",
+        )
+
+        entity_1 = TechnicalEntity(
+            entity_id="entity-1",
+            name="Presentation",
+            kind="class",
+            members=(
+                TechnicalMember(
+                    member_id="shared",
+                    name="Save",
+                    kind="method",
+                ),
+            ),
+        )
+
+        entity_2 = TechnicalEntity(
+            entity_id="entity-2",
+            name="Document",
+            kind="class",
+            members=(
+                TechnicalMember(
+                    member_id="shared",
+                    name="Save",
+                    kind="method",
+                ),
+            ),
+        )
+
+        technical_model = TechnicalModel(
+            domain_id="powerpoint",
+            generated_at="2026-12-22T10:00:00Z",
+            sources=(source,),
+            entities=(entity_1, entity_2),
+        )
+
+        action_1 = SemanticAction(
+            action_id="save_presentation",
+            name="Save presentation",
+            description="Save a presentation.",
+            technical_entity_refs=("entity-1",),
+            technical_member_refs=("shared",),
+        )
+
+        action_2 = SemanticAction(
+            action_id="save_document",
+            name="Save document",
+            description="Save a document.",
+            technical_entity_refs=("entity-2",),
+            technical_member_refs=("shared",),
+        )
+
+        semantic_model = SemanticModel(
+            domain_id="powerpoint",
+            generated_at="2026-12-22T10:00:00Z",
+            actions=(action_1, action_2),
+        )
+
+        proposal = OperationalProposal(
+            proposal_id="proposal-1",
+            operation_id="save",
+            name="Save",
+            description="Save an object.",
+            semantic_action_refs=(
+                "save_presentation",
+                "save_document",
+            ),
+            technical_entity_refs=("entity-1", "entity-2"),
+            technical_member_refs=("shared",),
+        )
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "Ambiguous technical member reference in proposal",
+        ):
+            proposal.validate_against(
+                technical_model,
+                semantic_model,
+            )
+
+    def test_validate_against_rejects_parameter_type_mismatch(self):
+        technical_model, _ = self.create_validation_models()
+
+        semantic_parameter = SemanticParameter(
+            parameter_id="output_path",
+            name="Output path",
+            description="Destination path.",
+            value_type="file_path",
+            required=True,
+        )
+
+        action = SemanticAction(
+            action_id="create_presentation",
+            name="Create presentation",
+            description="Create a presentation.",
+            parameters=(semantic_parameter,),
+            technical_entity_refs=("presentation",),
+            technical_member_refs=("presentations_add",),
+        )
+
+        semantic_model = SemanticModel(
+            domain_id="powerpoint",
+            generated_at="2026-12-22T10:00:00Z",
+            actions=(action,),
+        )
+
+        proposal = OperationalProposal(
+            proposal_id="proposal-1",
+            operation_id="create_presentation",
+            name="Create presentation",
+            description="Create a presentation.",
+            parameters=(
+                ProposalParameter(
+                    parameter_id="output_path",
+                    name="Output path",
+                    description="Destination path.",
+                    value_type="string",
+                    required=True,
+                ),
+            ),
+            semantic_action_refs=("create_presentation",),
+            technical_entity_refs=("presentation",),
+        )
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "value_type does not match",
+        ):
+            proposal.validate_against(technical_model, semantic_model)
+
+    def test_validate_against_rejects_parameter_required_mismatch(self):
+        technical_model, _ = self.create_validation_models()
+
+        semantic_parameter = SemanticParameter(
+            parameter_id="output_path",
+            name="Output path",
+            description="Destination path.",
+            value_type="file_path",
+            required=True,
+        )
+
+        action = SemanticAction(
+            action_id="create_presentation",
+            name="Create presentation",
+            description="Create a presentation.",
+            parameters=(semantic_parameter,),
+            technical_entity_refs=("presentation",),
+            technical_member_refs=("presentations_add",),
+        )
+
+        semantic_model = SemanticModel(
+            domain_id="powerpoint",
+            generated_at="2026-12-22T10:00:00Z",
+            actions=(action,),
+        )
+
+        proposal = OperationalProposal(
+            proposal_id="proposal-1",
+            operation_id="create_presentation",
+            name="Create presentation",
+            description="Create a presentation.",
+            parameters=(
+                ProposalParameter(
+                    parameter_id="output_path",
+                    name="Output path",
+                    description="Destination path.",
+                    value_type="file_path",
+                    required=False,
+                ),
+            ),
+            semantic_action_refs=("create_presentation",),
+            technical_entity_refs=("presentation",),
+        )
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "required flag does not match",
+        ):
+            proposal.validate_against(technical_model, semantic_model)
+
+    def test_validate_against_rejects_parameter_default_value_mismatch(self):
+        technical_model, _ = self.create_validation_models()
+
+        semantic_parameter = SemanticParameter(
+            parameter_id="output_path",
+            name="Output path",
+            description="Destination path.",
+            value_type="file_path",
+            required=True,
+            default_value="semantic.txt",
+        )
+
+        action = SemanticAction(
+            action_id="create_presentation",
+            name="Create presentation",
+            description="Create a presentation.",
+            parameters=(semantic_parameter,),
+            technical_entity_refs=("presentation",),
+            technical_member_refs=("presentations_add",),
+        )
+
+        semantic_model = SemanticModel(
+            domain_id="powerpoint",
+            generated_at="2026-12-22T10:00:00Z",
+            actions=(action,),
+        )
+
+        proposal = OperationalProposal(
+            proposal_id="proposal-1",
+            operation_id="create_presentation",
+            name="Create presentation",
+            description="Create a presentation.",
+            parameters=(
+                ProposalParameter(
+                    parameter_id="output_path",
+                    name="Output path",
+                    description="Destination path.",
+                    value_type="file_path",
+                    required=True,
+                    default_value="proposal.txt",
+                ),
+            ),
+            semantic_action_refs=("create_presentation",),
+            technical_entity_refs=("presentation",),
+        )
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "default_value does not match",
+        ):
+            proposal.validate_against(technical_model, semantic_model)
+
+    def test_validate_against_rejects_conflicting_semantic_parameters(self):
+        technical_model, _ = self.create_validation_models()
+
+        parameter_1 = SemanticParameter(
+            parameter_id="output_path",
+            name="Output path",
+            description="Destination path.",
+            value_type="file_path",
+            required=True,
+        )
+
+        parameter_2 = SemanticParameter(
+            parameter_id="output_path",
+            name="Output path",
+            description="Destination path.",
+            value_type="string",
+            required=True,
+        )
+
+        action_1 = SemanticAction(
+            action_id="create_presentation",
+            name="Create presentation",
+            description="Create a presentation.",
+            parameters=(parameter_1,),
+            technical_entity_refs=("presentation",),
+            technical_member_refs=("presentations_add",),
+        )
+
+        action_2 = SemanticAction(
+            action_id="export_presentation",
+            name="Export presentation",
+            description="Export a presentation.",
+            parameters=(parameter_2,),
+            technical_entity_refs=("presentation",),
+            technical_member_refs=("presentations_add",),
+        )
+
+        semantic_model = SemanticModel(
+            domain_id="powerpoint",
+            generated_at="2026-12-22T10:00:00Z",
+            actions=(action_1, action_2),
+        )
+
+        proposal = OperationalProposal(
+            proposal_id="proposal-1",
+            operation_id="create_and_export",
+            name="Create and export",
+            description="Create and export a presentation.",
+            parameters=(
+                ProposalParameter(
+                    parameter_id="output_path",
+                    name="Output path",
+                    description="Destination path.",
+                    value_type="file_path",
+                    required=True,
+                ),
+            ),
+            semantic_action_refs=(
+                "create_presentation",
+                "export_presentation",
+            ),
+            technical_entity_refs=("presentation",),
+        )
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "value_type does not match",
+        ):
+            proposal.validate_against(technical_model, semantic_model)
 
 if __name__ == "__main__":
     unittest.main()

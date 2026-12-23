@@ -21,6 +21,7 @@ from common.models.domain_models import (
     EvidenceReference,
     SourceReference,
     TechnicalEntity,
+    TechnicalMember,
     TechnicalModel,
     TechnicalRelationship,
     to_json,
@@ -588,6 +589,209 @@ class SemanticModelTests(unittest.TestCase):
                 generated_at="2026-12-22T10:00:00Z",
                 schema_version="",
             )
+
+    def test_validate_against_accepts_member_from_referenced_entity(self):
+        source = SourceReference(
+            source_id="source",
+            uri="file:///workspace",
+            title="Source",
+        )
+
+        entity = TechnicalEntity(
+            entity_id="entity-1",
+            name="Presentation",
+            kind="class",
+            members=(
+                TechnicalMember(
+                    member_id="save",
+                    name="Save",
+                    kind="method",
+                ),
+            ),
+        )
+
+        technical_model = TechnicalModel(
+            domain_id="powerpoint",
+            generated_at="2026-12-22T10:00:00Z",
+            sources=(source,),
+            entities=(entity,),
+        )
+
+        action = SemanticAction(
+            action_id="save_presentation",
+            name="Save presentation",
+            description="Saves a presentation.",
+            technical_entity_refs=("entity-1",),
+            technical_member_refs=("save",),
+        )
+
+        semantic_model = SemanticModel(
+            domain_id="powerpoint",
+            generated_at="2026-12-22T10:00:00Z",
+            actions=(action,),
+        )
+
+        semantic_model.validate_against(technical_model)
+
+    def test_validate_against_rejects_unknown_technical_member(self):
+        source = SourceReference(
+            source_id="source",
+            uri="file:///workspace",
+            title="Source",
+        )
+
+        entity = TechnicalEntity(
+            entity_id="entity-1",
+            name="Presentation",
+            kind="class",
+            members=(
+                TechnicalMember(
+                    member_id="save",
+                    name="Save",
+                    kind="method",
+                ),
+            ),
+        )
+
+        technical_model = TechnicalModel(
+            domain_id="powerpoint",
+            generated_at="2026-12-22T10:00:00Z",
+            sources=(source,),
+            entities=(entity,),
+        )
+
+        action = SemanticAction(
+            action_id="save_presentation",
+            name="Save presentation",
+            description="Saves a presentation.",
+            technical_entity_refs=("entity-1",),
+            technical_member_refs=("missing-member",),
+        )
+
+        semantic_model = SemanticModel(
+            domain_id="powerpoint",
+            generated_at="2026-12-22T10:00:00Z",
+            actions=(action,),
+        )
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "Unknown technical member referenced by action",
+        ):
+            semantic_model.validate_against(technical_model)
+
+    def test_validate_against_rejects_member_from_unreferenced_entity(self):
+        source = SourceReference(
+            source_id="source",
+            uri="file:///workspace",
+            title="Source",
+        )
+
+        entity_1 = TechnicalEntity(
+            entity_id="entity-1",
+            name="Presentation",
+            kind="class",
+        )
+
+        entity_2 = TechnicalEntity(
+            entity_id="entity-2",
+            name="Slide",
+            kind="class",
+            members=(
+                TechnicalMember(
+                    member_id="save",
+                    name="Save",
+                    kind="method",
+                ),
+            ),
+        )
+
+        technical_model = TechnicalModel(
+            domain_id="powerpoint",
+            generated_at="2026-12-22T10:00:00Z",
+            sources=(source,),
+            entities=(entity_1, entity_2),
+        )
+
+        action = SemanticAction(
+            action_id="save_presentation",
+            name="Save presentation",
+            description="Saves a presentation.",
+            technical_entity_refs=("entity-1",),
+            technical_member_refs=("save",),
+        )
+
+        semantic_model = SemanticModel(
+            domain_id="powerpoint",
+            generated_at="2026-12-22T10:00:00Z",
+            actions=(action,),
+        )
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "Technical member does not belong to an entity",
+        ):
+            semantic_model.validate_against(technical_model)
+
+    def test_validate_against_rejects_ambiguous_technical_member(self):
+        source = SourceReference(
+            source_id="source",
+            uri="file:///workspace",
+            title="Source",
+        )
+
+        entity_1 = TechnicalEntity(
+            entity_id="entity-1",
+            name="Presentation",
+            kind="class",
+            members=(
+                TechnicalMember(
+                    member_id="save",
+                    name="Save",
+                    kind="method",
+                ),
+            ),
+        )
+
+        entity_2 = TechnicalEntity(
+            entity_id="entity-2",
+            name="Document",
+            kind="class",
+            members=(
+                TechnicalMember(
+                    member_id="save",
+                    name="Save",
+                    kind="method",
+                ),
+            ),
+        )
+
+        technical_model = TechnicalModel(
+            domain_id="powerpoint",
+            generated_at="2026-12-22T10:00:00Z",
+            sources=(source,),
+            entities=(entity_1, entity_2),
+        )
+
+        action = SemanticAction(
+            action_id="save",
+            name="Save",
+            description="Save an object.",
+            technical_entity_refs=("entity-1", "entity-2"),
+            technical_member_refs=("save",),
+        )
+
+        semantic_model = SemanticModel(
+            domain_id="powerpoint",
+            generated_at="2026-12-22T10:00:00Z",
+            actions=(action,),
+        )
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "Ambiguous technical member reference",
+        ):
+            semantic_model.validate_against(technical_model)
 
 if __name__ == "__main__":
     unittest.main()

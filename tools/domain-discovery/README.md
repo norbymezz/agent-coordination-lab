@@ -25,7 +25,7 @@ El proceso se divide en etapas diferenciadas:
 4. **Proponer:** formular posibles operaciones reutilizables.
 5. **Habilitar:** revisar e incorporar explícitamente operaciones al catálogo del coordinador.
 
-Las definiciones de los modelos técnicos, semánticos y operacionales están separadas. La construcción automática de modelos semánticos y propuestas operativas todavía no está implementada.
+Las definiciones de los modelos técnicos, semánticos y operacionales están separadas. Existe una primera implementación de construcción automática del Semantic Model para filesystem. La generación automática de Operational Proposals todavía no está implementada.
 
 ## 2. Arquitectura y organización actual
 
@@ -35,25 +35,42 @@ La estructura relevante de Domain Discovery es:
 tools/domain-discovery/
 ├── common/
 │   ├── models/
-│   │   └── domain_models.py
+│   │   ├── domain_models.py
+│   │   ├── semantic_models.py
+│   │   └── operational_models.py
 │   └── schemas/
 │       ├── common.schema.json
-│       └── technical-model.schema.json
+│       ├── technical-model.schema.json
+│       ├── semantic-model.schema.json
+│       └── operational-proposal.schema.json
 ├── discovery/
 │   ├── filesystem/
 │   │   └── explorer/
 │   │       └── filesystem_explorer.py
-│   └── powerpoint/
-│       └── typelib-explorer/
-│           ├── TypelibExplorer.csproj
-│           └── Program.cs
+│   ├── powerpoint/
+│   │   └── typelib-explorer/
+│   │       ├── TypelibExplorer.csproj
+│   │       └── Program.cs
+│   ├── word/
+│   └── powershell/
+├── builders/
+│   ├── semantic/
+│   │   └── filesystem/
+│   │       └── filesystem_semantic_builder.py
+│   └── operational/
 ├── tests/
 │   ├── common/
 │   │   ├── test_domain_models.py
+│   │   ├── test_semantic_models.py
+│   │   ├── test_operational_models.py
 │   │   └── test_schema_validation.py
-│   └── discovery/
-│       └── filesystem/
-│           └── test_filesystem_explorer.py
+│   ├── discovery/
+│   │   └── filesystem/
+│   │       └── test_filesystem_explorer.py
+│   └── builders/
+│       └── semantic/
+│           └── filesystem/
+│               └── test_filesystem_semantic_builder.py
 ├── README.md
 └── requirements.txt
 ```
@@ -77,7 +94,13 @@ Word y PowerShell son dominios previstos, todavía sin exploradores implementado
 
 ### Builders
 
-La construcción semántica y la generación de propuestas operativas son etapas previstas. No existe todavía un proceso automático general que transforme descubrimientos técnicos en esos modelos.
+Los builders transforman modelos técnicos en representaciones de nivel superior.
+
+Actualmente existe una primera implementación para construir el Semantic Model del dominio filesystem:
+
+`builders/semantic/filesystem/filesystem_semantic_builder.py`
+
+La generación automática de Operational Proposals todavía no está implementada. El directorio `builders/operational` está reservado para esa etapa.
 
 ### tests
 
@@ -181,6 +204,30 @@ Los estados de revisión definidos son:
 El último estado no significa que la operación esté habilitada ni que pueda ejecutarse.
 
 La generación automática de propuestas está pendiente.
+
+### Validación de Operational Proposals
+
+El modelo implementa:
+
+`OperationalProposal.validate_against(technical_model, semantic_model)`
+
+Este método realiza una validación cruzada entre la propuesta, el Technical Model y el Semantic Model.
+
+Comprueba:
+
+- Existencia de las acciones semánticas referenciadas.
+- Existencia y correspondencia de las entidades técnicas respaldadas por esas acciones.
+- Existencia y correspondencia de los miembros técnicos.
+- Ausencia de referencias ambiguas a miembros técnicos.
+- Existencia de los parámetros en las acciones semánticas referenciadas.
+- Consistencia de las definiciones de parámetros, incluyendo tipos, obligatoriedad y valores predeterminados.
+- Existencia de las fuentes de evidencia referenciadas.
+
+La validación también comprueba previamente la consistencia del Semantic Model respecto del Technical Model.
+
+Esta validación verifica referencias e invariantes entre modelos. No convierte la propuesta en una operación ejecutable.
+
+Las precondiciones, los efectos, los requisitos de autorización y los criterios de verificación siguen siendo descripciones sujetas a revisión. Todavía no constituyen contratos ejecutables.
 
 ## 4. Flujo de construcción del conocimiento
 
@@ -391,6 +438,15 @@ Dependencia principal:
 jsonschema>=4.18,<5
 ```
 
+La validación cruzada entre modelos se realiza mediante los métodos `validate_against()`.
+
+En particular:
+
+- `SemanticModel.validate_against(technical_model)` verifica las referencias técnicas, reglas de interpretación, evidencias y consistencia de las relaciones semánticas.
+- `OperationalProposal.validate_against(technical_model, semantic_model)` verifica la correspondencia de la propuesta con los modelos técnico y semántico, incluyendo referencias, parámetros y evidencias.
+
+Estas validaciones complementan JSON Schema. Las restricciones que involucran referencias entre modelos diferentes se comprueban en Python y no se intentan representar como restricciones estructurales del schema.
+
 ## 8. Estado de implementación y pruebas
 
 ### Implementado
@@ -410,6 +466,10 @@ jsonschema>=4.18,<5
 - Semantic Model Builder para filesystem.
 - Pruebas automatizadas del Semantic Model Builder.
 - Integración verificada entre File System Explorer y Semantic Model Builder.
+- Modelo operacional y esquema JSON de Operational Proposals.
+- Validación cruzada de Operational Proposals contra los modelos técnico y semántico.
+- Validación de referencias técnicas y semánticas, miembros, parámetros y fuentes de evidencia.
+- Pruebas automatizadas de los modelos operacionales y sus validaciones.
 
 ### Pendiente
 
@@ -418,25 +478,24 @@ jsonschema>=4.18,<5
 - Exploradores de Word y PowerShell.
 - Generación automática de Operational Proposals.
 - Procedimiento de revisión e incorporación explícita al catálogo.
+- Construcción semántica para dominios distintos de filesystem.
 
 ### Resultados de pruebas
 
-Última ejecución de la suite completa:
+Última ejecución de la suite completa informada:
 
-| Suite | Pruebas aprobadas |
+| Resultado | Cantidad |
 |---|---:|
-| Modelos y esquemas comunes | 73 |
-| File System Explorer | 20 |
-| Filesystem Semantic Model Builder | 11 |
-| **Total** | **104** |
+| Tests aprobados | 123 |
+| Subtests aprobados | 20 |
 
 Comando ejecutado:
 
-`python -m pytest`
+`python -m pytest -v`
 
-Resultado: 104 pruebas aprobadas, sin errores de colección.
+Resultado: 123 tests aprobados y 20 subtests aprobados, sin errores de colección.
 
-Las dos suites fueron ejecutadas por separado y finalizaron correctamente.
+La suite incluye pruebas de modelos y esquemas comunes, validaciones semánticas y operacionales, exploración filesystem y construcción del Semantic Model filesystem.
 
 La suite completa no incluye pruebas automatizadas específicas del explorador PowerPoint.
 
@@ -470,10 +529,10 @@ La siguiente etapa es la generación de Operational Proposals a partir del conoc
 
 La secuencia prevista es:
 
-1. Definir los modelos y criterios de generación de propuestas operativas.
+1. Definir los criterios de generación de propuestas operativas.
 2. Construir una primera implementación para un dominio concreto.
 3. Mantener trazabilidad hacia los modelos técnicos y semánticos.
-4. Validar las propuestas y sus requisitos de autorización y verificación.
+4. Validar las propuestas mediante las validaciones cruzadas existentes.
 5. Establecer el procedimiento de revisión explícita e incorporación al catálogo.
 
 La construcción semántica para otros dominios se abordará cuando exista una necesidad concreta.

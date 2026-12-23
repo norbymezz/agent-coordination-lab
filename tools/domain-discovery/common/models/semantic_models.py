@@ -341,6 +341,14 @@ class SemanticModel:
             for entity in technical_model.entities
         }
 
+        technical_members_by_entity = {
+            entity.entity_id: {
+                member.member_id
+                for member in entity.members
+            }
+            for entity in technical_model.entities
+        }
+
         technical_relationships = {
             relationship.relationship_id: relationship
             for relationship in technical_model.relationships
@@ -392,6 +400,39 @@ class SemanticModel:
                     raise ValueError(
                         "Unknown technical entity referenced by action: "
                         + entity_ref
+                    )
+
+            for member_ref in action.technical_member_refs:
+
+                member_entities = [
+                    entity_ref
+                    for entity_ref, member_ids in technical_members_by_entity.items()
+                    if member_ref in member_ids
+                ]
+
+                if not member_entities:
+                    raise ValueError(
+                        "Unknown technical member referenced by action: "
+                        + member_ref
+                    )
+
+                referenced_member_entities = [
+                    entity_ref
+                    for entity_ref in action.technical_entity_refs
+                    if member_ref in technical_members_by_entity[entity_ref]
+                ]
+
+                if not referenced_member_entities:
+                    raise ValueError(
+                        "Technical member does not belong to an entity "
+                        "referenced by action: "
+                        + member_ref
+                    )
+
+                if len(referenced_member_entities) > 1:
+                    raise ValueError(
+                        "Ambiguous technical member reference in action: "
+                        + member_ref
                     )
 
             self._validate_evidence_sources(
