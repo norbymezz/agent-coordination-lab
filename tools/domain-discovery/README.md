@@ -114,18 +114,46 @@ Los atributos técnicos representan valores escalares compatibles con JSON: cade
 
 ### 3.2 Semantic Model
 
-Representa conceptos y acciones con significado dentro de un dominio:
+Representa conceptos y relaciones con significado dentro de un dominio:
 
-- Conceptos.
+- Conceptos semánticos.
 - Acciones.
 - Parámetros semánticos.
 - Conceptos de entrada y salida.
 - Referencias a entidades y miembros técnicos.
-- Relaciones entre conceptos y acciones.
+- Relaciones entre conceptos.
+- Reglas de interpretación.
+- Evidencias que respaldan las interpretaciones.
 
 Una acción semántica puede involucrar varios elementos técnicos. No existe necesariamente una correspondencia uno a uno entre métodos técnicos y acciones semánticas.
 
-La construcción automática del modelo a partir de descubrimientos técnicos está pendiente.
+Implementación: `common/models/semantic_models.py`
+
+Esquema: `common/schemas/semantic-model.schema.json`
+
+El modelo permite validar su correspondencia con un Technical Model mediante `validate_against()`. Esta validación comprueba las referencias técnicas, las reglas de interpretación, las evidencias y la consistencia de las relaciones.
+
+#### Semantic Model Builder
+
+Existe una primera implementación para el dominio filesystem:
+
+`builders/semantic/filesystem/filesystem_semantic_builder.py`
+
+La función `build_filesystem_semantic_model()` recibe un `TechnicalModel` y genera un `SemanticModel`.
+
+Actualmente interpreta:
+
+- Entidades técnicas `directory` como conceptos `Directory`.
+- Entidades técnicas `file` como conceptos `File`.
+- Relaciones técnicas `contains` como relaciones semánticas entre directorios y archivos o entre directorios.
+
+Las interpretaciones conservan referencias a las entidades y relaciones técnicas que las fundamentan, junto con referencias a reglas de interpretación y evidencias.
+
+El builder no genera acciones ni propuestas operativas, no modifica el Technical Model y no incorpora operaciones al catálogo del coordinador.
+
+Su alcance está limitado a las estructuras filesystem soportadas. Los tipos de entidades y relaciones no reconocidos producen errores explícitos.
+
+La construcción semántica para otros dominios y la generación de acciones semánticas siguen pendientes.
 
 ### 3.3 Operational Proposals
 
@@ -165,13 +193,13 @@ Descubrimiento técnico
   Technical Model
         |
         v
- Interpretación semántica
+Interpretación semántica
         |
         v
    Semantic Model
         |
         v
- Formulación de propuestas
+Formulación de propuestas
         |
         v
  Operational Proposals
@@ -187,6 +215,10 @@ Evaluación para incorporación
 El descubrimiento técnico no determina por sí mismo qué funcionalidades tienen utilidad operativa.
 
 La interpretación semántica y la formulación de propuestas son actividades diferenciadas y deben conservar referencias trazables a la información técnica que las fundamenta.
+
+La primera transformación implementada es la construcción del Semantic Model filesystem a partir del Technical Model generado por el File System Explorer.
+
+Esta transformación está encapsulada en un builder independiente del mecanismo de descubrimiento. No implica que todos los dominios dispongan ya de interpretación semántica automática.
 
 ## 5. Exploradores técnicos
 
@@ -239,7 +271,7 @@ Las incidencias se conservan separadamente del Technical Model y pueden serializ
 
 #### Validación
 
-Se implementaron 19 pruebas automatizadas que cubren:
+Se implementaron 20 pruebas automatizadas que cubren:
 
 - Descubrimiento de archivos y directorios.
 - Atributos y evidencias.
@@ -372,66 +404,76 @@ jsonschema>=4.18,<5
 - Pruebas automatizadas del explorador File System.
 - Ejecución real del explorador File System.
 - Exportación y validación de un Technical Model JSON generado por el explorador.
+- Modelo semántico con referencias técnicas y reglas de interpretación.
+- Esquema JSON del Semantic Model.
+- Validación cruzada entre Semantic Model y Technical Model.
+- Semantic Model Builder para filesystem.
+- Pruebas automatizadas del Semantic Model Builder.
+- Integración verificada entre File System Explorer y Semantic Model Builder.
 
 ### Pendiente
 
 - Pruebas automatizadas específicas del resultado del explorador PowerPoint.
 - Completar la clasificación de herencia entre interfaces y la resolución de tipos externos.
 - Exploradores de Word y PowerShell.
-- Construcción automática de Semantic Models.
 - Generación automática de Operational Proposals.
 - Procedimiento de revisión e incorporación explícita al catálogo.
 
 ### Resultados de pruebas
 
-Las últimas ejecuciones reportadas fueron:
+Última ejecución de la suite completa:
 
 | Suite | Pruebas aprobadas |
 |---|---:|
-| Modelos y esquemas comunes | 63 |
-| File System Explorer | 19 |
-| **Total** | **82** |
+| Modelos y esquemas comunes | 73 |
+| File System Explorer | 20 |
+| Filesystem Semantic Model Builder | 11 |
+| **Total** | **104** |
+
+Comando ejecutado:
+
+`python -m pytest`
+
+Resultado: 104 pruebas aprobadas, sin errores de colección.
 
 Las dos suites fueron ejecutadas por separado y finalizaron correctamente.
 
-Estos resultados no incluyen pruebas automatizadas específicas del explorador PowerPoint.
+La suite completa no incluye pruebas automatizadas específicas del explorador PowerPoint.
 
 ## 9. Ejecución de pruebas
 
-Desde la raíz del repositorio, con el entorno Python y las dependencias instaladas:
-
-**Modelos y esquemas comunes**
+Desde `tools/domain-discovery`, con el entorno Python y las dependencias instaladas:
 
 ```powershell
-python -m unittest discover -s tools/domain-discovery/tests/common -v
+python -m pytest
 ```
 
-**File System Explorer**
+La suite completa incluye los modelos comunes, los exploradores y los builders.
+
+Para ejecutar una suite específica:
 
 ```powershell
-python -m unittest discover -s tools/domain-discovery/tests/discovery/filesystem -v
+python -m pytest tests/common -v
+python -m pytest tests/discovery/filesystem -v
+python -m pytest tests/builders/semantic/filesystem -v
 ```
 
-**Verificación de diferencias**
+Verificación de diferencias:
 
 ```powershell
 git diff --check
 ```
 
-Las suites comunes y de File System deben ejecutarse por separado con la organización actual de paquetes de pruebas.
-
 ## 10. Próximas etapas
 
-La secuencia de trabajo prevista es:
+La siguiente etapa es la generación de Operational Proposals a partir del conocimiento técnico y semántico disponible.
 
-1. Evaluar el Technical Model a partir de los dos dominios concretos ya explorados: File System y PowerPoint.
-2. Revisar la consistencia y utilidad de las relaciones y evidencias producidas por ambos exploradores.
-3. Completar las limitaciones identificadas en el descubrimiento de PowerPoint cuando corresponda.
-4. Abordar otros exploradores, como Word y PowerShell, según necesidades concretas.
-5. Diseñar e implementar posteriormente la construcción semántica.
-6. Diseñar e implementar la generación de propuestas operativas.
-7. Definir la revisión e incorporación explícita de operaciones al catálogo del coordinador.
+La secuencia prevista es:
 
-Cada etapa deberá contar con resultados estructurados, evidencias y pruebas verificables.
+1. Definir los modelos y criterios de generación de propuestas operativas.
+2. Construir una primera implementación para un dominio concreto.
+3. Mantener trazabilidad hacia los modelos técnicos y semánticos.
+4. Validar las propuestas y sus requisitos de autorización y verificación.
+5. Establecer el procedimiento de revisión explícita e incorporación al catálogo.
 
-La evolución de los modelos compartidos deberá apoyarse en necesidades observadas en exploradores reales, evitando generalizaciones prematuras.
+La construcción semántica para otros dominios se abordará cuando exista una necesidad concreta.

@@ -14,15 +14,13 @@ sys.path.insert(
 )
 
 PROJECT_DIR = Path(__file__).resolve().parents[3]
-DISCOVERY_DIR = PROJECT_DIR / "discovery"
 SCHEMA_DIR = PROJECT_DIR / "common" / "schemas"
 
 sys.path.insert(0, str(PROJECT_DIR))
-sys.path.insert(0, str(DISCOVERY_DIR))
 
 from common.models.domain_models import to_dict
 
-from filesystem.explorer.filesystem_explorer import (
+from discovery.filesystem.explorer.filesystem_explorer import (
     explore_filesystem,
 )
 

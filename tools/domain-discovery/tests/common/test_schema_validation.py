@@ -27,6 +27,7 @@ from common.models.domain_models import (
 from common.models.semantic_models import (
     SemanticAction,
     SemanticConcept,
+    SemanticInterpretationRule,
     SemanticModel,
     SemanticParameter,
     SemanticRelation,
@@ -139,12 +140,24 @@ class SchemaValidationTests(unittest.TestCase):
     def create_semantic_model(self):
         evidence = self.create_evidence()
 
+        rule = SemanticInterpretationRule(
+            rule_id="powerpoint.presentation.v1",
+            description=(
+                "A technical presentation entity is interpreted "
+                "as a Presentation."
+            ),
+        )
+
         concept = SemanticConcept(
             concept_id="presentation",
             name="Presentation",
             description="A presentation document.",
             category="document",
             evidence=(evidence,),
+            technical_entity_refs=("presentation",),
+            interpretation_rule_refs=(
+                "powerpoint.presentation.v1",
+            ),
         )
 
         parameter = SemanticParameter(
@@ -173,6 +186,7 @@ class SchemaValidationTests(unittest.TestCase):
             target_id="presentation",
             relation_type="produces",
             evidence=(evidence,),
+            interpretation_rule_refs=(),
         )
 
         return SemanticModel(
@@ -181,6 +195,7 @@ class SchemaValidationTests(unittest.TestCase):
             concepts=(concept,),
             actions=(action,),
             relations=(relation,),
+            interpretation_rules=(rule,),
         )
 
     def create_operational_proposal(self):
@@ -227,6 +242,52 @@ class SchemaValidationTests(unittest.TestCase):
             self.create_semantic_model(),
             self.schemas["semantic"],
         )
+
+    def test_semantic_references_must_be_unique(self):
+        data = to_dict(self.create_semantic_model())
+
+        validator = Draft202012Validator(
+            self.schemas["semantic"],
+            registry=self.registry,
+        )
+
+        duplicate_cases = (
+            (
+                "concept technical entities",
+                ("concepts", 0, "technical_entity_refs"),
+                "presentation",
+            ),
+            (
+                "concept interpretation rules",
+                ("concepts", 0, "interpretation_rule_refs"),
+                "powerpoint.presentation.v1",
+            ),
+            (
+                "relation technical relationships",
+                ("relations", 0, "technical_relationship_refs"),
+                "relationship-1",
+            ),
+            (
+                "relation interpretation rules",
+                ("relations", 0, "interpretation_rule_refs"),
+                "powerpoint.presentation.v1",
+            ),
+        )
+
+        for description, path, value in duplicate_cases:
+            with self.subTest(reference_type=description):
+                invalid_data = copy.deepcopy(data)
+
+                target = invalid_data
+
+                for key in path[:-1]:
+                    target = target[key]
+
+                target[path[-1]] = [value, value]
+
+                self.assertFalse(
+                    validator.is_valid(invalid_data)
+                )
 
     def test_operational_proposal_matches_schema(self):
         self.validate_model(

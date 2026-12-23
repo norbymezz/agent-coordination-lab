@@ -11,12 +11,20 @@ sys.path.insert(
 from common.models.semantic_models import (
     SemanticAction,
     SemanticConcept,
+    SemanticInterpretationRule,
     SemanticModel,
     SemanticParameter,
     SemanticRelation,
 )
 
-from common.models.domain_models import to_json
+from common.models.domain_models import (
+    EvidenceReference,
+    SourceReference,
+    TechnicalEntity,
+    TechnicalModel,
+    TechnicalRelationship,
+    to_json,
+)
 
 
 class SemanticModelTests(unittest.TestCase):
@@ -54,12 +62,325 @@ class SemanticModelTests(unittest.TestCase):
             actions=(action,),
         )
 
+    def create_filesystem_models(self):
+        source = SourceReference(
+            source_id="filesystem-root",
+            uri="file:///workspace",
+            title="Filesystem root",
+        )
+
+        directory = TechnicalEntity(
+            entity_id="directory-1",
+            name="workspace",
+            kind="directory",
+        )
+
+        file = TechnicalEntity(
+            entity_id="file-1",
+            name="example.txt",
+            kind="file",
+        )
+
+        technical_relationship = TechnicalRelationship(
+            relationship_id="contains-1",
+            source_entity_id="directory-1",
+            target_entity_id="file-1",
+            relationship_type="contains",
+        )
+
+        technical_model = TechnicalModel(
+            domain_id="filesystem",
+            generated_at="2026-12-22T10:00:00Z",
+            sources=(source,),
+            entities=(directory, file),
+            relationships=(technical_relationship,),
+        )
+
+        directory_rule = SemanticInterpretationRule(
+            rule_id="filesystem.directory.v1",
+            description=(
+                "A technical entity with kind 'directory' "
+                "is interpreted as Directory."
+            ),
+        )
+
+        file_rule = SemanticInterpretationRule(
+            rule_id="filesystem.file.v1",
+            description=(
+                "A technical entity with kind 'file' "
+                "is interpreted as File."
+            ),
+        )
+
+        contains_rule = SemanticInterpretationRule(
+            rule_id="filesystem.contains.v1",
+            description=(
+                "A technical relationship with type 'contains' "
+                "is interpreted as contains."
+            ),
+        )
+
+        directory_concept = SemanticConcept(
+            concept_id="Directory",
+            name="Directory",
+            description="A filesystem directory.",
+            category="filesystem_object",
+            technical_entity_refs=("directory-1",),
+            interpretation_rule_refs=("filesystem.directory.v1",),
+        )
+
+        file_concept = SemanticConcept(
+            concept_id="File",
+            name="File",
+            description="A filesystem file.",
+            category="filesystem_object",
+            technical_entity_refs=("file-1",),
+            interpretation_rule_refs=("filesystem.file.v1",),
+        )
+
+        contains_relation = SemanticRelation(
+            relation_id="directory-contains-file",
+            source_id="Directory",
+            target_id="File",
+            relation_type="contains",
+            technical_relationship_refs=("contains-1",),
+            interpretation_rule_refs=("filesystem.contains.v1",),
+        )
+
+        semantic_model = SemanticModel(
+            domain_id="filesystem",
+            generated_at="2026-12-22T10:00:00Z",
+            concepts=(directory_concept, file_concept),
+            relations=(contains_relation,),
+            interpretation_rules=(
+                directory_rule,
+                file_rule,
+                contains_rule,
+            ),
+        )
+
+        return technical_model, semantic_model
+
     def test_model_creation(self):
         model = self.create_model()
 
         self.assertEqual(model.domain_id, "powerpoint")
         self.assertEqual(len(model.concepts), 1)
         self.assertEqual(len(model.actions), 1)
+
+    def test_validate_against_accepts_consistent_models(self):
+        technical_model, semantic_model = (
+            self.create_filesystem_models()
+        )
+
+        semantic_model.validate_against(technical_model)
+
+    def test_validate_against_rejects_unknown_technical_entity(self):
+        technical_model, semantic_model = (
+            self.create_filesystem_models()
+        )
+
+        invalid_directory = SemanticConcept(
+            concept_id="Directory",
+            name="Directory",
+            description="A filesystem directory.",
+            category="filesystem_object",
+            technical_entity_refs=("missing-directory",),
+            interpretation_rule_refs=("filesystem.directory.v1",),
+        )
+
+        invalid_semantic_model = SemanticModel(
+            domain_id="filesystem",
+            generated_at="2026-12-22T10:00:00Z",
+            concepts=(
+                invalid_directory,
+                semantic_model.concepts[1],
+            ),
+            relations=semantic_model.relations,
+            interpretation_rules=semantic_model.interpretation_rules,
+        )
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "Unknown technical entity",
+        ):
+            invalid_semantic_model.validate_against(technical_model)
+
+    def test_validate_against_rejects_mismatched_relationship_endpoints(self):
+        technical_model, semantic_model = (
+            self.create_filesystem_models()
+        )
+
+        invalid_relation = SemanticRelation(
+            relation_id="directory-contains-directory",
+            source_id="Directory",
+            target_id="Directory",
+            relation_type="contains",
+            technical_relationship_refs=("contains-1",),
+            interpretation_rule_refs=("filesystem.contains.v1",),
+        )
+
+        invalid_semantic_model = SemanticModel(
+            domain_id="filesystem",
+            generated_at="2026-12-22T10:00:00Z",
+            concepts=semantic_model.concepts,
+            relations=(invalid_relation,),
+            interpretation_rules=semantic_model.interpretation_rules,
+        )
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "Technical relationship target does not match",
+        ):
+            invalid_semantic_model.validate_against(technical_model)
+
+    def test_validate_against_rejects_unknown_technical_relationship(self):
+        technical_model, semantic_model = (
+            self.create_filesystem_models()
+        )
+
+        invalid_relation = SemanticRelation(
+            relation_id="directory-contains-file",
+            source_id="Directory",
+            target_id="File",
+            relation_type="contains",
+            technical_relationship_refs=("missing-relationship",),
+            interpretation_rule_refs=("filesystem.contains.v1",),
+        )
+
+        invalid_semantic_model = SemanticModel(
+            domain_id="filesystem",
+            generated_at="2026-12-22T10:00:00Z",
+            concepts=semantic_model.concepts,
+            relations=(invalid_relation,),
+            interpretation_rules=semantic_model.interpretation_rules,
+        )
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "Unknown technical relationship",
+        ):
+            invalid_semantic_model.validate_against(technical_model)
+
+    def test_validate_against_rejects_different_domains(self):
+        technical_model, semantic_model = (
+            self.create_filesystem_models()
+        )
+
+        incompatible_technical_model = TechnicalModel(
+            domain_id="powerpoint",
+            generated_at=technical_model.generated_at,
+            sources=technical_model.sources,
+            entities=technical_model.entities,
+            relationships=technical_model.relationships,
+        )
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "domain",
+        ):
+            semantic_model.validate_against(
+                incompatible_technical_model
+            )
+
+    def test_validate_against_rejects_unknown_evidence_source(self):
+        technical_model, semantic_model = (
+            self.create_filesystem_models()
+        )
+
+        invalid_directory = SemanticConcept(
+            concept_id="Directory",
+            name="Directory",
+            description="A filesystem directory.",
+            category="filesystem_object",
+            evidence=(
+                EvidenceReference(
+                    source_id="missing-source",
+                    locator="directory-1",
+                ),
+            ),
+            technical_entity_refs=("directory-1",),
+            interpretation_rule_refs=("filesystem.directory.v1",),
+        )
+
+        invalid_semantic_model = SemanticModel(
+            domain_id="filesystem",
+            generated_at="2026-12-22T10:00:00Z",
+            concepts=(
+                invalid_directory,
+                semantic_model.concepts[1],
+            ),
+            relations=semantic_model.relations,
+            interpretation_rules=semantic_model.interpretation_rules,
+        )
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "Unknown evidence source",
+        ):
+            invalid_semantic_model.validate_against(technical_model)
+
+    def test_validate_against_accepts_valid_evidence_sources(self):
+        technical_model, semantic_model = (
+            self.create_filesystem_models()
+        )
+
+        valid_evidence = EvidenceReference(
+            source_id="filesystem-root",
+            locator="directory-1",
+        )
+
+        directory = SemanticConcept(
+            concept_id="Directory",
+            name="Directory",
+            description="A filesystem directory.",
+            category="filesystem_object",
+            evidence=(valid_evidence,),
+            technical_entity_refs=("directory-1",),
+            interpretation_rule_refs=("filesystem.directory.v1",),
+        )
+
+        valid_semantic_model = SemanticModel(
+            domain_id="filesystem",
+            generated_at="2026-12-22T10:00:00Z",
+            concepts=(
+                directory,
+                semantic_model.concepts[1],
+            ),
+            relations=semantic_model.relations,
+            interpretation_rules=semantic_model.interpretation_rules,
+        )
+
+        valid_semantic_model.validate_against(technical_model)
+
+    def test_validate_against_rejects_invalid_technical_model_type(self):
+        _, semantic_model = self.create_filesystem_models()
+
+        with self.assertRaisesRegex(
+            TypeError,
+            "TechnicalModel",
+        ):
+            semantic_model.validate_against({})
+
+    def test_model_rejects_unknown_interpretation_rule(self):
+        with self.assertRaisesRegex(
+            ValueError,
+            "Unknown interpretation rule referenced",
+        ):
+            SemanticModel(
+                domain_id="filesystem",
+                generated_at="2026-12-22T10:00:00Z",
+                concepts=(
+                    SemanticConcept(
+                        concept_id="Directory",
+                        name="Directory",
+                        description="A filesystem directory.",
+                        category="filesystem_object",
+                        technical_entity_refs=("directory-1",),
+                        interpretation_rule_refs=("missing.rule",),
+                    ),
+                ),
+            )
 
     def test_action_can_reference_multiple_technical_members(self):
         action = SemanticAction(
