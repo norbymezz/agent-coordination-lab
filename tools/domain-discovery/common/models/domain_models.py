@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from typing import Optional, Tuple
 import json
-
+import math
 
 def _require_non_empty(value: str, field_name: str) -> None:
     if not isinstance(value, str) or not value.strip():
@@ -88,6 +88,41 @@ class TechnicalParameter:
             ),
         )
 
+@dataclass(frozen=True)
+class TechnicalAttribute:
+    """Describes a concrete scalar attribute of a technical entity."""
+
+    attribute_id: str
+    name: str
+    value: object
+    value_type: Optional[str] = None
+    evidence: Tuple[EvidenceReference, ...] = ()
+
+    def __post_init__(self) -> None:
+        _require_non_empty(self.attribute_id, "attribute_id")
+        _require_non_empty(self.name, "attribute name")
+
+        if self.value is not None and type(self.value) not in (
+            str, int, float, bool
+        ):
+            raise TypeError(
+                "attribute value must be a JSON scalar"
+            )
+
+        if isinstance(self.value, float) and not math.isfinite(self.value):
+            raise ValueError(
+                "attribute value must be a finite number"
+            )
+
+        object.__setattr__(
+            self,
+            "evidence",
+            _normalize_tuple(
+                self.evidence,
+                "attribute evidence",
+                EvidenceReference,
+            ),
+        )
 
 @dataclass(frozen=True)
 class TechnicalMember:
@@ -138,6 +173,7 @@ class TechnicalEntity:
     description: Optional[str] = None
     members: Tuple[TechnicalMember, ...] = ()
     evidence: Tuple[EvidenceReference, ...] = ()
+    attributes: Tuple[TechnicalAttribute, ...] = ()
 
     def __post_init__(self) -> None:
         _require_non_empty(self.entity_id, "entity_id")
@@ -166,6 +202,20 @@ class TechnicalEntity:
         _validate_unique_ids(
             tuple(member.member_id for member in self.members),
             "member_id",
+        )
+
+        object.__setattr__(
+            self,
+            "attributes",
+            _normalize_tuple(
+                self.attributes,
+                "entity attributes",
+                TechnicalAttribute,
+            ),
+        )
+        _validate_unique_ids(
+            tuple(attribute.attribute_id for attribute in self.attributes),
+            "attribute_id",
         )
 
 
@@ -302,6 +352,9 @@ class TechnicalModel:
 
         for entity in self.entities:
             evidence.extend(entity.evidence)
+
+            for attribute in entity.attributes:
+                evidence.extend(attribute.evidence)
 
             for member in entity.members:
                 evidence.extend(member.evidence)

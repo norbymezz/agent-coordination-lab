@@ -12,6 +12,7 @@ from common.models.domain_models import (
     SourceReference,
     EvidenceReference,
     TechnicalParameter,
+    TechnicalAttribute,
     TechnicalEntity,
     TechnicalMember,
     TechnicalModel,
@@ -293,6 +294,133 @@ class TechnicalModelTests(unittest.TestCase):
                 relationship_type="implements",
                 implementation_index="2",
             )
+
+
+    def test_technical_attribute_accepts_json_scalars(self):
+        values = ("text", 42, 3.14, True, None)
+
+        for index, value in enumerate(values):
+            with self.subTest(value=value):
+                attribute = TechnicalAttribute(
+                    attribute_id=f"attribute-{index}",
+                    name="Value",
+                    value=value,
+                )
+                self.assertEqual(attribute.value, value)
+
+    def test_technical_attribute_rejects_compound_values(self):
+        for value in ([1, 2], {"key": "value"}, (1, 2)):
+            with self.subTest(value=value):
+                with self.assertRaises(TypeError):
+                    TechnicalAttribute(
+                        attribute_id="attribute-1",
+                        name="Invalid",
+                        value=value,
+                    )
+
+    def test_technical_attribute_rejects_non_finite_numbers(self):
+        for value in (float("nan"), float("inf"), float("-inf")):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    TechnicalAttribute(
+                        attribute_id="attribute-1",
+                        name="Invalid",
+                        value=value,
+                    )
+
+    def test_duplicate_attribute_ids_within_entity_are_rejected(self):
+        attribute_a = TechnicalAttribute(
+            attribute_id="size",
+            name="Size",
+            value=100,
+        )
+        attribute_b = TechnicalAttribute(
+            attribute_id="size",
+            name="Width",
+            value=200,
+        )
+
+        with self.assertRaises(ValueError):
+            TechnicalEntity(
+                entity_id="file",
+                name="File",
+                kind="filesystem-file",
+                attributes=(attribute_a, attribute_b),
+            )
+
+    def test_unknown_attribute_evidence_source_is_rejected(self):
+        attribute = TechnicalAttribute(
+            attribute_id="size",
+            name="Size",
+            value=100,
+            evidence=(
+                EvidenceReference(
+                    source_id="missing-source",
+                    locator="file.size",
+                ),
+            ),
+        )
+
+        entity = TechnicalEntity(
+            entity_id="file",
+            name="File",
+            kind="filesystem-file",
+            attributes=(attribute,),
+        )
+
+        with self.assertRaises(ValueError):
+            TechnicalModel(
+                domain_id="filesystem",
+                generated_at="2026-12-22T10:00:00Z",
+                entities=(entity,),
+            )
+
+    def test_attribute_evidence_is_validated(self):
+        source = SourceReference(
+            source_id="filesystem-root",
+            uri="file:///tmp",
+            title="Filesystem root",
+        )
+        evidence = EvidenceReference(
+            source_id="filesystem-root",
+            locator="/tmp/example.txt:size",
+        )
+        attribute = TechnicalAttribute(
+            attribute_id="size",
+            name="Size",
+            value=1024,
+            evidence=(evidence,),
+        )
+        entity = TechnicalEntity(
+            entity_id="file",
+            name="example.txt",
+            kind="filesystem-file",
+            attributes=(attribute,),
+        )
+
+        model = TechnicalModel(
+            domain_id="filesystem",
+            generated_at="2026-12-22T10:00:00Z",
+            sources=(source,),
+            entities=(entity,),
+        )
+
+        self.assertEqual(len(model.entities), 1)
+
+    def test_attribute_collections_are_normalized_to_tuples(self):
+        attribute = TechnicalAttribute(
+            attribute_id="size",
+            name="Size",
+            value=1024,
+        )
+        entity = TechnicalEntity(
+            entity_id="file",
+            name="example.txt",
+            kind="filesystem-file",
+            attributes=[attribute],
+        )
+
+        self.assertIsInstance(entity.attributes, tuple)
 
 if __name__ == "__main__":
     unittest.main()

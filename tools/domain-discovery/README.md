@@ -11,6 +11,7 @@ Domain Discovery es una herramienta de descubrimiento y construcción de conocim
 Domain Discovery permite:
 
 - Identificar entidades, interfaces, métodos, parámetros, tipos y relaciones técnicas.
+- Describir recursos y estructuras de dominios mediante modelos técnicos.
 - Representar conceptos y acciones con significado dentro de un dominio.
 - Formular propuestas de operaciones con parámetros, precondiciones, efectos, autorizaciones y criterios de verificación.
 - Mantener evidencia y trazabilidad hacia las fuentes utilizadas.
@@ -24,40 +25,40 @@ El proceso se divide en etapas diferenciadas:
 4. **Proponer:** formular posibles operaciones reutilizables.
 5. **Habilitar:** revisar e incorporar explícitamente operaciones al catálogo del coordinador.
 
-Las etapas semántica y de propuestas operativas son objetivos del diseño, pero sus procesos de construcción automática todavía no están implementados.
+Las definiciones de los modelos técnicos, semánticos y operacionales están separadas. La construcción automática de modelos semánticos y propuestas operativas todavía no está implementada.
 
 ## 2. Arquitectura y organización actual
 
-La estructura versionada actual es:
+La estructura relevante de Domain Discovery es:
 
 ```text
 tools/domain-discovery/
 ├── common/
 │   ├── models/
-│   │   ├── domain_models.py
-│   │   ├── semantic_models.py
-│   │   └── operational_models.py
+│   │   └── domain_models.py
 │   └── schemas/
 │       ├── common.schema.json
-│       ├── technical-model.schema.json
-│       ├── semantic-model.schema.json
-│       └── operational-proposal.schema.json
+│       └── technical-model.schema.json
 ├── discovery/
+│   ├── filesystem/
+│   │   └── explorer/
+│   │       └── filesystem_explorer.py
 │   └── powerpoint/
 │       └── typelib-explorer/
 │           ├── TypelibExplorer.csproj
 │           └── Program.cs
 ├── tests/
-│   └── common/
-│       ├── test_domain_models.py
-│       ├── test_semantic_models.py
-│       ├── test_operational_models.py
-│       └── test_schema_validation.py
+│   ├── common/
+│   │   ├── test_domain_models.py
+│   │   └── test_schema_validation.py
+│   └── discovery/
+│       └── filesystem/
+│           └── test_filesystem_explorer.py
 ├── README.md
 └── requirements.txt
 ```
 
-Esta estructura describe los componentes existentes, no todos los dominios o directorios previstos.
+Esta estructura representa los componentes relevantes de la implementación actual, no todos los dominios o directorios que podrían incorporarse posteriormente.
 
 ### common
 
@@ -67,15 +68,20 @@ Contiene los modelos de datos compartidos y los esquemas JSON que validan sus re
 
 Contiene exploradores técnicos específicos de cada dominio. Cada explorador produce información estructurada conforme al Technical Model.
 
-Actualmente existe un explorador para la Type Library de PowerPoint. File System, Word y PowerShell son dominios previstos, todavía sin exploradores implementados.
+Actualmente existen implementaciones para:
 
-### builders
+- File System.
+- PowerPoint Type Library.
 
-La construcción semántica y la generación de propuestas operativas son etapas previstas. Todavía no existen builders implementados ni un proceso automático general que transforme descubrimientos técnicos en esos modelos.
+Word y PowerShell son dominios previstos, todavía sin exploradores implementados.
+
+### Builders
+
+La construcción semántica y la generación de propuestas operativas son etapas previstas. No existe todavía un proceso automático general que transforme descubrimientos técnicos en esos modelos.
 
 ### tests
 
-Contiene las pruebas de los modelos comunes y sus esquemas. Las pruebas específicas de exploradores se incorporarán junto con cada implementación.
+Contiene pruebas de los modelos comunes, sus esquemas y los exploradores implementados.
 
 ## 3. Modelos de conocimiento
 
@@ -88,6 +94,7 @@ Describe la estructura técnica de un dominio:
 - Entidades.
 - Miembros y funcionalidades.
 - Parámetros y tipos.
+- Atributos.
 - Relaciones entre entidades.
 - Fuentes de información.
 - Evidencias que respaldan los elementos descubiertos.
@@ -96,7 +103,14 @@ Representa qué existe y cómo se expone técnicamente, sin atribuir necesariame
 
 Implementación: `common/models/domain_models.py`
 
-Esquema: `common/schemas/technical-model.schema.json`
+Esquemas:
+
+- `common/schemas/common.schema.json`
+- `common/schemas/technical-model.schema.json`
+
+Los modelos utilizan dataclasses inmutables y validaciones de sus invariantes.
+
+Los atributos técnicos representan valores escalares compatibles con JSON: cadenas, números finitos, booleanos o valores nulos. No representan estructuras arbitrarias de listas u objetos.
 
 ### 3.2 Semantic Model
 
@@ -111,11 +125,7 @@ Representa conceptos y acciones con significado dentro de un dominio:
 
 Una acción semántica puede involucrar varios elementos técnicos. No existe necesariamente una correspondencia uno a uno entre métodos técnicos y acciones semánticas.
 
-Modelo: `common/models/semantic_models.py`
-
-Esquema: `common/schemas/semantic-model.schema.json`
-
-La definición del modelo está implementada; su construcción automática a partir de descubrimientos técnicos está pendiente.
+La construcción automática del modelo a partir de descubrimientos técnicos está pendiente.
 
 ### 3.3 Operational Proposals
 
@@ -131,7 +141,7 @@ Representa propuestas de operaciones que podrían incorporarse al sistema de coo
 - Estado de revisión.
 - Evidencias.
 
-Estados definidos:
+Los estados de revisión definidos son:
 
 | Estado | Significado |
 |---|---|
@@ -142,11 +152,7 @@ Estados definidos:
 
 El último estado no significa que la operación esté habilitada ni que pueda ejecutarse.
 
-Modelo: `common/models/operational_models.py`
-
-Esquema: `common/schemas/operational-proposal.schema.json`
-
-La definición del modelo está implementada; la generación automática de propuestas está pendiente.
+La generación automática de propuestas está pendiente.
 
 ## 4. Flujo de construcción del conocimiento
 
@@ -178,11 +184,93 @@ Evaluación para incorporación
    al catálogo operativo
 ```
 
-El descubrimiento técnico no determina por sí mismo qué funcionalidades tienen utilidad operativa. La interpretación semántica y la formulación de propuestas son actividades diferenciadas y deben conservar referencias trazables a la información técnica que las fundamenta.
+El descubrimiento técnico no determina por sí mismo qué funcionalidades tienen utilidad operativa.
+
+La interpretación semántica y la formulación de propuestas son actividades diferenciadas y deben conservar referencias trazables a la información técnica que las fundamenta.
 
 ## 5. Exploradores técnicos
 
-### 5.1 PowerPoint Type Library Explorer
+### 5.1 File System Explorer
+
+**Estado: implementado y validado.**
+
+Ubicación:
+
+`discovery/filesystem/explorer/filesystem_explorer.py`
+
+Implementación en Python.
+
+El explorador inspecciona una o más raíces explícitas del sistema de archivos y genera un Technical Model.
+
+Características implementadas:
+
+- Recorrido recursivo.
+- Profundidad máxima configurable.
+- Identificación de archivos y directorios.
+- Registro de rutas y nombres.
+- Registro de extensiones para archivos.
+- Registro de tamaños para archivos.
+- Registro de fechas de modificación cuando están disponibles.
+- Relaciones `contains` entre directorios y sus contenidos.
+- Fuentes y evidencias asociadas a la información descubierta.
+- Identificadores deterministas derivados de rutas normalizadas.
+- Registro de incidencias de acceso sin interrumpir necesariamente toda la exploración.
+
+La profundidad se interpreta de la siguiente manera:
+
+| Profundidad | Alcance |
+|---|---|
+| `0` | Solo la raíz. |
+| `1` | Raíz y elementos directos. |
+| `2` | Incluye un nivel adicional de descendientes. |
+| `None` | Recorrido sin límite de profundidad configurado. |
+
+**Restricciones de seguridad y alcance:**
+
+- No modifica archivos ni directorios.
+- No crea ni elimina recursos.
+- No lee el contenido de los archivos.
+- No inspecciona permisos.
+- No sigue enlaces simbólicos ni puntos de reanálisis.
+- Rechaza raíces anidadas o solapadas para evitar duplicaciones y ambigüedades.
+- Las raíces idénticas se procesan una sola vez.
+
+Las incidencias se conservan separadamente del Technical Model y pueden serializarse mediante `issues_to_json()`.
+
+#### Validación
+
+Se implementaron 19 pruebas automatizadas que cubren:
+
+- Descubrimiento de archivos y directorios.
+- Atributos y evidencias.
+- Relaciones `contains`.
+- Límites de profundidad.
+- Determinismo de identificadores.
+- Múltiples raíces independientes.
+- Rechazo de raíces anidadas.
+- Eliminación de raíces duplicadas.
+- Rutas inexistentes o inválidas.
+- Manejo de enlaces simbólicos.
+- Serialización de incidencias.
+- Validación contra JSON Schema.
+
+Todas las pruebas fueron aprobadas.
+
+También se realizó una ejecución real sobre una estructura temporal de directorios y archivos. El resultado se serializó y validó contra el esquema JSON.
+
+Resultado de esa ejecución:
+
+| Métrica | Resultado |
+|---|---:|
+| Fuentes | 1 |
+| Entidades | 6 |
+| Relaciones | 5 |
+| Incidencias | 0 |
+| Tamaño del JSON exportado | 15.848 bytes |
+
+La estructura descubierta contenía tres directorios y tres archivos. La exportación JSON fue generada correctamente y la validación contra JSON Schema terminó con resultado `VALID`.
+
+### 5.2 PowerPoint Type Library Explorer
 
 **Estado: implementado y ejecutado correctamente en el entorno de desarrollo.**
 
@@ -192,7 +280,7 @@ Ubicación:
 
 Tecnología: C# sobre .NET 9 para Windows.
 
-El explorador inspecciona la Type Library registrada de Microsoft PowerPoint mediante interfaces de Type Library/COM, sin iniciar PowerPoint ni conectarse a una instancia abierta de la aplicación.
+El explorador inspecciona la Type Library de Microsoft PowerPoint mediante interfaces de Type Library/COM, sin iniciar PowerPoint ni conectarse a una instancia abierta de la aplicación.
 
 La ejecución reportada produjo:
 
@@ -215,21 +303,13 @@ El resultado fue validado contra el JSON Schema correspondiente. La compilación
 - La inspección de la Type Library no equivale a descubrir ni ejecutar todas las operaciones posibles mediante COM Automation.
 - La ruta de origen declarada en el modelo debe contrastarse con la ubicación real de la Type Library registrada; no debe asumirse que una ruta descriptiva hardcodeada es la ruta efectivamente resuelta.
 
-Este explorador constituye la primera implementación concreta del proceso de descubrimiento técnico.
-
-### 5.2 File System
-
-**Estado: próximo explorador previsto; todavía no implementado.**
-
-La primera versión tendrá alcance exclusivamente de lectura. Su objetivo será describir una selección acotada del sistema de archivos mediante el Technical Model.
-
-El diseño deberá precisar límites de recorrido, profundidad, recursos incluidos y tratamiento de permisos y errores de acceso. No deberá ejecutar operaciones mutantes ni modificar archivos o configuraciones.
+Este explorador constituye una implementación concreta de descubrimiento de estructuras de interfaces y funcionalidades expuestas por una aplicación.
 
 ### 5.3 Word y PowerShell
 
 **Estado: previstos; todavía no implementados.**
 
-Sus mecanismos de descubrimiento se definirán al abordar cada dominio. No se presupone que deban utilizar el mismo mecanismo técnico que el explorador de PowerPoint.
+Sus mecanismos de descubrimiento se definirán al abordar cada dominio. No se presupone que deban utilizar el mismo mecanismo técnico que los exploradores existentes.
 
 ## 6. Relación con el coordinador
 
@@ -263,7 +343,8 @@ Entre las invariantes implementadas se encuentran:
 - Normalización de colecciones.
 - Unicidad de identificadores.
 - Validación de referencias internas cuando corresponde.
-- Validación de estados admitidos.
+- Validación de valores escalares de atributos.
+- Validación de evidencias contra las fuentes disponibles.
 
 Los esquemas JSON utilizan JSON Schema Draft 2020-12.
 
@@ -282,55 +363,75 @@ jsonschema>=4.18,<5
 
 ### Implementado
 
-- Modelos técnicos, semánticos y de propuestas operativas.
-- Esquemas JSON correspondientes.
-- Validaciones de modelos y esquemas.
-- Pruebas de los modelos y esquemas comunes.
+- Modelo técnico y serialización.
+- Esquemas JSON del modelo técnico.
+- Validaciones del modelo y de sus esquemas.
+- Atributos técnicos escalares con evidencia.
 - PowerPoint Type Library Explorer.
+- File System Explorer de solo lectura.
+- Pruebas automatizadas del explorador File System.
+- Ejecución real del explorador File System.
+- Exportación y validación de un Technical Model JSON generado por el explorador.
 
 ### Pendiente
 
-- File System Explorer de solo lectura.
-- Pruebas automatizadas del resultado del explorador PowerPoint.
+- Pruebas automatizadas específicas del resultado del explorador PowerPoint.
 - Completar la clasificación de herencia entre interfaces y la resolución de tipos externos.
 - Exploradores de Word y PowerShell.
-- Builders para construir Semantic Models.
-- Builders para generar Operational Proposals.
-- Procedimiento de revisión e incorporación al catálogo.
+- Construcción automática de Semantic Models.
+- Generación automática de Operational Proposals.
+- Procedimiento de revisión e incorporación explícita al catálogo.
 
-### Suite de pruebas de modelos y esquemas
+### Resultados de pruebas
 
-Conteo de pruebas reportado para la suite común:
+Las últimas ejecuciones reportadas fueron:
 
-| Componente | Pruebas |
+| Suite | Pruebas aprobadas |
 |---|---:|
-| Modelo técnico | 15 |
-| Modelo semántico | 14 |
-| Modelo operacional | 16 |
-| Validación de esquemas | 7 |
-| **Total** | **52** |
+| Modelos y esquemas comunes | 63 |
+| File System Explorer | 19 |
+| **Total** | **82** |
 
-Las 52 pruebas fueron ejecutadas y aprobadas en el entorno de desarrollo. Este conteo corresponde a la suite común; no representa pruebas del explorador PowerPoint.
+Las dos suites fueron ejecutadas por separado y finalizaron correctamente.
+
+Estos resultados no incluyen pruebas automatizadas específicas del explorador PowerPoint.
 
 ## 9. Ejecución de pruebas
 
 Desde la raíz del repositorio, con el entorno Python y las dependencias instaladas:
 
+**Modelos y esquemas comunes**
+
 ```powershell
-python -m pytest tools/domain-discovery/tests/common -v
+python -m unittest discover -s tools/domain-discovery/tests/common -v
 ```
+
+**File System Explorer**
+
+```powershell
+python -m unittest discover -s tools/domain-discovery/tests/discovery/filesystem -v
+```
+
+**Verificación de diferencias**
+
+```powershell
+git diff --check
+```
+
+Las suites comunes y de File System deben ejecutarse por separado con la organización actual de paquetes de pruebas.
 
 ## 10. Próximas etapas
 
 La secuencia de trabajo prevista es:
 
-1. Diseñar el alcance y la representación técnica del File System Explorer, exclusivamente de lectura.
-2. Implementar el explorador y sus pruebas con resultados reproducibles y evidencia trazable.
-3. Evaluar el Technical Model a partir de los dos dominios concretos: File System y PowerPoint.
-4. Completar las limitaciones identificadas en el descubrimiento de PowerPoint cuando corresponda.
-5. Abordar otros exploradores, como Word y PowerShell, según necesidades concretas.
-6. Diseñar e implementar posteriormente la construcción semántica.
-7. Diseñar e implementar la generación de propuestas operativas.
-8. Definir la revisión e incorporación explícita de operaciones al catálogo del coordinador.
+1. Evaluar el Technical Model a partir de los dos dominios concretos ya explorados: File System y PowerPoint.
+2. Revisar la consistencia y utilidad de las relaciones y evidencias producidas por ambos exploradores.
+3. Completar las limitaciones identificadas en el descubrimiento de PowerPoint cuando corresponda.
+4. Abordar otros exploradores, como Word y PowerShell, según necesidades concretas.
+5. Diseñar e implementar posteriormente la construcción semántica.
+6. Diseñar e implementar la generación de propuestas operativas.
+7. Definir la revisión e incorporación explícita de operaciones al catálogo del coordinador.
 
-Cada etapa deberá contar con resultados estructurados, evidencias y pruebas verificables. La evolución de los modelos compartidos deberá apoyarse en necesidades observadas en exploradores reales, evitando generalizaciones prematuras.
+Cada etapa deberá contar con resultados estructurados, evidencias y pruebas verificables.
+
+La evolución de los modelos compartidos deberá apoyarse en necesidades observadas en exploradores reales, evitando generalizaciones prematuras.

@@ -15,6 +15,7 @@ sys.path.insert(
 from common.models.domain_models import (
     EvidenceReference,
     SourceReference,
+    TechnicalAttribute,
     TechnicalEntity,
     TechnicalMember,
     TechnicalModel,
@@ -295,6 +296,88 @@ class SchemaValidationTests(unittest.TestCase):
         )
 
         self.assertFalse(validator.is_valid(data))
+
+    def test_technical_model_with_attributes_matches_schema(self):
+        source = SourceReference(
+            source_id="filesystem-root",
+            uri="file:///tmp",
+            title="Filesystem root",
+        )
+        evidence = EvidenceReference(
+            source_id="filesystem-root",
+            locator="/tmp/example.txt:size",
+        )
+        attribute = TechnicalAttribute(
+            attribute_id="size",
+            name="Size",
+            value=1024,
+            value_type="integer",
+            evidence=(evidence,),
+        )
+        entity = TechnicalEntity(
+            entity_id="file",
+            name="example.txt",
+            kind="filesystem-file",
+            attributes=(attribute,),
+        )
+        model = TechnicalModel(
+            domain_id="filesystem",
+            generated_at="2026-12-22T10:00:00Z",
+            sources=(source,),
+            entities=(entity,),
+        )
+
+        self.validate_model(model, self.schemas["technical"])
+
+    def test_technical_schema_accepts_legacy_entity_without_attributes(self):
+        data = to_dict(self.create_technical_model())
+
+        for entity in data["entities"]:
+            entity.pop("attributes", None)
+
+        validator = Draft202012Validator(
+            self.schemas["technical"],
+            registry=self.registry,
+        )
+
+        self.assertTrue(validator.is_valid(data))
+
+    def test_technical_schema_rejects_attribute_without_id(self):
+        data = to_dict(self.create_technical_model())
+        data["entities"][0]["attributes"] = [
+            {
+                "name": "Size",
+                "value": 1024,
+                "evidence": [],
+            }
+        ]
+
+        validator = Draft202012Validator(
+            self.schemas["technical"],
+            registry=self.registry,
+        )
+
+        self.assertFalse(validator.is_valid(data))
+
+    def test_technical_schema_rejects_compound_attribute_values(self):
+        for value in ([1, 2], {"key": "value"}):
+            with self.subTest(value=value):
+                data = to_dict(self.create_technical_model())
+                data["entities"][0]["attributes"] = [
+                    {
+                        "attribute_id": "invalid",
+                        "name": "Invalid",
+                        "value": value,
+                        "evidence": [],
+                    }
+                ]
+
+                validator = Draft202012Validator(
+                    self.schemas["technical"],
+                    registry=self.registry,
+                )
+
+                self.assertFalse(validator.is_valid(data))
 
 if __name__ == "__main__":
     unittest.main()

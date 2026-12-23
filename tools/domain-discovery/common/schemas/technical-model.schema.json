@@ -147,6 +147,38 @@
             "items": {
               "$ref": "common.schema.json#/$defs/EvidenceReference"
             }
+          },
+          "attributes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["attribute_id", "name", "value", "evidence"],
+              "properties": {
+                "attribute_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "\\S"
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "\\S"
+                },
+                "value": {
+                  "type": ["string", "number", "integer", "boolean", "null"]
+                },
+                "value_type": {
+                  "type": ["string", "null"]
+                },
+                "evidence": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "common.schema.json#/$defs/EvidenceReference"
+                  }
+                }
+              },
+              "additionalProperties": false
+            }
           }
         },
         "additionalProperties": false
