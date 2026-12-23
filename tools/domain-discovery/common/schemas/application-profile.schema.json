@@ -1,0 +1,175 @@
+
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://domain-discovery.invalid/schemas/application-profile.schema.json",
+  "title": "Application Profile",
+  "description": "Describes an application identity, one concrete installation, compatible technical mechanisms, and discovery evidence.",
+  "type": "object",
+  "required": [
+    "profile_id",
+    "application",
+    "installation",
+    "mechanisms",
+    "sources",
+    "generated_at",
+    "schema_version"
+  ],
+  "properties": {
+    "profile_id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    },
+    "application": {
+      "$ref": "#/$defs/ApplicationIdentity"
+    },
+    "installation": {
+      "$ref": "#/$defs/ApplicationInstallation"
+    },
+    "mechanisms": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ApplicationMechanism"
+      }
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/SourceReference"
+      }
+    },
+    "generated_at": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    },
+    "schema_version": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    }
+  },
+  "$defs": {
+    "ApplicationIdentity": {
+      "type": "object",
+      "required": [
+        "application_id",
+        "name",
+        "publisher",
+        "evidence"
+      ],
+      "properties": {
+        "application_id": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "publisher": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "common.schema.json#/$defs/EvidenceReference"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "ApplicationInstallation": {
+      "type": "object",
+      "required": [
+        "installation_id",
+        "version",
+        "platform",
+        "architecture",
+        "edition",
+        "install_location",
+        "evidence"
+      ],
+      "properties": {
+        "installation_id": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "platform": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "architecture": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "edition": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "install_location": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "common.schema.json#/$defs/EvidenceReference"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "ApplicationMechanism": {
+      "type": "object",
+      "required": [
+        "mechanism_id",
+        "description",
+        "evidence"
+      ],
+      "properties": {
+        "mechanism_id": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "common.schema.json#/$defs/EvidenceReference"
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

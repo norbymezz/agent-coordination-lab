@@ -284,6 +284,81 @@ class OperationalProposalBuilderTests(unittest.TestCase):
                 "create_presentation",
             )
 
+    def test_preserves_multiple_technical_members_of_one_semantic_action(self):
+        technical_model, semantic_model = self.create_models()
+
+        original_entity = technical_model.entities[0]
+
+        second_member = TechnicalMember(
+            member_id="slides_add",
+            name="Add",
+            kind="method",
+        )
+
+        updated_entity = TechnicalEntity(
+            entity_id=original_entity.entity_id,
+            name=original_entity.name,
+            kind=original_entity.kind,
+            members=(
+                *original_entity.members,
+                second_member,
+            ),
+        )
+
+        technical_model = TechnicalModel(
+            domain_id=technical_model.domain_id,
+            generated_at=technical_model.generated_at,
+            sources=technical_model.sources,
+            entities=(updated_entity,),
+        )
+
+        original_action = semantic_model.actions[0]
+
+        updated_action = SemanticAction(
+            action_id=original_action.action_id,
+            name=original_action.name,
+            description=original_action.description,
+            parameters=original_action.parameters,
+            technical_entity_refs=original_action.technical_entity_refs,
+            technical_member_refs=(
+                *original_action.technical_member_refs,
+                TechnicalMemberReference(
+                    entity_id="presentation",
+                    member_id="slides_add",
+                ),
+            ),
+            evidence=original_action.evidence,
+        )
+
+        semantic_model = SemanticModel(
+            domain_id=semantic_model.domain_id,
+            generated_at=semantic_model.generated_at,
+            actions=(updated_action,),
+        )
+
+        proposal = build_operational_proposal(
+            technical_model,
+            semantic_model,
+            "create_presentation",
+        )
+
+        self.assertEqual(
+            proposal.semantic_action_refs,
+            ("create_presentation",),
+        )
+        self.assertEqual(
+            proposal.technical_member_refs,
+            (
+                TechnicalMemberReference(
+                    entity_id="presentation",
+                    member_id="presentation_add",
+                ),
+                TechnicalMemberReference(
+                    entity_id="presentation",
+                    member_id="slides_add",
+                ),
+            ),
+        )
 
 if __name__ == "__main__":
     unittest.main()

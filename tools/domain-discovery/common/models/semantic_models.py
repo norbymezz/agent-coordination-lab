@@ -96,6 +96,16 @@ class SemanticConcept:
 
 @dataclass(frozen=True)
 class SemanticAction:
+    """
+    Represents a domain-level action with independent functional meaning.
+
+    A semantic action describes what can be done within a domain,
+    independently of the technical mechanisms used to perform it.
+
+    It may involve multiple technical entities and members.
+    It is a candidate for an operational proposal, not an
+    executable operation or an implementation procedure.
+    """
     action_id: str
     name: str
     description: str

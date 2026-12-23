@@ -2,7 +2,7 @@
 
 Herramienta para descubrir, describir y estructurar conocimiento sobre dominios técnicos y operativos que puedan utilizarse posteriormente en el sistema de coordinación de agentes.
 
-El objetivo es construir representaciones verificables de las funcionalidades disponibles en aplicaciones y entornos, interpretar su significado y formular propuestas de operaciones reutilizables. Esas propuestas pueden pasar por un proceso explícito de revisión y admisión al catálogo del coordinador.
+El objetivo es construir representaciones verificables de las aplicaciones y los entornos, describir sus estructuras técnicas, interpretar su significado y formular propuestas de operaciones reutilizables. Esas propuestas pueden pasar por un proceso explícito de revisión y admisión al catálogo del coordinador.
 
 Domain Discovery es una herramienta de descubrimiento y construcción de conocimiento. No ejecuta operaciones, no habilita automáticamente las funcionalidades descubiertas y no modifica por sí misma el catálogo operativo.
 
@@ -10,27 +10,36 @@ Domain Discovery es una herramienta de descubrimiento y construcción de conocim
 
 Domain Discovery permite:
 
+- Identificar aplicaciones, instalaciones, mecanismos disponibles y características del entorno.
 - Identificar entidades, interfaces, métodos, parámetros, tipos y relaciones técnicas.
 - Describir recursos y estructuras de dominios mediante modelos técnicos.
 - Representar conceptos y acciones con significado dentro de un dominio.
-- Formular propuestas de operaciones con parámetros, precondiciones, efectos, autorizaciones y criterios de verificación.
+- Formular propuestas de operaciones respaldadas por información técnica y semántica.
 - Mantener evidencia y trazabilidad hacia las fuentes utilizadas.
-- Revisar explícitamente las propuestas.
+- Revisar explícitamente las propuestas operacionales.
 - Preparar y aprobar candidatos para su admisión al catálogo.
 - Materializar definiciones tipadas y generar fragmentos de código para revisión e incorporación manual.
 - Separar el conocimiento descubierto de las capacidades habilitadas en el coordinador.
 
 El proceso distingue las siguientes etapas:
 
-1. **Descubrimiento técnico:** identificar funcionalidades y recursos existentes.
-2. **Modelado técnico:** representarlos mediante un Technical Model.
-3. **Interpretación semántica:** construir un Semantic Model a partir de la información técnica.
-4. **Formulación:** generar Operational Proposals.
-5. **Revisión:** evaluar explícitamente la calidad y suficiencia de cada propuesta.
-6. **Admisión:** preparar un candidato, aprobarlo expresamente y materializar una definición de operación.
-7. **Incorporación:** revisar e incorporar manualmente el resultado al catálogo operativo.
+1. **Perfil de aplicación:** identificar la aplicación, su instalación y los mecanismos técnicos registrados o disponibles en el entorno.
+2. **Descubrimiento técnico:** identificar funcionalidades, interfaces, entidades y recursos existentes.
+3. **Modelado técnico:** representarlos mediante un Technical Model.
+4. **Interpretación semántica:** construir un Semantic Model a partir de la información técnica.
+5. **Formulación:** generar Operational Proposals.
+6. **Revisión:** evaluar explícitamente la calidad y suficiencia de cada propuesta.
+7. **Admisión:** preparar un candidato, aprobarlo expresamente y materializar una definición de operación.
+8. **Incorporación:** revisar e incorporar manualmente el resultado al catálogo operativo.
 
 Las etapas son independientes. La finalización de una no implica que las posteriores se hayan completado.
+
+El Application Profile y el Technical Model representan información diferente:
+
+- El Application Profile describe la identidad de una aplicación, una instalación concreta y sus características de compatibilidad con mecanismos técnicos.
+- El Technical Model describe las estructuras, entidades y funcionalidades técnicas descubiertas dentro de un dominio.
+
+La existencia de un mecanismo registrado no demuestra que esté disponible ni que funcione correctamente durante una ejecución.
 
 La generación de modelos y propuestas no utiliza LLM. Los builders actuales realizan transformaciones estructurales y deterministas sobre información explícita de los modelos de entrada. No infieren propiedades operacionales que no estén respaldadas por esa información.
 
@@ -38,72 +47,79 @@ La generación de modelos y propuestas no utiliza LLM. Los builders actuales rea
 
 La estructura relevante es:
 
-```text
-agent-coordination-lab/
-├── coordinator/
-│   ├── catalog.py
-│   └── catalog_admission.py
-├── tests/
-│   └── test_catalog_admission.py
-├── tools/
-│   └── domain-discovery/
-│       ├── common/
-│       │   ├── models/
-│       │   │   ├── domain_models.py
-│       │   │   ├── semantic_models.py
-│       │   │   └── operational_models.py
-│       │   └── schemas/
-│       │       ├── common.schema.json
-│       │       ├── technical-model.schema.json
-│       │       ├── semantic-model.schema.json
-│       │       ├── operational-proposal.schema.json
-│       │       └── operational-proposal-review.schema.json
-│       ├── discovery/
-│       │   ├── filesystem/
-│       │   │   └── explorer/
-│       │   │       └── filesystem_explorer.py
-│       │   └── powerpoint/
-│       │       └── typelib-explorer/
-│       │           ├── TypelibExplorer.csproj
-│       │           └── Program.cs
-│       ├── builders/
-│       │   ├── semantic/
-│       │   │   ├── filesystem/
-│       │   │   │   └── filesystem_semantic_builder.py
-│       │   │   └── powerpoint/
-│       │   │       └── powerpoint_semantic_builder.py
-│       │   └── operational/
-│       │       └── operational_proposal_builder.py
-│       ├── tests/
-│       │   ├── common/
-│       │   ├── discovery/
-│       │   ├── builders/
-│       │   └── integration/
-│       │       └── test_domain_discovery_catalog_admission.py
-│       ├── README.md
-│       └── requirements.txt
-└── artifacts/
-    └── domain-discovery/
-        └── powerpoint-typelib/
-            └── technical-model.json
-```
+    agent-coordination-lab/
+    ├── coordinator/
+    │   ├── catalog.py
+    │   └── catalog_admission.py
+    ├── tests/
+    │   └── test_catalog_admission.py
+    ├── tools/
+    │   └── domain-discovery/
+    │       ├── common/
+    │       │   ├── models/
+    │       │   │   ├── domain_models.py
+    │       │   │   ├── application_models.py
+    │       │   │   ├── semantic_models.py
+    │       │   │   └── operational_models.py
+    │       │   └── schemas/
+    │       │       ├── common.schema.json
+    │       │       ├── technical-model.schema.json
+    │       │       ├── application-profile.schema.json
+    │       │       ├── semantic-model.schema.json
+    │       │       ├── operational-proposal.schema.json
+    │       │       └── operational-proposal-review.schema.json
+    │       ├── discovery/
+    │       │   ├── filesystem/
+    │       │   │   └── explorer/
+    │       │   │       └── filesystem_explorer.py
+    │       │   └── powerpoint/
+    │       │       ├── profile_explorer/
+    │       │       │   └── powerpoint_profile_explorer.py
+    │       │       └── typelib-explorer/
+    │       │           ├── TypelibExplorer.csproj
+    │       │           └── Program.cs
+    │       ├── builders/
+    │       │   ├── semantic/
+    │       │   │   ├── filesystem/
+    │       │   │   │   └── filesystem_semantic_builder.py
+    │       │   │   └── powerpoint/
+    │       │   │       └── powerpoint_semantic_builder.py
+    │       │   └── operational/
+    │       │       └── operational_proposal_builder.py
+    │       ├── tests/
+    │       │   ├── common/
+    │       │   ├── discovery/
+    │       │   ├── builders/
+    │       │   └── integration/
+    │       │       └── test_domain_discovery_catalog_admission.py
+    │       ├── README.md
+    │       └── requirements.txt
+    └── artifacts/
+        └── domain-discovery/
+            └── powerpoint-typelib/
+                └── technical-model.json
 
 La estructura muestra los componentes relevantes, no todos los archivos auxiliares ni los directorios que podrían agregarse en el futuro.
 
 ### Responsabilidades
 
 - `common`: modelos de datos, invariantes y esquemas compartidos.
-- `discovery`: exploradores técnicos específicos de cada dominio.
+- `discovery`: exploradores específicos de cada dominio y de cada tipo de información.
 - `builders/semantic`: transformación de modelos técnicos en modelos semánticos.
 - `builders/operational`: generación estructural de propuestas operacionales.
 - `coordinator/catalog_admission.py`: validación y proceso explícito de admisión al catálogo.
 - `tests`: pruebas unitarias y de integración.
 
+Los exploradores de PowerPoint tienen responsabilidades diferentes:
+
+- `profile_explorer`: obtiene información de la aplicación instalada, su entorno y los mecanismos técnicos registrados.
+- `typelib-explorer`: inspecciona la Type Library para descubrir estructuras e interfaces técnicas.
+
 El módulo de admisión está ubicado en el coordinador porque la admisión afecta al límite entre conocimiento descubierto y catálogo operativo. Domain Discovery produce y valida los documentos de conocimiento; el coordinador conserva la autoridad sobre la admisión de operaciones.
 
 ## 3. Modelos de conocimiento
 
-El sistema utiliza tres modelos relacionados, pero conceptualmente diferenciados.
+El sistema utiliza modelos relacionados, pero conceptualmente diferenciados.
 
 ### 3.1 Technical Model
 
@@ -148,6 +164,8 @@ Representa conceptos y relaciones con significado dentro de un dominio:
 - Evidencias que respaldan las interpretaciones.
 
 Una acción semántica puede involucrar varios elementos técnicos. No existe necesariamente una correspondencia uno a uno entre métodos técnicos y acciones semánticas.
+
+Una `SemanticAction` representa una candidata a operación semántica. No representa una acción elemental de interfaz ni un mecanismo concreto de ejecución.
 
 Implementación:
 
@@ -219,7 +237,7 @@ Produce:
 
 El builder valida el Semantic Model resultante contra el Technical Model de entrada.
 
-Esta implementación modela la interpretación de una funcionalidad técnica. **No implementa la operación de apertura ni demuestra que pueda ejecutarse desde el coordinador.**
+Esta implementación modela la interpretación de una funcionalidad técnica. No implementa la operación de apertura ni demuestra que pueda ejecutarse desde el coordinador.
 
 La construcción semántica para otros dominios y la ampliación de las acciones de PowerPoint siguen pendientes.
 
@@ -307,6 +325,100 @@ Estas verificaciones aseguran referencias e invariantes entre modelos. No convie
 
 Las precondiciones, los efectos, los requisitos de autorización y los criterios de verificación son descripciones sujetas a revisión; no constituyen por sí mismos contratos ejecutables.
 
+### 3.4 Application Profile
+
+Describe una aplicación y una instalación concreta, junto con los mecanismos técnicos identificados en el entorno.
+
+Es independiente del Technical Model. No representa las estructuras internas descubiertas mediante exploración técnica, sino información necesaria para identificar la aplicación y caracterizar el entorno en el que podrían utilizarse sus mecanismos.
+
+Implementación:
+
+`common/models/application_models.py`
+
+Esquema:
+
+`common/schemas/application-profile.schema.json`
+
+El modelo está compuesto por:
+
+- `ApplicationIdentity`: identidad de la aplicación, incluyendo identificador, nombre, fabricante y evidencias.
+- `ApplicationInstallation`: instalación concreta, incluyendo identificador, versión, plataforma, arquitectura y datos opcionales de edición y ubicación.
+- `ApplicationMechanism`: mecanismo técnico identificado y evidencias que respaldan su identificación.
+- `ApplicationProfile`: perfil que reúne la identidad, instalación, mecanismos, fuentes, fecha de generación y versión del esquema.
+
+Los modelos son dataclasses inmutables y validan sus invariantes, referencias y evidencias.
+
+El perfil distingue conceptos que no deben confundirse:
+
+- **Existencia:** la aplicación o el mecanismo están identificados.
+- **Compatibilidad:** el mecanismo corresponde a la aplicación y al entorno documentados.
+- **Disponibilidad:** el mecanismo puede utilizarse en el momento de una ejecución.
+- **Funcionamiento:** el mecanismo permite completar correctamente una operación concreta.
+
+El Application Profile documenta principalmente identidad, instalación y características de compatibilidad respaldadas por evidencias. No demuestra por sí mismo disponibilidad ni funcionamiento operacional.
+
+La arquitectura de la instalación corresponde al ejecutable identificado. La arquitectura del sistema operativo y otras características del entorno pueden conservarse como evidencias independientes.
+
+El modelo no depende de PowerPoint ni de un mecanismo particular. Puede representar perfiles de otras aplicaciones y distintos mecanismos técnicos sin modificar su estructura conceptual.
+
+#### PowerPoint Profile Explorer
+
+Ubicación:
+
+`discovery/powerpoint/profile_explorer/powerpoint_profile_explorer.py`
+
+El explorador obtiene un Application Profile de una instalación de Microsoft PowerPoint en Windows.
+
+Inspecciona información del entorno, sin iniciar PowerPoint ni probar la ejecución de operaciones COM.
+
+La exploración comprende:
+
+- Identificación de PowerPoint mediante el registro COM.
+- Resolución del CLSID y del ejecutable asociado.
+- Obtención de metadatos del ejecutable, incluyendo fabricante y versión.
+- Identificación de la arquitectura del ejecutable mediante inspección de su formato PE.
+- Consulta del registro de Type Library y sus versiones y plataformas registradas.
+- Obtención de información del sistema operativo.
+- Construcción del Application Profile con fuentes y evidencias trazables.
+
+La recolección del entorno está separada de la construcción del modelo para permitir pruebas con datos controlados, sin depender de una instalación real de PowerPoint.
+
+Los datos que no pueden determinarse se mantienen como desconocidos. El explorador no infiere versiones, ediciones o arquitecturas que no estén respaldadas por información disponible.
+
+La identificación de un mecanismo COM se basa en la configuración registrada de la aplicación. No implica que la activación COM esté disponible ni que una operación pueda ejecutarse correctamente.
+
+**Alcance y limitaciones:**
+
+- No inicia PowerPoint.
+- No crea ni modifica presentaciones.
+- No prueba operaciones COM.
+- No determina disponibilidad operacional.
+- No sustituye al PowerPoint Type Library Explorer.
+
+El resultado es un perfil de aplicación y entorno, no un Technical Model.
+
+#### Validación
+
+Se implementaron pruebas automatizadas para los escenarios de registro COM presente y ausente, resolución del ejecutable, metadatos incompletos, registro de Type Library, plataformas registradas, arquitecturas PE y referencias de evidencia.
+
+También se ejecutó el explorador sobre el entorno real de desarrollo.
+
+El resultado identificó:
+
+- Aplicación: `Microsoft PowerPoint`.
+- Fabricante: `Microsoft Corporation`.
+- Versión del ejecutable: `15.0.5579.1001`.
+- Plataforma de instalación: `Windows`.
+- Arquitectura del ejecutable: `x64`.
+- Mecanismo COM registrado.
+- Type Library registrada en versión `2.b`, con plataformas `win32` y `win64`.
+
+La ejecución real terminó sin incidencias reportadas por el explorador.
+
+La información del sistema operativo se conserva como evidencia independiente de la arquitectura del ejecutable y de las plataformas registradas para la Type Library.
+
+La implementación y sus pruebas específicas fueron validadas localmente. La suite completa de Domain Discovery alcanzó posteriormente 235 tests aprobados y 29 subtests aprobados.
+
 ## 4. Revisión explícita de Operational Proposals
 
 La revisión evalúa si una Operational Proposal define una operación funcional suficientemente clara, trazable y verificable como para ser considerada candidata a admisión en el catálogo.
@@ -366,459 +478,356 @@ La función devuelve ambos objetos en memoria. No implementa persistencia ni tra
 
 ## 5. Catalog Admission
 
-La admisión al catálogo es una etapa independiente de la generación y revisión de propuestas.
+Catalog Admission establece un proceso explícito y verificable para convertir una propuesta operacional revisada en una definición de operación admitida.
 
-Implementación:
+La generación de propuestas no implica su incorporación automática al catálogo. La admisión requiere validación, preparación, aprobación explícita y materialización.
 
-`coordinator/catalog_admission.py`
+### 5.1. Componentes
 
-Pruebas unitarias:
+- `coordinator/catalog_admission.py`
+- `tests/test_catalog_admission.py`
 
-`tests/test_catalog_admission.py`
+### 5.2. Flujo de admisión
 
-Su responsabilidad es validar que una propuesta aceptada pueda convertirse en una definición de operación compatible con el catálogo del coordinador, y exigir una aprobación explícita antes de materializarla.
+1. `validate_catalog_admission(proposal, review, definition)`
 
-El proceso se divide en cinco operaciones.
+   Valida la coherencia entre la propuesta operacional, su revisión y la definición de operación candidata.
 
-### 5.1 Validación de admisión
+2. `prepare_catalog_admission(proposal, review, definition)`
 
-Función:
+   Prepara un `CatalogAdmissionCandidate` y calcula su fingerprint SHA-256.
 
-`validate_catalog_admission(proposal, review, definition)`
+   El fingerprint permite identificar el contenido exacto sometido a aprobación.
 
-Valida conjuntamente:
+3. `approve_catalog_admission(candidate, approver, rationale)`
 
-- La estructura y el estado de la propuesta.
-- La correspondencia entre la propuesta y la revisión.
-- La aceptación de los cinco criterios de revisión.
-- La identidad de la operación.
-- La definición de parámetros y sus tipos.
-- Las precondiciones.
-- Los efectos.
-- Los requisitos de autorización.
-- Los criterios de verificación.
-- Las referencias de implementación.
-- La compatibilidad de la definición con el modelo `OperationDefinition`.
+   Registra una aprobación explícita mediante `CatalogAdmissionApproval`, identificando al aprobador y la justificación.
 
-También comprueba que la operación no exista ya en el catálogo autoritativo.
+4. `materialize_approved_operation(candidate, approval)`
 
-La validación rechaza definiciones incompletas, incompatibilidades entre parámetros y tipos, pérdida de información operacional y referencias inconsistentes.
+   Materializa la definición de operación únicamente cuando existe una aprobación válida para el candidato correspondiente.
 
-### 5.2 Preparación del candidato
+5. `render_approved_operation_source(candidate, approval)`
 
-Función:
+   Genera un fragmento de código Python correspondiente a la operación admitida.
 
-`prepare_catalog_admission(proposal, review, definition)`
+### 5.3. Garantías y límites
 
-Después de validar los documentos:
+El proceso permite distinguir:
 
-1. Serializa canónicamente la propuesta, la revisión y la definición.
-2. Conserva los documentos como una instantánea inmutable.
-3. Calcula una huella SHA-256 del contenido conjunto.
-4. Devuelve un `CatalogAdmissionCandidate`.
+- Una propuesta operacional.
+- Una propuesta revisada.
+- Un candidato preparado para admisión.
+- Un candidato aprobado.
+- Una definición de operación materializada.
+- El código fuente generado para su incorporación.
 
-La huella identifica el contenido exacto que será sometido a aprobación.
+El fingerprint SHA-256 vincula la aprobación con el contenido específico del candidato.
 
-### 5.3 Aprobación explícita
-
-Función:
-
-`approve_catalog_admission(candidate, approver, rationale)`
-
-Genera un `CatalogAdmissionApproval` que contiene:
-
-- La huella del candidato aprobado.
-- La identidad del aprobador.
-- El fundamento de la aprobación.
-
-La aprobación queda vinculada al fingerprint del candidato. No constituye una aprobación genérica de cualquier versión posterior de la propuesta o definición.
-
-### 5.4 Materialización de la operación
-
-Función:
-
-`materialize_approved_operation(candidate, approval)`
-
-Comprueba:
-
-- Que los objetos recibidos sean del tipo esperado.
-- Que la aprobación corresponda al fingerprint del candidato.
-- Que los documentos conservados sigan siendo válidos.
-- Que el fingerprint recalculado coincida con el original.
-
-Si las comprobaciones terminan correctamente, reconstruye y devuelve una instancia tipada de `OperationDefinition`.
-
-La materialización no incorpora la operación al catálogo y no ejecuta su implementación.
-
-### 5.5 Generación del fragmento de código
-
-Función:
-
-`render_approved_operation_source(candidate, approval)`
-
-Materializa la operación aprobada y genera un fragmento Python determinista que representa una entrada para `OPERATION_CATALOG`.
-
-El fragmento está destinado a revisión humana e incorporación manual.
-
-**La función no modifica `OPERATION_CATALOG`, no escribe archivos y no realiza commits.**
-
-### Alcance de Catalog Admission
-
-La implementación cubre la validación, preparación, aprobación, materialización y generación del fragmento de código.
-
-No implementa:
+Catalog Admission no implementa:
 
 - Incorporación automática al catálogo.
 - Persistencia de candidatos o aprobaciones.
-- Un mecanismo de aprobación distribuido.
-- Implementaciones ejecutables para las operaciones admitidas.
-- Ejecución de las operaciones.
-- Habilitación automática de capacidades.
+- Implementaciones ejecutables de las operaciones.
+- Ejecución de operaciones.
+- Habilitación automática de operaciones en el coordinador.
 
-La presencia de una `OperationDefinition` correctamente materializada tampoco demuestra que exista una implementación funcional asociada.
+La incorporación efectiva al sistema continúa siendo una decisión explícita y separada.
 
-## 6. Flujo completo
+## 6. Flujo completo de Domain Discovery
 
-El flujo conceptual y sus responsabilidades actuales son:
+El flujo general separa el descubrimiento de información técnica, la interpretación semántica y la admisión operacional.
 
-```text
-Descubrimiento técnico
-        |
-        v
-  Technical Model
-        |
-        v
-Interpretación semántica
-        |
-        v
-   Semantic Model
-        |
-        v
-Formulación de propuestas
-        |
-        v
- Operational Proposal
-        |
-        v
- Revisión explícita
-        |
-        v
-Propuesta aceptada
-        |
-        v
-Validación de admisión
-        |
-        v
-Catalog Admission Candidate
-        |
-        v
-Aprobación explícita
-        |
-        v
-Catalog Admission Approval
-        |
-        v
-Materialización
-        |
-        v
- OperationDefinition
-        |
-        v
-Generación de fragmento Python
-        |
-        v
-Revisión e incorporación manual
-        |
-        v
-Catálogo operativo
-```
+    Identificación de aplicación e instalación
+                    |
+                    v
+             Application Profile
+                    |
+                    |
+    Exploración de estructuras técnicas
+                    |
+                    v
+              Technical Model
+                    |
+                    v
+              Semantic Model
+                    |
+                    v
+            Operational Proposal
+                    |
+                    v
+              Revisión explícita
+                    |
+                    v
+              Catalog Admission
+                    |
+                    v
+          Materialización aprobada
+                    |
+                    v
+         Generación de código fuente
+                    |
+                    v
+       Revisión e incorporación manual
 
-Las etapas hasta la generación del fragmento de código cuentan con implementación.
+Application Profile y Technical Model representan información diferente y complementaria:
 
-La incorporación final al catálogo sigue siendo manual y separada.
+- Application Profile identifica la aplicación, su instalación, versión, plataforma, arquitectura y mecanismos registrados.
+- Technical Model describe las estructuras técnicas descubiertas en un dominio.
 
-El descubrimiento técnico no determina por sí mismo qué funcionalidades tienen utilidad operativa. La interpretación semántica y la formulación de propuestas son actividades diferenciadas y deben conservar referencias trazables a la información que las fundamenta.
+Los exploradores pueden trabajar de manera independiente:
 
-La revisión y la admisión tampoco sustituyen la implementación de una operación. Son controles sobre la definición y su incorporación al catálogo.
+- PowerPoint Profile Explorer obtiene información del entorno y construye un Application Profile.
+- PowerPoint Type Library Explorer inspecciona la Type Library y construye un Technical Model.
+
+El Profile Explorer no reemplaza al Type Library Explorer ni genera por sí mismo un modelo técnico de las interfaces de la aplicación.
+
+La construcción del Semantic Model interpreta las estructuras técnicas mediante conceptos, acciones, parámetros y relaciones respaldados por evidencia.
+
+Operational Proposal Builder transforma las acciones semánticas en propuestas operacionales. No decide su admisión ni inventa propiedades operativas ausentes.
+
+La revisión y Catalog Admission mantienen separadas la evaluación de una propuesta y su incorporación efectiva al catálogo.
 
 ## 7. Exploradores técnicos
 
-### 7.1 File System Explorer
-
-**Estado: implementado y validado.**
+### 7.1. File System Explorer
 
 Ubicación:
 
-`discovery/filesystem/explorer/filesystem_explorer.py`
+    discovery/filesystem/explorer/filesystem_explorer.py
 
-Implementación en Python.
+El explorador obtiene información estructural de un sistema de archivos y produce un Technical Model.
 
-El explorador inspecciona una o más raíces explícitas del sistema de archivos y genera un Technical Model.
+Capacidades:
 
-Características implementadas:
-
-- Recorrido recursivo.
-- Profundidad máxima configurable.
+- Recorrido recursivo de directorios.
+- Control de profundidad.
 - Identificación de archivos y directorios.
-- Registro de rutas y nombres.
-- Registro de extensiones para archivos.
-- Registro de tamaños para archivos.
-- Registro de fechas de modificación cuando están disponibles.
-- Relaciones `contains` entre directorios y sus contenidos.
-- Fuentes y evidencias asociadas a la información descubierta.
-- Identificadores deterministas derivados de rutas normalizadas.
-- Registro de incidencias de acceso sin interrumpir necesariamente toda la exploración.
+- Obtención de metadatos.
+- Representación de relaciones `contains`.
+- Generación de identificadores deterministas.
+- Registro de fuentes y evidencias.
+- Informe de problemas encontrados durante la exploración.
 
-La profundidad se interpreta de la siguiente manera:
+Restricciones:
 
-| Profundidad | Alcance |
-|---|---|
-| `0` | Solo la raíz. |
-| `1` | Raíz y elementos directos. |
-| `2` | Incluye un nivel adicional de descendientes. |
-| `None` | Recorrido sin límite de profundidad configurado. |
+- Operación de solo lectura.
+- No inspecciona el contenido de los archivos.
+- No sigue enlaces simbólicos.
+- Respeta las raíces configuradas.
+- Controla la relación entre raíces anidadas para evitar duplicaciones.
 
-**Restricciones de seguridad y alcance:**
+Resultado de una ejecución de referencia:
 
-- No modifica archivos ni directorios.
-- No crea ni elimina recursos.
-- No lee el contenido de los archivos.
-- No inspecciona permisos.
-- No sigue enlaces simbólicos ni puntos de reanálisis.
-- Rechaza raíces anidadas o solapadas para evitar duplicaciones y ambigüedades.
-- Las raíces idénticas se procesan una sola vez.
+- 1 source.
+- 6 entities.
+- 5 relationships.
+- 0 issues.
+- JSON generado: 15.848 bytes.
+- Validación del modelo: `VALID`.
 
-Las incidencias se conservan separadamente del Technical Model y pueden serializarse mediante `issues_to_json()`.
+El explorador descubre estructuras y relaciones técnicas. No genera automáticamente operaciones como abrir, copiar, mover o eliminar archivos.
 
-#### Validación
-
-Se implementaron 20 pruebas automatizadas que cubren:
-
-- Descubrimiento de archivos y directorios.
-- Atributos y evidencias.
-- Relaciones `contains`.
-- Límites de profundidad.
-- Determinismo de identificadores.
-- Múltiples raíces independientes.
-- Rechazo de raíces anidadas.
-- Eliminación de raíces duplicadas.
-- Rutas inexistentes o inválidas.
-- Manejo de enlaces simbólicos.
-- Serialización de incidencias.
-- Validación contra JSON Schema.
-
-También se realizó una ejecución real sobre una estructura temporal de directorios y archivos. El resultado se serializó y validó contra el esquema JSON.
-
-Resultado de esa ejecución:
-
-| Métrica | Resultado |
-|---|---:|
-| Fuentes | 1 |
-| Entidades | 6 |
-| Relaciones | 5 |
-| Incidencias | 0 |
-| Tamaño del JSON exportado | 15.848 bytes |
-
-La estructura descubierta contenía tres directorios y tres archivos. La exportación JSON fue generada correctamente y la validación contra JSON Schema terminó con resultado `VALID`.
-
-### 7.2 PowerPoint Type Library Explorer
-
-**Estado: implementado y ejecutado correctamente en el entorno de desarrollo.**
+### 7.2. PowerPoint Type Library Explorer
 
 Ubicación:
 
-`discovery/powerpoint/typelib-explorer/`
+    discovery/powerpoint/typelib-explorer/
 
-Tecnología: C# sobre .NET 9 para Windows.
+Implementación en C# sobre .NET 9 para Windows.
 
-El explorador inspecciona la Type Library de Microsoft PowerPoint mediante interfaces de Type Library/COM, sin iniciar PowerPoint ni conectarse a una instancia abierta de la aplicación.
+Inspecciona la Type Library de PowerPoint y genera un Technical Model con información de interfaces, miembros, parámetros, tipos y relaciones técnicas.
 
-El resultado generado y versionado en el repositorio se encuentra en:
+Artefacto de referencia:
 
-`artifacts/domain-discovery/powerpoint-typelib/technical-model.json`
+    artifacts/domain-discovery/powerpoint-typelib/technical-model.json
 
-La ejecución reportada produjo:
+Resultado de referencia:
 
-- 338 entidades.
-- 6528 miembros.
+- 338 entities.
+- 6.528 members.
 - 12 relaciones `implements`.
-- Evidencia asociada a todas las relaciones detectadas.
+- Fuentes y evidencias asociadas.
+- Validación mediante JSON Schema.
+- Compilación y ejecución verificadas.
 
-El resultado fue validado contra el JSON Schema correspondiente. La compilación y la ejecución fueron verificadas.
+Limitaciones conocidas:
 
-**Alcance y limitaciones conocidas:**
+- La resolución de herencia entre interfaces está pendiente de completarse.
+- La resolución exhaustiva de tipos externos está pendiente.
+- La información de una Type Library no equivale al descubrimiento de todas las operaciones COM posibles.
+- Tampoco demuestra que las operaciones descubiertas puedan ejecutarse correctamente.
+- Las rutas declaradas por la Type Library deben contrastarse con el registro real del entorno.
 
-- Las relaciones `implements` identificadas corresponden a interfaces implementadas por coclasses.
-- La clasificación de herencia entre interfaces todavía está pendiente.
-- La resolución exhaustiva de tipos externos todavía está pendiente.
-- La inspección de la Type Library no equivale a descubrir ni ejecutar todas las operaciones posibles mediante COM Automation.
-- La ruta de origen declarada en el modelo debe contrastarse con la ubicación real de la Type Library registrada; no debe asumirse que una ruta descriptiva hardcodeada es la ruta efectivamente resuelta.
+### 7.3. PowerPoint Profile Explorer
 
-Este explorador constituye una implementación concreta de descubrimiento de estructuras de interfaces y funcionalidades expuestas por una aplicación.
+Ubicación:
 
-### 7.3 Word y PowerShell
+    discovery/powerpoint/profile_explorer/
 
-**Estado: previstos; todavía no implementados.**
+Implementación en Python para obtener un Application Profile de una instalación real de PowerPoint.
 
-Sus mecanismos de descubrimiento se definirán al abordar cada dominio. No se presupone que deban utilizar el mismo mecanismo técnico que los exploradores existentes.
+Inspecciona:
+
+- Registro COM.
+- ProgID y CLSID.
+- Configuración `LocalServer32`.
+- Resolución del ejecutable.
+- Metadatos de versión y fabricante.
+- Arquitectura PE del ejecutable.
+- Registro de Type Library.
+- Información del sistema operativo.
+
+Construye un ApplicationProfile con fuentes y evidencias trazables.
+
+El explorador separa la arquitectura del sistema operativo, la arquitectura del ejecutable y las plataformas registradas para la Type Library.
+
+No inicia PowerPoint ni prueba la activación o ejecución de operaciones COM. La presencia de registros constituye evidencia de configuración, no de funcionamiento operativo.
+
+Validación local:
+
+- 47 pruebas específicas aprobadas.
+- Suite completa de Domain Discovery: 235 pruebas aprobadas y 29 subtests aprobados.
+
+La exploración real del entorno produjo un perfil sin issues, con información de instalación, registro COM, Type Library y sistema operativo.
+
+### 7.4. Word y PowerShell
+
+Los exploradores específicos para Word y PowerShell están previstos, pero todavía no implementados.
+
+La arquitectura debe permitir incorporar nuevos dominios sin acoplar sus exploradores al coordinador.
+
+Todavía no existe un contrato común `DiscoveryAdapter` implementado e integrado. Su diseño conceptual no debe confundirse con una capacidad disponible.
 
 ## 8. Modelos, esquemas y validaciones
 
-Los modelos Python utilizan dataclasses inmutables (`frozen=True`) y validaciones en su construcción.
+Los modelos de Domain Discovery utilizan dataclasses inmutables y esquemas JSON Schema Draft 2020-12.
 
-Entre las invariantes implementadas se encuentran:
+Modelos principales:
 
-- Campos obligatorios no vacíos.
-- Tipos de datos esperados.
-- Normalización de colecciones.
+- Technical Model.
+- Application Profile.
+- Semantic Model.
+- Operational Model.
+- Review Model.
+
+Las validaciones contemplan:
+
+- Presencia y validez de campos obligatorios.
+- Tipos de datos.
+- Estructura y contenido de colecciones.
 - Unicidad de identificadores.
-- Validación de referencias internas cuando corresponde.
-- Validación de valores escalares de atributos.
-- Validación de evidencias contra las fuentes disponibles.
-- Referencias estructuradas a miembros técnicos mediante entidad y miembro.
+- Integridad de referencias.
+- Valores escalares compatibles con JSON.
+- Trazabilidad de fuentes y evidencias.
+- Coherencia entre modelos relacionados.
 
-Los esquemas JSON utilizan JSON Schema Draft 2020-12.
+Application Profile dispone de modelos y esquema propios. Su identidad e información de instalación no se mezclan con las entidades y miembros técnicos del Technical Model.
 
-La validación se distribuye entre ambos niveles:
+Los modelos semánticos y operacionales incorporan validaciones cruzadas mediante operaciones como `validate_against`, que permiten comprobar referencias y correspondencias contra los modelos de origen.
 
-- JSON Schema valida estructura, tipos y restricciones locales.
-- Los modelos Python validan invariantes adicionales y relaciones internas.
-- Los métodos `validate_against()` comprueban referencias entre modelos diferentes.
+La validación estructural mediante JSON Schema y la validación de relaciones entre modelos son controles complementarios.
 
-Dependencia principal:
+Dependencia de validación:
 
-```text
-jsonschema>=4.18,<5
-```
+    jsonschema>=4.18,<5
 
 ## 9. Estado de implementación
 
 ### Implementado
 
-- Modelo técnico y serialización.
-- Esquemas JSON del modelo técnico.
-- Validaciones del modelo y de sus esquemas.
-- Atributos técnicos escalares con evidencia.
-- Referencias estructuradas a miembros técnicos.
+- Technical Model y JSON Schema.
+- Validaciones estructurales y referencias de evidencia.
+- Atributos técnicos con valores escalares.
+- Referencias estructuradas a miembros y entidades.
+- Application Profile, modelos y JSON Schema.
+- Validaciones de identidad, instalación, mecanismos, fuentes y evidencias.
+- File System Explorer.
 - PowerPoint Type Library Explorer.
-- File System Explorer de solo lectura.
-- Ejecución real del explorador File System.
-- Exportación y validación de un Technical Model JSON generado por el explorador.
-- Modelo semántico con referencias técnicas y reglas de interpretación.
-- Esquema JSON del Semantic Model.
-- Validación cruzada entre Semantic Model y Technical Model.
-- Semantic Model Builder para filesystem.
-- Semantic Model Builder para PowerPoint.
-- Pruebas automatizadas de los builders semánticos.
-- Integración entre File System Explorer y Semantic Model Builder.
-- Modelo operacional y esquema JSON de Operational Proposals.
-- Validación cruzada de propuestas contra los modelos técnico y semántico.
-- Operational Proposal Builder estructural, con una propuesta por SemanticAction.
-- Validación automática de las propuestas generadas.
-- Modelo de revisión explícita de Operational Proposals.
-- Evaluación mediante cinco criterios operacionales.
-- Validación de decisiones y resultados de revisión.
-- Transiciones de estado mediante `apply_operational_proposal_review()`.
-- Esquema JSON para Operational Proposal Reviews.
-- Módulo `coordinator/catalog_admission.py`.
-- Validación de candidatos para admisión al catálogo.
-- Preparación de candidatos inmutables con fingerprint SHA-256.
-- Aprobación explícita vinculada al fingerprint.
-- Materialización de `OperationDefinition` a partir de candidatos aprobados.
-- Generación determinista de fragmentos Python para incorporación manual.
-- Pruebas unitarias de Catalog Admission.
-- Prueba de integración entre Domain Discovery y Catalog Admission en el entorno local.
+- PowerPoint Profile Explorer.
+- Semantic Model y JSON Schema.
+- Validaciones semánticas y cruzadas.
+- File System Semantic Builder.
+- PowerPoint Semantic Builder.
+- Operational Model y JSON Schema.
+- Operational Proposal Builder.
+- Validación de propuestas operacionales contra modelos de origen.
+- Review Model, criterios, esquema y transiciones.
+- Catalog Admission: validación, preparación, fingerprint, aprobación, materialización y generación de código fuente.
+- Pruebas unitarias y de integración de Catalog Admission.
+- Pruebas específicas del PowerPoint Profile Explorer.
+
+La última ejecución local de la suite completa de Domain Discovery registró:
+
+    235 passed, 29 subtests passed
 
 ### Pendiente
 
-- Pruebas automatizadas específicas del resultado del explorador PowerPoint.
-- Completar la clasificación de herencia entre interfaces y la resolución de tipos externos.
-- Exploradores de Word y PowerShell.
-- Construcción semántica para dominios distintos de filesystem y PowerPoint.
-- Generación de acciones semánticas adicionales para los dominios existentes.
-- Persistencia de registros de revisión, candidatos y aprobaciones.
-- Incorporación automática al catálogo, si posteriormente se decide implementarla.
-- Implementaciones ejecutables para las operaciones propuestas y admitidas.
-- Verificación de las operaciones mediante ejecuciones reales.
-- Composición de varias SemanticActions en operaciones, si se justifica mediante un modelo de interpretación adecuado.
-- Definición de precondiciones, efectos, autorizaciones y criterios de verificación respaldados por información suficiente.
+- Completar la resolución de herencia entre interfaces del PowerPoint Type Library Explorer.
+- Completar la resolución de tipos externos.
+- Implementar exploradores para Word y PowerShell.
+- Construir modelos semánticos para otros dominios.
+- Incorporar nuevas acciones semánticas respaldadas por evidencia.
+- Definir e implementar un contrato común DiscoveryAdapter.
+- Integrar Application Profile con los exploradores técnicos cuando se establezca el contrato correspondiente.
+- Incorporar persistencia de revisiones, candidatos y aprobaciones.
+- Evaluar mecanismos de admisión automática opcional, sin habilitarlos por defecto.
+- Implementar operaciones ejecutables y sus mecanismos de invocación.
+- Incorporar pruebas reales de disponibilidad, ejecución y verificación de operaciones.
+- Evaluar composición de SemanticActions cuando exista una necesidad funcional concreta.
+- Completar los contratos operacionales con evidencias de precondiciones, efectos, autorizaciones y verificaciones.
+
+El descubrimiento y la generación de propuestas no constituyen todavía un sistema de ejecución de operaciones.
 
 ## 10. Pruebas
 
-### Pruebas de Catalog Admission
+### 10.1. Catalog Admission
 
 Desde la raíz del repositorio:
 
-```powershell
-python -m pytest -q tests/test_catalog_admission.py
-```
+    python -m pytest tests/test_catalog_admission.py -v
 
-### Prueba de integración Domain Discovery → Catalog Admission
+Para la prueba de integración correspondiente:
+
+    python -m pytest tests/integration/test_catalog_admission.py -v
+
+Los archivos específicos de Catalog Admission registraron:
+
+- 34 pruebas unitarias aprobadas.
+- 1 prueba de integración aprobada.
+
+Total: 35 pruebas aprobadas.
+
+### 10.2. Domain Discovery
+
+Desde:
+
+    D:\agent-coordination-lab\tools\domain-discovery
+
+Ejecutar la suite completa:
+
+    python -m pytest -v
+
+Para ejecutar las pruebas mediante unittest:
+
+    python -m unittest discover -s tests -t . -p "test*.py" -v
+
+La opción `-t .` establece la raíz del proyecto como top-level directory y permite resolver correctamente los imports.
+
+La última ejecución local de la suite completa registró:
+
+    235 passed, 29 subtests passed in 1.14s
+
+Esta cifra corresponde al estado local probado y no debe interpretarse como una verificación automática del estado publicado en GitHub.
+
+### 10.3. Verificación de cambios
 
 Desde la raíz del repositorio:
 
-```powershell
-python -m pytest -q tools/domain-discovery/tests/integration/test_domain_discovery_catalog_admission.py
-```
+    git diff --check
 
-La prueba recorre la construcción de modelos, la generación y revisión de la propuesta, la preparación del candidato, la aprobación, la materialización de la definición y la generación del fragmento de código.
+Este control permite detectar errores de formato y espacios problemáticos en los cambios.
 
-También comprueba que el catálogo no se modifica automáticamente y que la operación no queda incorporada por el solo hecho de completar la admisión.
+Las pruebas de modelos, exploradores, builders y validaciones deben mantenerse junto con las modificaciones de sus respectivos contratos.
 
-La ejecución conjunta de las pruebas unitarias de Catalog Admission y la prueba de integración produjo:
-
-| Grupo | Resultado |
-|---|---:|
-| Pruebas unitarias de Catalog Admission | 34 aprobadas |
-| Prueba de integración | 1 aprobada |
-| **Total** | **35 aprobadas** |
-
-Este resultado corresponde exclusivamente a esos dos archivos de pruebas. No representa el resultado de la suite completa del repositorio.
-
-### Suite Domain Discovery
-
-Desde `tools/domain-discovery`, con el entorno Python y las dependencias instaladas:
-
-```powershell
-python -m pytest -v
-```
-
-También pueden ejecutarse suites específicas:
-
-```powershell
-python -m pytest tests/common -v
-python -m pytest tests/discovery/filesystem -v
-python -m pytest tests/builders/semantic/filesystem -v
-python -m pytest tests/builders/semantic/powerpoint -v
-python -m pytest tests/builders/operational -v
-```
-
-La última ejecución histórica documentada de la suite completa anterior a la incorporación de las pruebas de Catalog Admission fue:
-
-| Resultado | Cantidad |
-|---|---:|
-| Tests aprobados | 132 |
-| Subtests aprobados | 20 |
-
-Ese resultado es una referencia histórica, no un resultado de la suite completa actual. Debe actualizarse cuando se ejecute nuevamente la suite completa.
-
-Para comprobar diferencias:
-
-```powershell
-git diff --check
-```
-
-## 11. Próximas etapas
-
-Las siguientes etapas deben priorizar la utilidad operacional y mantener la separación entre descubrimiento, definición, admisión e implementación.
-
-1. Completar las pruebas pendientes del descubrimiento PowerPoint y precisar las limitaciones de la información técnica obtenida.
-2. Revisar la definición operacional de las propuestas que surgen de las acciones semánticas existentes.
-3. Determinar qué operaciones concretas justifican una implementación real.
-4. Incorporar manualmente al catálogo las operaciones cuya definición e implementación hayan sido revisadas y aprobadas.
-5. Implementar y verificar esas operaciones mediante pruebas concretas.
-6. Ampliar el descubrimiento y la interpretación semántica a otros dominios cuando exista una necesidad operacional.
-
-La composición de acciones y la generación de operaciones complejas no deben anticiparse sin una necesidad concreta y un modelo de interpretación que las respalde.
-
-El objetivo es construir conocimiento técnico y semántico verificable que permita derivar operaciones útiles, reutilizables y controladas, sin confundir el descubrimiento de una funcionalidad con su disponibilidad real para ejecución.
+La validación de una instalación real de PowerPoint comprueba la obtención de información del entorno y la construcción del perfil. No constituye una prueba de activación COM ni de ejecución de operaciones sobre PowerPoint.
