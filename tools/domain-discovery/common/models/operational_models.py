@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Optional, Tuple
 
 from common.models.domain_models import (
@@ -15,11 +15,28 @@ from common.models.semantic_models import SemanticModel
 
 PROPOSAL_STATUSES = (
     "proposed",
-    "reviewed",
     "rejected",
     "accepted_for_catalog_review",
 )
 
+REVIEW_CRITERIA = (
+    "operation_identity",
+    "operation_granularity",
+    "operational_contract",
+    "traceability",
+    "verifiability",
+)
+
+REVIEW_RESULTS = (
+    "met",
+    "not_met",
+    "insufficient_information",
+)
+
+REVIEW_DECISIONS = (
+    "accepted",
+    "rejected",
+)
 
 def _normalize_string_tuple(value, field_name):
     if not isinstance(value, (tuple, list)):
@@ -321,3 +338,134 @@ class OperationalProposal:
                         "Unknown evidence source: "
                         + evidence.source_id
                     )
+
+@dataclass(frozen=True)
+class ReviewCriterionResult:
+    criterion_id: str
+    result: str
+    observations: Tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        _require_non_empty(self.criterion_id, "criterion_id")
+        _require_non_empty(self.result, "result")
+
+        if self.criterion_id not in REVIEW_CRITERIA:
+            raise ValueError(
+                "Unknown review criterion: " + self.criterion_id
+            )
+
+        if self.result not in REVIEW_RESULTS:
+            raise ValueError(
+                "Invalid review result: " + self.result
+            )
+
+        object.__setattr__(
+            self,
+            "observations",
+            _normalize_string_tuple(
+                self.observations,
+                "observations",
+            ),
+        )
+
+
+@dataclass(frozen=True)
+class OperationalProposalReview:
+    proposal_id: str
+    decision: str
+    criterion_results: Tuple[ReviewCriterionResult, ...]
+    rationale: str
+
+    def __post_init__(self) -> None:
+        _require_non_empty(self.proposal_id, "proposal_id")
+        _require_non_empty(self.decision, "decision")
+        _require_non_empty(self.rationale, "rationale")
+
+        if self.decision not in REVIEW_DECISIONS:
+            raise ValueError(
+                "Invalid review decision: " + self.decision
+            )
+
+        object.__setattr__(
+            self,
+            "criterion_results",
+            _normalize_tuple(
+                self.criterion_results,
+                "criterion_results",
+                ReviewCriterionResult,
+            ),
+        )
+
+        criterion_ids = tuple(
+            result.criterion_id
+            for result in self.criterion_results
+        )
+
+        _validate_unique_ids(
+            criterion_ids,
+            "criterion_id",
+        )
+
+        if set(criterion_ids) != set(REVIEW_CRITERIA):
+            raise ValueError(
+                "Review must evaluate every criterion exactly once"
+            )
+
+        all_criteria_met = all(
+            result.result == "met"
+            for result in self.criterion_results
+        )
+
+        if self.decision == "accepted" and not all_criteria_met:
+            raise ValueError(
+                "An accepted review requires every criterion to be met"
+            )
+
+        if self.decision == "rejected" and all_criteria_met:
+            raise ValueError(
+                "A rejected review requires at least one unmet "
+                "or insufficient criterion"
+            )
+
+
+def apply_operational_proposal_review(
+    proposal: OperationalProposal,
+    review: OperationalProposalReview,
+    technical_model: TechnicalModel,
+    semantic_model: SemanticModel,
+) -> Tuple[OperationalProposal, OperationalProposalReview]:
+    if not isinstance(proposal, OperationalProposal):
+        raise TypeError("proposal must be an OperationalProposal")
+
+    if not isinstance(review, OperationalProposalReview):
+        raise TypeError(
+            "review must be an OperationalProposalReview"
+        )
+
+    if proposal.status != "proposed":
+        raise ValueError(
+            "Only proposals with status 'proposed' can be reviewed"
+        )
+
+    if review.proposal_id != proposal.proposal_id:
+        raise ValueError(
+            "Review proposal_id does not match the proposal"
+        )
+
+    proposal.validate_against(
+        technical_model,
+        semantic_model,
+    )
+
+    new_status = (
+        "accepted_for_catalog_review"
+        if review.decision == "accepted"
+        else "rejected"
+    )
+
+    updated_proposal = replace(
+        proposal,
+        status=new_status,
+    )
+
+    return updated_proposal, review

@@ -42,7 +42,9 @@ tools/domain-discovery/
 │       ├── common.schema.json
 │       ├── technical-model.schema.json
 │       ├── semantic-model.schema.json
-│       └── operational-proposal.schema.json
+│       ├── operational-proposal.schema.json
+│       ├── operational-proposal.schema.json
+│       └── operational-proposal-review.schema.json
 ├── discovery/
 │   ├── filesystem/
 │   │   └── explorer/
@@ -196,14 +198,13 @@ Los estados de revisión definidos son:
 
 | Estado | Significado |
 |---|---|
-| `proposed` | Propuesta generada. |
-| `reviewed` | Propuesta revisada. |
-| `rejected` | Propuesta rechazada. |
-| `accepted_for_catalog_review` | Aceptada para evaluar su incorporación al catálogo. |
+| `proposed` | Propuesta generada, pendiente de revisión. |
+| `rejected` | Propuesta rechazada durante la revisión explícita. |
+| `accepted_for_catalog_review` | Propuesta aceptada como candidata a evaluación para el catálogo. |
 
-El último estado no significa que la operación esté habilitada ni que pueda ejecutarse.
+La aceptación no significa que la operación esté incorporada al catálogo, habilitada ni que pueda ejecutarse.
 
-La generación de propuestas está implementada mediante un builder estructural. La revisión e incorporación de las propuestas al catálogo del coordinador siguen pendientes.
+La generación de propuestas está implementada mediante un builder estructural. La revisión explícita está implementada; la incorporación de las propuestas al catálogo del coordinador sigue pendiente
 
 #### Operational Proposal Builder
 
@@ -255,6 +256,57 @@ La validación también comprueba previamente la consistencia del Semantic Model
 Esta validación verifica referencias e invariantes entre modelos. No convierte la propuesta en una operación ejecutable.
 
 Las precondiciones, los efectos, los requisitos de autorización y los criterios de verificación siguen siendo descripciones sujetas a revisión. Todavía no constituyen contratos ejecutables.
+
+### Explicit Operational Proposal Review
+
+La revisión explícita evalúa si una Operational Proposal define una operación funcional suficientemente clara, trazable y verificable como para ser considerada candidata a evaluación para el catálogo.
+
+La revisión no ejecuta operaciones, no modifica el catálogo y no habilita capacidades en el coordinador.
+
+Se evalúan cinco criterios:
+
+| Criterio | Propósito |
+|---|---|
+| `operation_identity` | Determinar si la operación está identificada de manera concreta. |
+| `operation_granularity` | Determinar si representa una operación funcional independiente desde la perspectiva del usuario. |
+| `operational_contract` | Evaluar la definición de parámetros y comportamiento esperado. |
+| `traceability` | Evaluar la trazabilidad hacia acciones semánticas, elementos técnicos y evidencias. |
+| `verifiability` | Evaluar si es posible determinar si la operación se completó correctamente. |
+
+Cada criterio recibe uno de tres resultados:
+
+- `met`: el criterio está satisfecho.
+- `not_met`: la información disponible demuestra que el criterio no se satisface.
+- `insufficient_information`: no hay información suficiente para evaluarlo.
+
+Cada resultado puede incluir observaciones.
+
+La revisión se representa mediante dos modelos inmutables:
+
+- `ReviewCriterionResult`: resultado individual de un criterio.
+- `OperationalProposalReview`: decisión global, resultados de los cinco criterios y fundamento de la decisión.
+
+La decisión puede ser:
+
+- `accepted`: exige que todos los criterios estén satisfechos.
+- `rejected`: requiere al menos un criterio no satisfecho o con información insuficiente.
+
+La función `apply_operational_proposal_review()` valida la propuesta contra los modelos técnico y semántico, comprueba la correspondencia entre propuesta y revisión y devuelve la propuesta con su nuevo estado junto con el registro de revisión.
+
+Las transiciones posibles son:
+
+| Decisión | Estado resultante |
+|---|---|
+| `accepted` | `accepted_for_catalog_review` |
+| `rejected` | `rejected` |
+
+Solo pueden revisarse propuestas en estado `proposed`.
+
+La revisión no completa ni infiere precondiciones, efectos, autorizaciones o criterios de verificación faltantes. La insuficiencia de información se registra mediante los resultados y observaciones de la revisión, sin alterar esos campos originales.
+
+La función devuelve ambos objetos en memoria. No implementa persistencia ni transacciones sobre una base de datos.
+
+La aceptación constituye únicamente un resultado favorable de esta etapa de revisión. La incorporación al catálogo sigue siendo un procedimiento independiente y explícito.
 
 ## 4. Flujo de construcción del conocimiento
 
@@ -500,15 +552,22 @@ Estas validaciones complementan JSON Schema. Las restricciones que involucran re
 - Operational Proposal Builder estructural, con una propuesta por SemanticAction.
 - Validación automática de las propuestas generadas contra los modelos técnico y semántico.
 - Pruebas automatizadas del Operational Proposal Builder.
+- Modelo de revisión explícita de Operational Proposals.
+- Evaluación mediante cinco criterios operacionales.
+- Validación de decisiones y resultados de revisión.
+- Transiciones de estado de propuestas mediante `apply_operational_proposal_review()`.
+- Esquema JSON para Operational Proposal Reviews.
+- Pruebas positivas y negativas de los modelos y esquemas de revisión.
 
 ### Pendiente
 
 - Pruebas automatizadas específicas del resultado del explorador PowerPoint.
 - Completar la clasificación de herencia entre interfaces y la resolución de tipos externos.
 - Exploradores de Word y PowerShell.
-- Procedimiento de revisión e incorporación explícita al catálogo.
+- Procedimiento explícito de incorporación de propuestas aceptadas al catálogo.
 - Construcción semántica para dominios distintos de filesystem.
-- Revisión explícita de propuestas operacionales.
+- Persistencia de registros de revisión.
+- Procedimiento explícito de incorporación de propuestas aceptadas al catálogo.
 - Composición de varias SemanticActions en operaciones, si se justifica mediante un modelo de interpretación adecuado.
 - Definición de precondiciones, efectos, autorizaciones y criterios de verificación respaldados por información suficiente.
 

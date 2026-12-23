@@ -152,7 +152,6 @@
       "type": "string",
       "enum": [
         "proposed",
-        "reviewed",
         "rejected",
         "accepted_for_catalog_review"
       ]

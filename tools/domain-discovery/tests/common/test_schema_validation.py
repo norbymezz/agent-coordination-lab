@@ -33,7 +33,11 @@ from common.models.semantic_models import (
     SemanticRelation,
 )
 
-from common.models.operational_models import OperationalProposal
+from common.models.operational_models import (
+    OperationalProposal,
+    OperationalProposalReview,
+    ReviewCriterionResult,
+)
 
 
 SCHEMA_DIR = (
@@ -68,6 +72,7 @@ class SchemaValidationTests(unittest.TestCase):
             "technical": load_schema("technical-model.schema.json"),
             "semantic": load_schema("semantic-model.schema.json"),
             "operational": load_schema("operational-proposal.schema.json"),
+            "operational_review": load_schema("operational-proposal-review.schema.json"),
         }
 
         cls.registry = create_registry(cls.common_schema)
@@ -217,6 +222,26 @@ class SchemaValidationTests(unittest.TestCase):
             evidence=(evidence,),
         )
 
+    def create_operational_review_document(self):
+        return {
+            "proposal_id": "proposal-1",
+            "decision": "accepted",
+            "criterion_results": [
+                {
+                    "criterion_id": criterion_id,
+                    "result": "met",
+                    "observations": [],
+                }
+                for criterion_id in (
+                    "operation_identity",
+                    "operation_granularity",
+                    "operational_contract",
+                    "traceability",
+                    "verifiability",
+                )
+            ],
+            "rationale": "All review criteria are met.",
+        }
     def validate_model(self, model, schema):
         validator = Draft202012Validator(
             schema,
@@ -439,6 +464,87 @@ class SchemaValidationTests(unittest.TestCase):
                 )
 
                 self.assertFalse(validator.is_valid(data))
+
+    def test_operational_proposal_review_matches_schema(self):
+        review = OperationalProposalReview(
+            proposal_id="proposal-1",
+            decision="accepted",
+            criterion_results=tuple(
+                ReviewCriterionResult(
+                    criterion_id=criterion_id,
+                    result="met",
+                )
+                for criterion_id in (
+                    "operation_identity",
+                    "operation_granularity",
+                    "operational_contract",
+                    "traceability",
+                    "verifiability",
+                )
+            ),
+            rationale="All review criteria are met.",
+        )
+
+        self.validate_model(
+            review,
+            self.schemas["operational_review"],
+        )
+
+    def test_operational_review_schema_rejects_unknown_property(self):
+        document = self.create_operational_review_document()
+        document["unexpected"] = "value"
+
+        validator = Draft202012Validator(
+            self.schemas["operational_review"]
+        )
+
+        self.assertFalse(validator.is_valid(document))
+
+
+    def test_operational_review_schema_rejects_invalid_decision(self):
+        document = self.create_operational_review_document()
+        document["decision"] = "pending"
+
+        validator = Draft202012Validator(
+            self.schemas["operational_review"]
+        )
+
+        self.assertFalse(validator.is_valid(document))
+
+
+    def test_operational_review_schema_rejects_invalid_result(self):
+        document = self.create_operational_review_document()
+        document["criterion_results"][0]["result"] = "unknown"
+
+        validator = Draft202012Validator(
+            self.schemas["operational_review"]
+        )
+
+        self.assertFalse(validator.is_valid(document))
+
+
+    def test_operational_review_schema_rejects_missing_criterion(self):
+        document = self.create_operational_review_document()
+        document["criterion_results"].pop()
+
+        validator = Draft202012Validator(
+            self.schemas["operational_review"]
+        )
+
+        self.assertFalse(validator.is_valid(document))
+
+
+    def test_operational_review_schema_rejects_duplicate_criterion(self):
+        document = self.create_operational_review_document()
+        document["criterion_results"][4]["criterion_id"] = (
+            document["criterion_results"][0]["criterion_id"]
+        )
+
+        validator = Draft202012Validator(
+            self.schemas["operational_review"]
+        )
+
+        self.assertFalse(validator.is_valid(document))
 
 if __name__ == "__main__":
     unittest.main()

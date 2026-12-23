@@ -11,7 +11,11 @@ sys.path.insert(
 from common.models.operational_models import (
     OperationalProposal,
     ProposalParameter,
+    ReviewCriterionResult,
+    OperationalProposalReview,
     PROPOSAL_STATUSES,
+    REVIEW_CRITERIA,
+    apply_operational_proposal_review,
 )
 
 from common.models.domain_models import (
@@ -124,7 +128,6 @@ class OperationalProposalTests(unittest.TestCase):
             set(PROPOSAL_STATUSES),
             {
                 "proposed",
-                "reviewed",
                 "rejected",
                 "accepted_for_catalog_review",
             },
@@ -884,6 +887,238 @@ class OperationalProposalTests(unittest.TestCase):
             "value_type does not match",
         ):
             proposal.validate_against(technical_model, semantic_model)
+
+    def create_review(self, decision="accepted", unmet_criterion=None):
+        criterion_results = []
+
+        for criterion_id in REVIEW_CRITERIA:
+            result = (
+                "insufficient_information"
+                if criterion_id == unmet_criterion
+                else "met"
+            )
+
+            criterion_results.append(
+                ReviewCriterionResult(
+                    criterion_id=criterion_id,
+                    result=result,
+                    observations=(
+                        ("Falta información para evaluar este criterio.",)
+                        if result == "insufficient_information"
+                        else ()
+                    ),
+                )
+            )
+
+        return OperationalProposalReview(
+            proposal_id="proposal-create-presentation",
+            decision=decision,
+            criterion_results=tuple(criterion_results),
+            rationale="Evaluación de la propuesta.",
+        )
+
+    def test_review_accepts_all_criteria_met(self):
+        review = self.create_review()
+
+        self.assertEqual(review.decision, "accepted")
+        self.assertEqual(
+            len(review.criterion_results),
+            len(REVIEW_CRITERIA),
+        )
+
+    def test_review_rejects_missing_criterion(self):
+        results = tuple(
+            ReviewCriterionResult(
+                criterion_id=criterion_id,
+                result="met",
+            )
+            for criterion_id in REVIEW_CRITERIA[:-1]
+        )
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "every criterion exactly once",
+        ):
+            OperationalProposalReview(
+                proposal_id="proposal-1",
+                decision="accepted",
+                criterion_results=results,
+                rationale="Review rationale.",
+            )
+
+    def test_review_rejects_duplicate_criterion(self):
+        results = tuple(
+            ReviewCriterionResult(
+                criterion_id=criterion_id,
+                result="met",
+            )
+            for criterion_id in REVIEW_CRITERIA[:-1]
+        ) + (
+            ReviewCriterionResult(
+                criterion_id=REVIEW_CRITERIA[0],
+                result="met",
+            ),
+        )
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "Duplicate criterion_id",
+        ):
+            OperationalProposalReview(
+                proposal_id="proposal-1",
+                decision="accepted",
+                criterion_results=results,
+                rationale="Review rationale.",
+            )
+
+    def test_review_rejects_acceptance_with_insufficient_information(self):
+        results = tuple(
+            ReviewCriterionResult(
+                criterion_id=criterion_id,
+                result=(
+                    "insufficient_information"
+                    if criterion_id == "verifiability"
+                    else "met"
+                ),
+            )
+            for criterion_id in REVIEW_CRITERIA
+        )
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "every criterion to be met",
+        ):
+            OperationalProposalReview(
+                proposal_id="proposal-1",
+                decision="accepted",
+                criterion_results=results,
+                rationale="Review rationale.",
+            )
+
+    def test_review_rejects_rejection_when_all_criteria_are_met(self):
+        with self.assertRaisesRegex(
+            ValueError,
+            "at least one unmet",
+        ):
+            self.create_review(decision="rejected")
+
+    def test_review_rejects_unknown_criterion(self):
+        with self.assertRaisesRegex(
+            ValueError,
+            "Unknown review criterion",
+        ):
+            ReviewCriterionResult(
+                criterion_id="unknown",
+                result="met",
+            )
+
+    def test_review_rejects_unknown_result(self):
+        with self.assertRaisesRegex(
+            ValueError,
+            "Invalid review result",
+        ):
+            ReviewCriterionResult(
+                criterion_id=REVIEW_CRITERIA[0],
+                result="unknown",
+            )
+
+    def test_apply_accepted_review_updates_proposal_status(self):
+        proposal = self.create_proposal()
+        review = self.create_review()
+        technical_model, semantic_model = self.create_validation_models()
+
+        updated_proposal, applied_review = (
+            apply_operational_proposal_review(
+                proposal,
+                review,
+                technical_model,
+                semantic_model,
+            )
+        )
+
+        self.assertEqual(
+            updated_proposal.status,
+            "accepted_for_catalog_review",
+        )
+        self.assertEqual(proposal.status, "proposed")
+        self.assertIs(applied_review, review)
+
+    def test_apply_rejected_review_updates_proposal_status(self):
+        proposal = self.create_proposal()
+        review = self.create_review(
+            decision="rejected",
+            unmet_criterion="verifiability",
+        )
+        technical_model, semantic_model = self.create_validation_models()
+
+        updated_proposal, _ = apply_operational_proposal_review(
+            proposal,
+            review,
+            technical_model,
+            semantic_model,
+        )
+
+        self.assertEqual(updated_proposal.status, "rejected")
+        self.assertEqual(proposal.status, "proposed")
+
+    def test_apply_review_rejects_mismatched_proposal_id(self):
+        proposal = self.create_proposal()
+        review = OperationalProposalReview(
+            proposal_id="another-proposal",
+            decision="accepted",
+            criterion_results=tuple(
+                ReviewCriterionResult(
+                    criterion_id=criterion_id,
+                    result="met",
+                )
+                for criterion_id in REVIEW_CRITERIA
+            ),
+            rationale="Review rationale.",
+        )
+        technical_model, semantic_model = self.create_validation_models()
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "does not match",
+        ):
+            apply_operational_proposal_review(
+                proposal,
+                review,
+                technical_model,
+                semantic_model,
+            )
+
+    def test_apply_review_rejects_proposal_not_in_proposed_status(self):
+        proposal = self.create_proposal()
+        proposal = OperationalProposal(
+            proposal_id=proposal.proposal_id,
+            operation_id=proposal.operation_id,
+            name=proposal.name,
+            description=proposal.description,
+            parameters=proposal.parameters,
+            semantic_action_refs=proposal.semantic_action_refs,
+            technical_entity_refs=proposal.technical_entity_refs,
+            technical_member_refs=proposal.technical_member_refs,
+            preconditions=proposal.preconditions,
+            effects=proposal.effects,
+            authorization_requirements=proposal.authorization_requirements,
+            verification_criteria=proposal.verification_criteria,
+            status="rejected",
+        )
+
+        review = self.create_review()
+        technical_model, semantic_model = self.create_validation_models()
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "Only proposals with status 'proposed'",
+        ):
+            apply_operational_proposal_review(
+                proposal,
+                review,
+                technical_model,
+                semantic_model,
+            )
 
 if __name__ == "__main__":
     unittest.main()

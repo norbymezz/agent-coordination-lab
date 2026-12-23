@@ -1,0 +1,140 @@
+
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://domain-discovery.invalid/schemas/operational-proposal-review.schema.json",
+  "title": "Operational Proposal Review",
+  "description": "Explicit review record for an operational proposal.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "proposal_id",
+    "decision",
+    "criterion_results",
+    "rationale"
+  ],
+  "properties": {
+    "proposal_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "decision": {
+      "type": "string",
+      "enum": [
+        "accepted",
+        "rejected"
+      ]
+    },
+    "criterion_results": {
+      "type": "array",
+      "minItems": 5,
+      "maxItems": 5,
+      "items": {
+        "$ref": "#/$defs/ReviewCriterionResult"
+      },
+      "allOf": [
+        {
+          "contains": {
+            "properties": {
+              "criterion_id": {
+                "const": "operation_identity"
+              }
+            },
+            "required": ["criterion_id"]
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "properties": {
+              "criterion_id": {
+                "const": "operation_granularity"
+              }
+            },
+            "required": ["criterion_id"]
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "properties": {
+              "criterion_id": {
+                "const": "operational_contract"
+              }
+            },
+            "required": ["criterion_id"]
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "properties": {
+              "criterion_id": {
+                "const": "traceability"
+              }
+            },
+            "required": ["criterion_id"]
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "properties": {
+              "criterion_id": {
+                "const": "verifiability"
+              }
+            },
+            "required": ["criterion_id"]
+          },
+          "minContains": 1,
+          "maxContains": 1
+        }
+      ]
+    },
+    "rationale": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "$defs": {
+    "ReviewCriterionResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "criterion_id",
+        "result",
+        "observations"
+      ],
+      "properties": {
+        "criterion_id": {
+          "type": "string",
+          "enum": [
+            "operation_identity",
+            "operation_granularity",
+            "operational_contract",
+            "traceability",
+            "verifiability"
+          ]
+        },
+        "result": {
+          "type": "string",
+          "enum": [
+            "met",
+            "not_met",
+            "insufficient_information"
+          ]
+        },
+        "observations": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    }
+  }
+}
