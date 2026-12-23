@@ -18,6 +18,7 @@ from common.models.domain_models import (
     TechnicalAttribute,
     TechnicalEntity,
     TechnicalMember,
+    TechnicalMemberReference,
     TechnicalModel,
     TechnicalRelationship,
     TechnicalParameter,
@@ -181,7 +182,12 @@ class SchemaValidationTests(unittest.TestCase):
             parameters=(parameter,),
             output_concept_ids=("presentation",),
             technical_entity_refs=("presentation",),
-            technical_member_refs=("create-presentation",),
+            technical_member_refs=(
+                TechnicalMemberReference(
+                    entity_id="presentation",
+                    member_id="create-presentation",
+                ),
+            ),
             evidence=(evidence,),
         )
 
@@ -214,7 +220,12 @@ class SchemaValidationTests(unittest.TestCase):
             parameters=(),
             semantic_action_refs=("create-presentation",),
             technical_entity_refs=("presentation",),
-            technical_member_refs=("create-presentation",),
+            technical_member_refs=(
+                TechnicalMemberReference(
+                    entity_id="presentation",
+                    member_id="create-presentation",
+                ),
+            ),
             preconditions=("Source content is available.",),
             effects=("A presentation file is created.",),
             authorization_requirements=("Write access to destination.",),

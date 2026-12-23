@@ -184,9 +184,21 @@
           "technical_member_refs": {
             "type": "array",
             "items": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "\\S"
+              "type": "object",
+              "properties": {
+                "entity_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "\\S"
+                },
+                "member_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "\\S"
+                }
+              },
+              "required": ["entity_id", "member_id"],
+              "additionalProperties": false
             }
           },
           "evidence": {

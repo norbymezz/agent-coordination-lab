@@ -400,3 +400,15 @@ def to_json(value, *, indent: int = 2) -> str:
         ensure_ascii=False,
         indent=indent,
     )
+
+
+@dataclass(frozen=True)
+class TechnicalMemberReference:
+    """Identifies a technical member within its owning entity."""
+
+    entity_id: str
+    member_id: str
+
+    def __post_init__(self) -> None:
+        _require_non_empty(self.entity_id, "entity_id")
+        _require_non_empty(self.member_id, "member_id")

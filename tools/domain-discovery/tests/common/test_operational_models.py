@@ -23,6 +23,7 @@ from common.models.domain_models import (
     SourceReference,
     TechnicalEntity,
     TechnicalMember,
+    TechnicalMemberReference,
     TechnicalModel,
     to_json,
 )
@@ -52,7 +53,12 @@ class OperationalProposalTests(unittest.TestCase):
             parameters=(parameter,),
             semantic_action_refs=("create_presentation",),
             technical_entity_refs=("presentation",),
-            technical_member_refs=("presentations_add",),
+            technical_member_refs=(
+                TechnicalMemberReference(
+                    entity_id="presentation",
+                    member_id="presentations_add",
+                ),
+            ),
             preconditions=("El contenido de origen debe estar disponible.",),
             effects=("Se crea un archivo de presentación.",),
             authorization_requirements=("Escritura en el destino.",),
@@ -100,7 +106,12 @@ class OperationalProposalTests(unittest.TestCase):
                 ),
             ),
             technical_entity_refs=("presentation",),
-            technical_member_refs=("presentations_add",),
+            technical_member_refs=(
+                TechnicalMemberReference(
+                    entity_id="presentation",
+                    member_id="presentations_add",
+                ),
+            ),
         )
 
         semantic_model = SemanticModel(
@@ -407,7 +418,12 @@ class OperationalProposalTests(unittest.TestCase):
             description="Crear una presentación.",
             semantic_action_refs=("create_presentation",),
             technical_entity_refs=("presentation",),
-            technical_member_refs=("unknown_member",),
+            technical_member_refs=(
+                TechnicalMemberReference(
+                    entity_id="presentation",
+                    member_id="unknown_member",
+                ),
+            ),
         )
 
         with self.assertRaisesRegex(
@@ -457,7 +473,12 @@ class OperationalProposalTests(unittest.TestCase):
             name="Crear presentación",
             description="Genera una presentación.",
             technical_entity_refs=("presentation", "slide"),
-            technical_member_refs=("presentations_add",),
+            technical_member_refs=(
+                TechnicalMemberReference(
+                    entity_id="slide",
+                    member_id="presentations_add",
+                ),
+            ),
         )
 
         semantic_model = SemanticModel(
@@ -473,12 +494,17 @@ class OperationalProposalTests(unittest.TestCase):
             description="Crear una presentación.",
             semantic_action_refs=("create_presentation",),
             technical_entity_refs=("presentation",),
-            technical_member_refs=("presentations_add",),
+            technical_member_refs=(
+                TechnicalMemberReference(
+                    entity_id="slide",
+                    member_id="presentations_add",
+                ),
+            ),
         )
 
         with self.assertRaisesRegex(
             ValueError,
-            "does not belong to an entity referenced by proposal",
+            "Technical member entity is not referenced by proposal",
         ):
             proposal.validate_against(
                 technical_model,
@@ -582,7 +608,7 @@ class OperationalProposalTests(unittest.TestCase):
                 semantic_model,
             )
 
-    def test_validate_against_rejects_ambiguous_member_across_actions(self):
+    def test_validate_against_accepts_same_member_id_across_different_entities(self):
         source = SourceReference(
             source_id="source",
             uri="file:///workspace",
@@ -627,7 +653,12 @@ class OperationalProposalTests(unittest.TestCase):
             name="Save presentation",
             description="Save a presentation.",
             technical_entity_refs=("entity-1",),
-            technical_member_refs=("shared",),
+            technical_member_refs=(
+                TechnicalMemberReference(
+                    entity_id="entity-1",
+                    member_id="shared",
+                ),
+            ),
         )
 
         action_2 = SemanticAction(
@@ -635,7 +666,12 @@ class OperationalProposalTests(unittest.TestCase):
             name="Save document",
             description="Save a document.",
             technical_entity_refs=("entity-2",),
-            technical_member_refs=("shared",),
+            technical_member_refs=(
+                TechnicalMemberReference(
+                    entity_id="entity-2",
+                    member_id="shared",
+                ),
+            ),
         )
 
         semantic_model = SemanticModel(
@@ -654,17 +690,22 @@ class OperationalProposalTests(unittest.TestCase):
                 "save_document",
             ),
             technical_entity_refs=("entity-1", "entity-2"),
-            technical_member_refs=("shared",),
+            technical_member_refs=(
+                TechnicalMemberReference(
+                    entity_id="entity-1",
+                    member_id="shared",
+                ),
+                TechnicalMemberReference(
+                    entity_id="entity-2",
+                    member_id="shared",
+                ),
+            ),
         )
 
-        with self.assertRaisesRegex(
-            ValueError,
-            "Ambiguous technical member reference in proposal",
-        ):
-            proposal.validate_against(
-                technical_model,
-                semantic_model,
-            )
+        proposal.validate_against(
+            technical_model,
+            semantic_model,
+        )
 
     def test_validate_against_rejects_parameter_type_mismatch(self):
         technical_model, _ = self.create_validation_models()
@@ -683,7 +724,12 @@ class OperationalProposalTests(unittest.TestCase):
             description="Create a presentation.",
             parameters=(semantic_parameter,),
             technical_entity_refs=("presentation",),
-            technical_member_refs=("presentations_add",),
+            technical_member_refs=(
+                TechnicalMemberReference(
+                    entity_id="presentation",
+                    member_id="presentations_add",
+                ),
+            ),
         )
 
         semantic_model = SemanticModel(
@@ -733,7 +779,12 @@ class OperationalProposalTests(unittest.TestCase):
             description="Create a presentation.",
             parameters=(semantic_parameter,),
             technical_entity_refs=("presentation",),
-            technical_member_refs=("presentations_add",),
+            technical_member_refs=(
+                TechnicalMemberReference(
+                    entity_id="presentation",
+                    member_id="presentations_add",
+                ),
+            ),
         )
 
         semantic_model = SemanticModel(
@@ -784,7 +835,12 @@ class OperationalProposalTests(unittest.TestCase):
             description="Create a presentation.",
             parameters=(semantic_parameter,),
             technical_entity_refs=("presentation",),
-            technical_member_refs=("presentations_add",),
+            technical_member_refs=(
+                TechnicalMemberReference(
+                    entity_id="presentation",
+                    member_id="presentations_add",
+                ),
+            ),
         )
 
         semantic_model = SemanticModel(
@@ -843,7 +899,12 @@ class OperationalProposalTests(unittest.TestCase):
             description="Create a presentation.",
             parameters=(parameter_1,),
             technical_entity_refs=("presentation",),
-            technical_member_refs=("presentations_add",),
+            technical_member_refs=(
+                TechnicalMemberReference(
+                    entity_id="presentation",
+                    member_id="presentations_add",
+                ),
+            ),
         )
 
         action_2 = SemanticAction(
@@ -852,7 +913,12 @@ class OperationalProposalTests(unittest.TestCase):
             description="Export a presentation.",
             parameters=(parameter_2,),
             technical_entity_refs=("presentation",),
-            technical_member_refs=("presentations_add",),
+            technical_member_refs=(
+                TechnicalMemberReference(
+                    entity_id="presentation",
+                    member_id="presentations_add",
+                ),
+            ),
         )
 
         semantic_model = SemanticModel(

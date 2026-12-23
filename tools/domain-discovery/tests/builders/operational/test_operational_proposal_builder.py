@@ -16,6 +16,7 @@ from common.models.domain_models import (
     SourceReference,
     TechnicalEntity,
     TechnicalMember,
+    TechnicalMemberReference,
     TechnicalModel,
 )
 
@@ -88,7 +89,12 @@ class OperationalProposalBuilderTests(unittest.TestCase):
                 ),
             ),
             technical_entity_refs=("presentation",),
-            technical_member_refs=("presentation_add",),
+            technical_member_refs=(
+                TechnicalMemberReference(
+                    entity_id="presentation",
+                    member_id="presentation_add",
+                ),
+            ),
             evidence=(action_evidence,),
         )
 
@@ -136,7 +142,12 @@ class OperationalProposalBuilderTests(unittest.TestCase):
         )
         self.assertEqual(
             proposal.technical_member_refs,
-            ("presentation_add",),
+            (
+                TechnicalMemberReference(
+                    entity_id="presentation",
+                    member_id="presentation_add",
+                ),
+            ),
         )
         self.assertEqual(proposal.status, "proposed")
 

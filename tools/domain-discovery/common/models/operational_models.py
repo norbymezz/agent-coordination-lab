@@ -5,6 +5,7 @@ from typing import Optional, Tuple
 
 from common.models.domain_models import (
     EvidenceReference,
+    TechnicalMemberReference,
     TechnicalModel,
     _normalize_tuple,
     _require_non_empty,
@@ -89,7 +90,7 @@ class OperationalProposal:
 
     semantic_action_refs: Tuple[str, ...] = ()
     technical_entity_refs: Tuple[str, ...] = ()
-    technical_member_refs: Tuple[str, ...] = ()
+    technical_member_refs: Tuple[TechnicalMemberReference, ...] = ()
 
     preconditions: Tuple[str, ...] = ()
     effects: Tuple[str, ...] = ()
@@ -137,7 +138,6 @@ class OperationalProposal:
         for field_name in (
             "semantic_action_refs",
             "technical_entity_refs",
-            "technical_member_refs",
             "preconditions",
             "effects",
             "authorization_requirements",
@@ -151,6 +151,15 @@ class OperationalProposal:
                     field_name,
                 ),
             )
+        object.__setattr__(
+            self,
+            "technical_member_refs",
+            _normalize_tuple(
+                self.technical_member_refs,
+                "technical_member_refs",
+                TechnicalMemberReference,
+            ),
+        )
 
     def validate_against(
         self,
@@ -235,29 +244,34 @@ class OperationalProposal:
                 raise ValueError(
                     "Technical member is not supported by referenced "
                     "semantic actions: "
-                    + member_ref
+                    + member_ref.entity_id
+                    + "."
+                    + member_ref.member_id
                 )
 
-            proposal_member_entities = [
-                entity_ref
-                for entity_ref in self.technical_entity_refs
-                if any(
-                    member.member_id == member_ref
-                    for member in technical_entities[entity_ref].members
-                )
-            ]
-
-            if not proposal_member_entities:
+            if member_ref.entity_id not in self.technical_entity_refs:
                 raise ValueError(
-                    "Technical member does not belong to an entity "
-                    "referenced by proposal: "
-                    + member_ref
+                    "Technical member entity is not referenced by proposal: "
+                    + member_ref.entity_id
                 )
 
-            if len(proposal_member_entities) > 1:
+            entity = technical_entities.get(member_ref.entity_id)
+
+            if entity is None:
                 raise ValueError(
-                    "Ambiguous technical member reference in proposal: "
-                    + member_ref
+                    "Unknown technical entity referenced by member: "
+                    + member_ref.entity_id
+                )
+
+            if not any(
+                member.member_id == member_ref.member_id
+                for member in entity.members
+            ):
+                raise ValueError(
+                    "Unknown technical member referenced by proposal: "
+                    + member_ref.entity_id
+                    + "."
+                    + member_ref.member_id
                 )
 
         semantic_parameters_by_id = {}

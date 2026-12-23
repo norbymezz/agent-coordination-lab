@@ -5,6 +5,7 @@ from typing import Optional, Tuple
 
 from common.models.domain_models import (
     EvidenceReference,
+    TechnicalMemberReference,
     TechnicalModel,
     _normalize_tuple,
     _require_non_empty,
@@ -102,7 +103,7 @@ class SemanticAction:
     input_concept_ids: Tuple[str, ...] = ()
     output_concept_ids: Tuple[str, ...] = ()
     technical_entity_refs: Tuple[str, ...] = ()
-    technical_member_refs: Tuple[str, ...] = ()
+    technical_member_refs: Tuple[TechnicalMemberReference, ...] = ()
     evidence: Tuple[EvidenceReference, ...] = ()
 
     def __post_init__(self) -> None:
@@ -124,7 +125,6 @@ class SemanticAction:
             "input_concept_ids",
             "output_concept_ids",
             "technical_entity_refs",
-            "technical_member_refs",
         ):
             values = getattr(self, field_name)
 
@@ -138,6 +138,15 @@ class SemanticAction:
 
             object.__setattr__(self, field_name, values)
 
+        object.__setattr__(
+            self,
+            "technical_member_refs",
+            _normalize_tuple(
+                self.technical_member_refs,
+                "technical_member_refs",
+                TechnicalMemberReference,
+            ),
+        )
         object.__setattr__(
             self,
             "evidence",
@@ -403,36 +412,27 @@ class SemanticModel:
                     )
 
             for member_ref in action.technical_member_refs:
+                entity_id = member_ref.entity_id
+                member_id = member_ref.member_id
 
-                member_entities = [
-                    entity_ref
-                    for entity_ref, member_ids in technical_members_by_entity.items()
-                    if member_ref in member_ids
-                ]
+                if entity_id not in technical_entities:
+                    raise ValueError(
+                        "Unknown technical entity referenced by member: "
+                        + entity_id
+                    )
 
-                if not member_entities:
+                if entity_id not in action.technical_entity_refs:
+                    raise ValueError(
+                        "Technical member entity is not referenced by action: "
+                        + entity_id
+                    )
+
+                if member_id not in technical_members_by_entity[entity_id]:
                     raise ValueError(
                         "Unknown technical member referenced by action: "
-                        + member_ref
-                    )
-
-                referenced_member_entities = [
-                    entity_ref
-                    for entity_ref in action.technical_entity_refs
-                    if member_ref in technical_members_by_entity[entity_ref]
-                ]
-
-                if not referenced_member_entities:
-                    raise ValueError(
-                        "Technical member does not belong to an entity "
-                        "referenced by action: "
-                        + member_ref
-                    )
-
-                if len(referenced_member_entities) > 1:
-                    raise ValueError(
-                        "Ambiguous technical member reference in action: "
-                        + member_ref
+                        + entity_id
+                        + "."
+                        + member_id
                     )
 
             self._validate_evidence_sources(

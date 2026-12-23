@@ -22,6 +22,7 @@ from common.models.domain_models import (
     SourceReference,
     TechnicalEntity,
     TechnicalMember,
+    TechnicalMemberReference,
     TechnicalModel,
     TechnicalRelationship,
     to_json,
@@ -53,7 +54,12 @@ class SemanticModelTests(unittest.TestCase):
             ),
             output_concept_ids=("presentation",),
             technical_entity_refs=("presentation",),
-            technical_member_refs=("presentations_add",),
+            technical_member_refs=(
+                TechnicalMemberReference(
+                    entity_id="presentation",
+                    member_id="presentations_add",
+                ),
+            ),
         )
 
         return SemanticModel(
@@ -389,9 +395,18 @@ class SemanticModelTests(unittest.TestCase):
             name="Crear presentación",
             description="Genera una presentación.",
             technical_member_refs=(
-                "presentations_add",
-                "slides_add",
-                "shapes_add_textbox",
+                TechnicalMemberReference(
+                    entity_id="presentation",
+                    member_id="presentations_add",
+                ),
+                TechnicalMemberReference(
+                    entity_id="presentation",
+                    member_id="slides_add",
+                ),
+                TechnicalMemberReference(
+                    entity_id="presentation",
+                    member_id="shapes_add_textbox",
+                ),
             ),
         )
 
@@ -538,7 +553,12 @@ class SemanticModelTests(unittest.TestCase):
             description="Crea un objeto.",
             parameters=[parameter],
             input_concept_ids=["source"],
-            technical_member_refs=["member"],
+            technical_member_refs=[
+                TechnicalMemberReference(
+                    entity_id="entity-1",
+                    member_id="member",
+                )
+            ],
         )
         concept = SemanticConcept(
             concept_id="source",
@@ -622,7 +642,12 @@ class SemanticModelTests(unittest.TestCase):
             name="Save presentation",
             description="Saves a presentation.",
             technical_entity_refs=("entity-1",),
-            technical_member_refs=("save",),
+            technical_member_refs=(
+                TechnicalMemberReference(
+                    entity_id="entity-1",
+                    member_id="save",
+                ),
+            ),
         )
 
         semantic_model = SemanticModel(
@@ -665,7 +690,12 @@ class SemanticModelTests(unittest.TestCase):
             name="Save presentation",
             description="Saves a presentation.",
             technical_entity_refs=("entity-1",),
-            technical_member_refs=("missing-member",),
+            technical_member_refs=(
+                TechnicalMemberReference(
+                    entity_id="entity-1",
+                    member_id="missing-member",
+                ),
+            ),
         )
 
         semantic_model = SemanticModel(
@@ -718,7 +748,12 @@ class SemanticModelTests(unittest.TestCase):
             name="Save presentation",
             description="Saves a presentation.",
             technical_entity_refs=("entity-1",),
-            technical_member_refs=("save",),
+            technical_member_refs=(
+                TechnicalMemberReference(
+                    entity_id="entity-2",
+                    member_id="save",
+                ),
+            ),
         )
 
         semantic_model = SemanticModel(
@@ -729,7 +764,7 @@ class SemanticModelTests(unittest.TestCase):
 
         with self.assertRaisesRegex(
             ValueError,
-            "Technical member does not belong to an entity",
+            "Technical member entity is not referenced by action",
         ):
             semantic_model.validate_against(technical_model)
 
@@ -778,7 +813,12 @@ class SemanticModelTests(unittest.TestCase):
             name="Save",
             description="Save an object.",
             technical_entity_refs=("entity-1", "entity-2"),
-            technical_member_refs=("save",),
+            technical_member_refs=(
+                TechnicalMemberReference(
+                    entity_id="entity-1",
+                    member_id="save",
+                ),
+            ),
         )
 
         semantic_model = SemanticModel(
@@ -787,11 +827,7 @@ class SemanticModelTests(unittest.TestCase):
             actions=(action,),
         )
 
-        with self.assertRaisesRegex(
-            ValueError,
-            "Ambiguous technical member reference",
-        ):
-            semantic_model.validate_against(technical_model)
+        semantic_model.validate_against(technical_model)
 
 if __name__ == "__main__":
     unittest.main()
