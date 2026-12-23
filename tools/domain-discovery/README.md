@@ -25,7 +25,7 @@ El proceso se divide en etapas diferenciadas:
 4. **Proponer:** formular posibles operaciones reutilizables.
 5. **Habilitar:** revisar e incorporar explícitamente operaciones al catálogo del coordinador.
 
-Las definiciones de los modelos técnicos, semánticos y operacionales están separadas. Existe una primera implementación de construcción automática del Semantic Model para filesystem. La generación automática de Operational Proposals todavía no está implementada.
+Las definiciones de los modelos técnicos, semánticos y operacionales están separadas. Existe una primera implementación de construcción automática del Semantic Model para filesystem y un builder estructural que genera una Operational Proposal a partir de cada SemanticAction. La generación de propuestas no utiliza LLM ni infiere propiedades operacionales que no estén representadas en los modelos semánticos.
 
 ## 2. Arquitectura y organización actual
 
@@ -58,6 +58,7 @@ tools/domain-discovery/
 │   │   └── filesystem/
 │   │       └── filesystem_semantic_builder.py
 │   └── operational/
+│       └── operational_proposal_builder.py
 ├── tests/
 │   ├── common/
 │   │   ├── test_domain_models.py
@@ -68,9 +69,11 @@ tools/domain-discovery/
 │   │   └── filesystem/
 │   │       └── test_filesystem_explorer.py
 │   └── builders/
-│       └── semantic/
-│           └── filesystem/
-│               └── test_filesystem_semantic_builder.py
+│       ├── semantic/
+│       │   └── filesystem/
+│       │       └── test_filesystem_semantic_builder.py
+│       └── operational/
+│           └── test_operational_proposal_builder.py
 ├── README.md
 └── requirements.txt
 ```
@@ -96,15 +99,12 @@ Word y PowerShell son dominios previstos, todavía sin exploradores implementado
 
 Los builders transforman modelos técnicos en representaciones de nivel superior.
 
-Actualmente existe una primera implementación para construir el Semantic Model del dominio filesystem:
+Actualmente existen:
 
-`builders/semantic/filesystem/filesystem_semantic_builder.py`
+- `builders/semantic/filesystem/filesystem_semantic_builder.py`: construye un Semantic Model a partir de un Technical Model filesystem.
+- `builders/operational/operational_proposal_builder.py`: construye una Operational Proposal a partir de una Semantic Action.
 
-La generación automática de Operational Proposals todavía no está implementada. El directorio `builders/operational` está reservado para esa etapa.
-
-### tests
-
-Contiene pruebas de los modelos comunes, sus esquemas y los exploradores implementados.
+El Operational Proposal Builder realiza una transformación estructural y determinista. No utiliza LLM, no combina acciones semánticas y no infiere propiedades operacionales que no estén representadas en los modelos de entrada.
 
 ## 3. Modelos de conocimiento
 
@@ -203,7 +203,34 @@ Los estados de revisión definidos son:
 
 El último estado no significa que la operación esté habilitada ni que pueda ejecutarse.
 
-La generación automática de propuestas está pendiente.
+La generación de propuestas está implementada mediante un builder estructural. La revisión e incorporación de las propuestas al catálogo del coordinador siguen pendientes.
+
+#### Operational Proposal Builder
+
+Existe una primera implementación de generación automática de propuestas:
+
+`builders/operational/operational_proposal_builder.py`
+
+Su función pública es:
+
+`build_operational_proposal(technical_model, semantic_model, action_id)`
+
+Cada SemanticAction produce una única OperationalProposal.
+
+La transformación:
+
+- Valida el Semantic Model contra el Technical Model.
+- Copia nombre y descripción de la acción.
+- Copia sus parámetros y evidencias.
+- Conserva las referencias a entidades y miembros técnicos.
+- Conserva la referencia a la SemanticAction de origen.
+- Genera identificadores deterministas.
+- Inicializa el estado como `proposed`.
+- Valida la propuesta resultante contra ambos modelos.
+
+No combina varias SemanticActions en una propuesta. Tampoco infiere precondiciones, efectos, requisitos de autorización ni criterios de verificación. Esos campos permanecen vacíos y requieren definición y revisión posteriores.
+
+La generación no utiliza LLM: es una transformación estructural basada exclusivamente en información existente y validada.
 
 ### Validación de Operational Proposals
 
@@ -470,30 +497,35 @@ Estas validaciones complementan JSON Schema. Las restricciones que involucran re
 - Validación cruzada de Operational Proposals contra los modelos técnico y semántico.
 - Validación de referencias técnicas y semánticas, miembros, parámetros y fuentes de evidencia.
 - Pruebas automatizadas de los modelos operacionales y sus validaciones.
+- Operational Proposal Builder estructural, con una propuesta por SemanticAction.
+- Validación automática de las propuestas generadas contra los modelos técnico y semántico.
+- Pruebas automatizadas del Operational Proposal Builder.
 
 ### Pendiente
 
 - Pruebas automatizadas específicas del resultado del explorador PowerPoint.
 - Completar la clasificación de herencia entre interfaces y la resolución de tipos externos.
 - Exploradores de Word y PowerShell.
-- Generación automática de Operational Proposals.
 - Procedimiento de revisión e incorporación explícita al catálogo.
 - Construcción semántica para dominios distintos de filesystem.
+- Revisión explícita de propuestas operacionales.
+- Composición de varias SemanticActions en operaciones, si se justifica mediante un modelo de interpretación adecuado.
+- Definición de precondiciones, efectos, autorizaciones y criterios de verificación respaldados por información suficiente.
 
 ### Resultados de pruebas
 
-Última ejecución de la suite completa informada:
+Última ejecución de la suite completa:
 
 | Resultado | Cantidad |
 |---|---:|
-| Tests aprobados | 123 |
+| Tests aprobados | 132 |
 | Subtests aprobados | 20 |
 
 Comando ejecutado:
 
 `python -m pytest -v`
 
-Resultado: 123 tests aprobados y 20 subtests aprobados, sin errores de colección.
+Resultado: 132 tests aprobados y 20 subtests aprobados, sin errores de colección ni ejecución.
 
 La suite incluye pruebas de modelos y esquemas comunes, validaciones semánticas y operacionales, exploración filesystem y construcción del Semantic Model filesystem.
 
@@ -504,7 +536,9 @@ La suite completa no incluye pruebas automatizadas específicas del explorador P
 Desde `tools/domain-discovery`, con el entorno Python y las dependencias instaladas:
 
 ```powershell
-python -m pytest
+python -m pytest -v
+python -m pytest tests/builders/semantic/filesystem -v
+python -m pytest tests/builders/operational -v
 ```
 
 La suite completa incluye los modelos comunes, los exploradores y los builders.
